@@ -87,9 +87,10 @@ begin
          cancelamento_motivo = 'Substituído pelos pagamentos reais do relatório MGF ('||coalesce(nullif(p_arquivo,''),'arquivo')||')'
    where id in (select id from _alvo where not mgf);
   get diagnostics n_canc = row_count;
-  insert into titulos_pagar (empresa_id, vencimento, pagamento, fornecedor, descricao, nota_fiscal, conta_codigo, centro, departamento_id,
+  -- documento = referência única da linha do relatório (o MGF tem lançamentos legítimos iguais: mesma data, fornecedor e valor)
+  insert into titulos_pagar (empresa_id, documento, vencimento, pagamento, fornecedor, descricao, nota_fiscal, conta_codigo, centro, departamento_id,
          valor_previsto, valor_pago, juros, desconto, status, cooperativa, placa, observacao, origem, controle_pagamentos, importacao_id)
-  select p_empresa, venc, pgto, forn, descr, nf, conta, depto, dep, greatest(parcela, pago), pago,
+  select p_empresa, 'MGF '||left(v_imp::text,8)||' · '||coalesce(linha, (row_number() over ())::text), venc, pgto, forn, descr, nf, conta, depto, dep, greatest(parcela, pago), pago,
          greatest(pago - parcela, 0), greatest(parcela - pago, 0), 'Pago', coop, placa,
          concat_ws(' | ', obs, 'Importado do relatório MGF ('||coalesce(nullif(p_arquivo,''),'arquivo')||coalesce(', linha '||linha,'')||')'), 'mgf', false, v_imp
     from _mgf where not fora;
