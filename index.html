@@ -3078,7 +3078,7 @@ function renderTitulos(tipo){
   const lista = (fil==='aberto'?aberto:fil==='vencido'?vencidos:fil==='liq'?liq:base)
     .filter(t=>!busca || ((t.forn||t.cli||'')+' '+(acc(t.conta)?acc(t.conta).n:t.conta)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
 
-  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn" onclick="cpCadastros()">'+icon('users',14)+' Cooperativas, voluntários e placas</button><button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
+  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn" onclick="cpMgfAbrir()" title="Carregar os pagamentos reais de meses anteriores a 01/12/2026 (relatório MGF da Hinova)">'+icon('upload',14)+' Importar relatório MGF</button>'+'<button class="btn" onclick="cpCadastros()">'+icon('users',14)+' Cooperativas, voluntários e placas</button><button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
   if(pagar) h+=cpAlertasHtml(base);
   h+='<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">';
   h+=kpi(pagar?'A pagar':'A receber', money(soma(aberto),true), null, aberto.length+' título(s) em aberto');
@@ -3864,6 +3864,113 @@ async function cpPlacasConfirmar(){
   toast('Base de placas atualizada: '+r.novas+' nova(s), '+r.alteradas+' alterada(s)');
   await cpCarregarCoops(state.empresa, true);
   cpCadastros('placa');
+}
+/* ---------- Importação do relatório MGF (Hinova): despesas PAGAS antes de 01/12/2026 ----------
+   Lê todas as abas, acha os blocos com cabeçalho "Situação parcela" (o mesmo arquivo pode ter vários
+   blocos exportados em datas diferentes, que se sobrepõem) e fica só com CONTAS A PAGAR / PAGA.
+   Linha repetida em blocos diferentes conta uma vez (vale a maior quantidade encontrada num mesmo bloco).
+   A gravação é do banco (pagar_importar_mgf), sempre com prévia. */
+let CP_MGF = null;
+function cpMgfAbrir(){
+  if(!cpPodeOperar()) return;
+  let h = drawerHead('Importar relatório MGF', 'Despesas pagas de meses anteriores a 01/12/2026');
+  h += '<div class="drawer-body">'+
+    '<div class="cp-sub" style="margin-bottom:12px">Use o relatório "MGF - Relatório / Resultado" da Hinova. Entram só as despesas <b>pagas</b> do período escolhido. '+
+    'O que já existia no período (lançamentos antigos e programações em aberto) é <b>substituído</b>: fica cancelado com motivo e com cópia de segurança. '+
+    'Despesas lançadas no sistema a partir de 01/12 nunca são tocadas. Transferências entre contas e aplicações ficam fora da DRE.</div>'+
+    '<div class="field"><label>Arquivo (.xlsx)</label><input type="file" id="mgfArq" accept=".xlsx,.xls" onchange="cpMgfLer(this.files[0])"></div>'+
+    '<div id="mgfInfo"></div><div id="mgfPrev"></div></div>'+
+    '<div class="drawer-foot"><button class="btn" onclick="closeDrawer()">Fechar</button></div>';
+  openDrawer(h); CP_MGF = null;
+}
+function cpMgfData(v){
+  if(v instanceof Date && !isNaN(v)){ const d=new Date(v.getTime()+12*3600e3); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+  const m = String(v||'').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if(m) return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+  const i = String(v||'').trim().match(/^(\d{4})-(\d{2})-(\d{2})/); return i ? i[0] : null;
+}
+function cpMgfNum(v){
+  if(typeof v==='number') return Math.round(v*100)/100;
+  if(v instanceof Date) return null;
+  let s = String(v==null?'':v).replace(/R\$\s*/,'').trim(); if(!s) return null;
+  if(s.includes(',')) s = s.replace(/\./g,'').replace(',','.');
+  const n = Number(s); return isFinite(n) ? Math.round(n*100)/100 : null;
+}
+async function cpMgfLer(arq){
+  const info=$('mgfInfo'), prev=$('mgfPrev'); CP_MGF=null; prev.innerHTML='';
+  if(!arq){ info.innerHTML=''; return; }
+  info.innerHTML = '<div class="cp-sub">Lendo '+esc(arq.name)+'…</div>';
+  try{
+    const wb = XLSX.read(await arq.arrayBuffer(), {type:'array', cellDates:true});
+    const sem = v=>String(v||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().trim();
+    const blocos = []; let cab=null, bl=null;
+    wb.SheetNames.forEach(nome=>{
+      const L = XLSX.utils.sheet_to_json(wb.Sheets[nome], {header:1, raw:true, defval:null});
+      cab = null;
+      L.forEach((r,i)=>{
+        if(!r || !r.length) return;
+        if(sem(r[0])==='SITUACAO PARCELA'){ cab = r.map(sem); bl = {aba:nome, linhas:[]}; blocos.push(bl); return; }
+        if(!cab || sem(r[0])!=='PAGA' || sem(r[1])!=='CONTAS A PAGAR') return;
+        const c = n=>{ let k=cab.indexOf(n); if(k<0) k=cab.findIndex(x=>x.startsWith(n)); return k>=0 ? r[k] : null; };
+        const pgto = cpMgfData(c('DATA PAGAMENTO')); if(!pgto) return;
+        const vp = c('VALOR PAGAMENTO'), parcela = cpMgfNum(c('VALOR PARCELA'));
+        // o Excel às vezes transforma o valor pago em data (ex.: 16.11 → 16/nov): aí vale o valor da parcela
+        let pago = (vp instanceof Date) ? parcela : cpMgfNum(vp);
+        if(pago==null) pago = parcela;
+        bl.linhas.push({linha:nome+' '+(i+1), pgto, venc:cpMgfData(c('DATA VENCIMENTO')), forn:c('FORNECEDOR'), desc:c('DESCRICAO'), nf:c('NOTA FISCAL'),
+          depto:c('DEPARTAMENTO'), ctrl:c('CONTROLE INTERNO'), obs:c('OBSERVACOES'), coop:c('COOPERATIVA'), placa:c('VEICULO'),
+          valor_parcela:parcela, valor_pago:pago});
+      });
+    });
+    const usados = blocos.filter(b=>b.linhas.length);
+    if(!usados.length) throw new Error('Não achei despesas pagas (Situação "PAGA", Operação "CONTAS A PAGAR") com o cabeçalho "Situação parcela".');
+    const chave = x=>[sem(x.forn), x.venc, x.pgto, x.valor_pago].join('|');
+    const melhor = new Map();   // chave -> linhas do bloco com mais ocorrências
+    usados.forEach(b=>{ const g=new Map(); b.linhas.forEach(x=>{ const k=chave(x); (g.get(k)||g.set(k,[]).get(k)).push(x); });
+      g.forEach((arr,k)=>{ if(!melhor.has(k) || melhor.get(k).length < arr.length) melhor.set(k, arr); }); });
+    const linhas = [...melhor.values()].flat().sort((a,b)=>a.pgto.localeCompare(b.pgto));
+    const brutas = usados.reduce((s,b)=>s+b.linhas.length,0);
+    const ds = linhas.map(x=>x.pgto), dmin = ds[0], dmax = ds[ds.length-1];
+    CP_MGF = {arquivo:arq.name, linhas, dmin, dmax};
+    const fim = dmax > '2026-11-30' ? '2026-11-30' : dmax;
+    info.innerHTML = '<div class="cp-alert" style="margin-bottom:10px">'+icon('check',14)+'<span>'+linhas.length+' pagamento(s) de '+fdate(new Date(dmin+'T12:00'))+' a '+fdate(new Date(dmax+'T12:00'))+
+      ' em '+usados.length+' bloco(s)'+(brutas>linhas.length?' · '+(brutas-linhas.length)+' linha(s) repetidas entre blocos foram ignoradas':'')+'.</span></div>'+
+      '<div class="cp-row">'+fld('mgfIni','Período: de', dmin.slice(0,8)+'01','date')+fld('mgfFim','até', fim,'date')+'</div>'+
+      '<div class="cp-sub" style="margin:-4px 0 10px">Tudo o que existir no período escolhido é substituído por este arquivo. Se outro arquivo for mais completo para um mês, deixe esse mês fora daqui e importe-o depois.</div>'+
+      '<button class="btn" onclick="cpMgfPrevia()">Ver prévia</button>';
+    await cpMgfPrevia();
+  }catch(e){ console.error(e); info.innerHTML = '<div class="cp-alert">'+esc(e.message||String(e))+'</div>'; }
+}
+async function cpMgfChamar(simular){
+  const m=CP_MGF; return sb.rpc('pagar_importar_mgf', {p_empresa:EMPRESA_IDS[state.empresa], p_arquivo:m.arquivo, p_ini:$('mgfIni').value, p_fim:$('mgfFim').value, p_linhas:m.linhas, p_simular:simular});
+}
+async function cpMgfPrevia(){
+  const prev=$('mgfPrev'); if(!CP_MGF || !prev) return;
+  prev.innerHTML = '<div class="cp-sub">Calculando prévia…</div>';
+  const { data:r, error } = await cpMgfChamar(true);
+  if(error){ cpRpcErro(error); prev.innerHTML=''; return; }
+  const li=(k,v,cls)=>'<div class="cp-li"><span>'+k+'</span><span'+(cls?' class="'+cls+'"':'')+'>'+v+'</span></div>';
+  const mes = m=>{ const [y,mm]=m.split('-'); return ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][Number(mm)-1]+'/'+y; };
+  let h = '<div class="cp-sec">Prévia</div>';
+  h += '<table class="tbl" style="margin-bottom:10px"><thead><tr><th>Mês do pagamento</th><th style="text-align:right">Despesas</th><th style="text-align:right">Valor</th></tr></thead><tbody>'+
+    r.por_mes.map(z=>'<tr><td>'+esc(mes(z.mes))+'</td><td style="text-align:right">'+z.qtd+'</td><td style="text-align:right">'+cpMoney(z.valor)+'</td></tr>').join('')+
+    '<tr><td><b>Total</b></td><td style="text-align:right"><b>'+r.despesas+'</b></td><td style="text-align:right"><b>'+cpMoney(r.valor_despesas)+'</b></td></tr></tbody></table>';
+  h += li('Lançamentos antigos do período que serão cancelados', r.cancelar+' ('+cpMoney(r.valor_cancelar)+')'+(r.cancelar_abertos?' · '+r.cancelar_abertos+' estavam "em aberto"':''));
+  if(r.substituir_mgf) h += li('Importação MGF anterior do período (substituída)', r.substituir_mgf);
+  if(r.fora_dre.length) h += '<div class="cp-sub" style="margin:10px 0 4px"><b>Fora da DRE</b> (transferências entre contas e aplicações: não entram como despesa): '+r.fora_dre.length+' · '+cpMoney(r.fora_dre.reduce((s,x)=>s+Number(x.valor),0))+'</div>'+
+    r.fora_dre.map(x=>'<div class="cp-sub">'+fdate(new Date(x.data+'T12:00'))+' · '+esc(x.descricao||'')+' · '+cpMoney(x.valor)+'</div>').join('');
+  if(r.sem_categoria.length) h += '<div class="cp-sub" style="margin:10px 0 4px;color:var(--neg)"><b>Sem categoria</b> (entram e ficam para você classificar): '+r.sem_categoria.length+'</div>'+
+    r.sem_categoria.map(x=>'<div class="cp-sub">'+fdate(new Date(x.data+'T12:00'))+' · '+esc(x.descricao||'')+' · '+esc(x.fornecedor||'')+' · '+cpMoney(x.valor)+'</div>').join('');
+  h += '<div class="cp-inline" style="margin-top:14px"><button class="btn primary" id="mgfOk" onclick="cpMgfConfirmar()">'+icon('check',13)+' Confirmar importação</button></div>';
+  prev.innerHTML = h;
+}
+async function cpMgfConfirmar(){
+  if(!CP_MGF) return;
+  const btn=$('mgfOk'); if(btn){ btn.disabled=true; btn.textContent='Importando…'; }
+  const { data:r, error } = await cpMgfChamar(false);
+  if(error){ cpRpcErro(error); if(btn){ btn.disabled=false; btn.textContent='Confirmar importação'; } return; }
+  toast('Relatório MGF importado: '+r.inseridas+' despesa(s) paga(s); '+r.canceladas+' lançamento(s) antigo(s) cancelado(s)');
+  CP_MGF = null; closeDrawer();
+  await recarregarBaseReal(state.empresa);
 }
 async function cpCadAdicionar(aba){
   const emp = state.empresa, eid = EMPRESA_IDS[emp];
