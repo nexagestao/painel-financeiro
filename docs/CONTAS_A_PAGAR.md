@@ -43,6 +43,21 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 - **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
 - **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
 
+## Importar relatório MGF (meses anteriores a 01/12/2026)
+Botão **Importar relatório MGF** no Contas a Pagar (só administrador). Carrega as despesas **pagas** do relatório "MGF - Relatório / Resultado" da Hinova:
+- **Leitura**:
+  - lê todas as abas e junta os blocos exportados em datas diferentes; uma linha repetida entre blocos conta uma vez;
+  - usa a coluna "Data vencimento", e não a "original";
+  - quando o Excel transformou o valor pago em data (16.11 → 16/nov), vale o valor da parcela.
+- **Período**:
+  - você escolhe o início e o fim, sempre antes de 01/12/2026;
+  - tudo o que havia no período é **substituído**: lançamentos antigos e programações em aberto ficam **cancelados com motivo**, e uma importação MGF anterior do mesmo período é trocada pela nova;
+  - antes de qualquer mudança, uma cópia vai para `backup.bkp_titulos_pagar_mgf`;
+  - despesas do controle de pagamentos nunca são tocadas.
+- **Fora da DRE**: transferências entre contas, aplicações e resgates.
+- **Categoria**: pelo nome da descrição (plano de contas e apelidos aprovados, como Sindicância → 2.1.05, Ajuda profissional → 3.1.04 e Brindes e eventos comerciais → 3.1.03). O que não casa entra sem categoria e aparece na prévia.
+- Sempre há **prévia** com totais por mês antes de gravar (`pagar_importar_mgf`, `p_simular`).
+
 ## Cadastro em janela e histórico por campo
 - **Janela central**: o cadastro e a edição abrem numa janela no centro da tela, com seções recolhíveis (Dados, Classificação, Operacional, Pagamento, Recorrência, Documentação e Observações), atalhos para cada seção e os botões Cancelar e Salvar sempre visíveis. Os campos e as regras são os mesmos de antes. Ao salvar, todas as seções se abrem, para que nenhum aviso fique escondido.
 - **Histórico** (no detalhe, "Ver alterações"): uma linha por campo alterado, com data, usuário, campo, valor anterior (riscado) e valor novo. Os valores aparecem formatados (moeda, data, nome do departamento, da conta e da categoria). Mostra também a criação da despesa e cada pagamento. Lê a tabela `auditoria`, por isso só o administrador vê.
@@ -122,6 +137,7 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_09_cap_centro_vira_departamento.sql` | Cada centro da planilha vira departamento e os títulos do Contas a Pagar passam a apontar para ele. |
 | `20261206_11_cap_documentos_drive.sql` | Documentos do Drive: tabela `pagar_documentos_drive`, leitura do nome do arquivo, vínculo automático e manual, sincronização por chave. Também a regra das contas coletivas em `pagar_campos_faltando`. |
 | `20261206_12_cap_base_placas.sql` | Base de placas do SGA (`placas`) e importação com prévia (`placas_importar`). |
+| `20261206_15_importar_relatorio_mgf.sql` | `pagar_importar_mgf` (relatório MGF com prévia, sobreposição do período e backup) e `mgf__norm`. |
 | `20261206_14_fase1_serie_escopo.sql` | `pagar_salvar` aceita o escopo `serie` (toda a série, só parcelas em aberto e sem pagamento). |
 | `20261206_13_fase0_seguranca_travas.sql` | Fase 0 da auditoria: contas bancárias, saldos e Contas a Receber só o administrador grava; borderô só Administrador e Financeiro (`pode_operar_bordero`); `sync_log` só o administrador lê; `search_path` fixo nas funções do Drive; trigger `titulos_pagar_trava_pago` (despesa paga não muda vencimento nem valor). |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
