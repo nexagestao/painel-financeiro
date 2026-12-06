@@ -1307,9 +1307,22 @@ function setRole(r){
   toast('Visualizando como perfil: '+r);
   render();
 }
+/* Rota na URL (#/pagar, #/admin/usuarios): o F5 volta para a mesma tela.
+   A permissão continua sendo conferida em render() via podeVer(). Hashes com
+   "=" (retorno de login/recuperação de senha do Supabase) são ignorados. */
+let ROTA_INICIAL=(function(){ const m=(location.hash||'').match(/^#\/([\w-]+)(?:\/([\w-]+))?$/); return m?{view:m[1],admin:m[2]||null}:null; })();
+function aplicarRotaInicial(){
+  if(!ROTA_INICIAL || !currentUser || !podeVer(ROTA_INICIAL.view)) return;
+  state.view=ROTA_INICIAL.view; state.adminPage=ROTA_INICIAL.view==='admin'?ROTA_INICIAL.admin:null; ROTA_INICIAL=null;
+}
+function gravarRota(){
+  if(!currentUser) return;
+  const h='#/'+state.view+(state.view==='admin'&&state.adminPage?'/'+state.adminPage:'');
+  if(location.hash!==h){ try{ history.replaceState(null,'',h); }catch(e){} }
+}
 function go(view){
   if(!podeVer(view)){ toast('Acesso não autorizado para o perfil '+state.role); return; }
-  state.view=view; state.adminPage=null; render();
+  ROTA_INICIAL=null; state.view=view; state.adminPage=null; render();
   $('content').scrollTop=0;
 }
 
@@ -3809,7 +3822,7 @@ body.kpi4 #content > .kpi-grid > .kpi:nth-child(n+5){display:none}
 </style>
 <script>
 /* =========================== ADMINISTRAÇÃO =========================== */
-function goAdmin(page){ state.view='admin'; state.adminPage=page; render(); $('content').scrollTop=0; }
+function goAdmin(page){ ROTA_INICIAL=null; state.view='admin'; state.adminPage=page; render(); $('content').scrollTop=0; }
 const ADMIN_CARDS=[
   {id:'importacoes', ic:'upload',  t:'Importações',        d:'Histórico, pendências e nova importação de planilhas Excel.'},
   {id:'empresas',    ic:'building',t:'Empresas',           d:'Cadastro das empresas atendidas pela plataforma.'},
@@ -7955,7 +7968,9 @@ function render(){
     toast('Acesso negado: empresa não autorizada para o seu usuário');
     state.empresa = primeira;
   }
+  aplicarRotaInicial();
   if(currentUser && !podeVer(state.view)){ state.view = PERFIS[state.role].mods[0]; state.adminPage = null; }
+  gravarRota();
   if(COB.emp && COB.emp!==state.empresa){ COB.emp=null; COB.boletos=[]; }
   if(REC.emp && REC.emp!==state.empresa){ REC.emp=null; REC.papel=null; recPapelCarregar().then(render); }
   if(RH.emp && RH.emp!==state.empresa){ RH.emp=null; RH.pode=false; rhPapelCarregar().then(render); }
