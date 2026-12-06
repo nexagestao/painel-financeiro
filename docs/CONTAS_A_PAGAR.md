@@ -53,11 +53,31 @@ No detalhe de uma despesa sem repetição aparece o botão **"Criar repetição"
 - **Cadastros** (botão "Cooperativas e voluntários" no Contas a Pagar): tabelas `cooperativas` e `voluntarios`. Dá para colar uma lista inteira, um nome por linha; para voluntários, `Nome ; Cooperativa`. Itens podem ser inativados. Quando há cooperativas cadastradas, a despesa só aceita cooperativa do cadastro.
 - **Campos obrigatórios por categoria** (`pagar_campos_faltando`, mesma regra no front):
   - 2.1 Sinistro, 2.2 Assistência e 2.3 Rastreador: placa, cooperativa, voluntário e associado;
-  - 3.3.6 Viagens: cooperativa.
+  - 3.3.6 Viagens: cooperativa;
+  - contas coletivas (2.1.07 Seguro RC/D&O, 2.3.01 Mensalidade de rastreamento e 2.3.04 Central de monitoramento): só cooperativa (ou rateio).
   - Despesa rateada entre cooperativas dispensa placa, voluntário e associado.
 - **Pendências:** despesas já lançadas sem esses dados ganham a marca "Dados" na lista, um aviso com o filtro "Ver só essas" e um alerta no detalhe. A baixa não é bloqueada.
 - **Rateio** (`titulos_pagar.rateio` = `[{cooperativa, pct}]`, soma 100%): a despesa é paga cheia uma vez só. Os nomes também vão para `cooperativa_rateio`. O "Resultado por Cooperativa" usa o percentual de cada uma (antes dividia igual). Na tela há os botões "Dividir igualmente" e "Todas as ativas", e cada linha pode ser preenchida por % ou por valor.
 - **Departamento:** o antigo "Centro (legado)" da planilha virou departamento (migration 09). No detalhe aparece um campo só.
+
+## Base de placas (relatório do SGA)
+- Tabela `placas`: placa (só letras e números, maiúsculas), matrícula, associado, voluntário, cooperativa e `ativa`. Só o administrador lê, porque há dados pessoais. A escrita é feita só pela função `placas_importar`.
+- **Importar ou atualizar:** em Contas a Pagar › "Cooperativas, voluntários e placas" › aba **Placas**, escolha o relatório do SGA (.xls, que é uma tabela HTML, .xlsx ou .csv) com as colunas Nome, Matrícula Associado, Placa, Voluntário e Cooperativa.
+  - Sempre aparece uma **prévia** antes de gravar: novas, alteradas, iguais, ausentes, sem placa, repetidas com dados diferentes e fora do padrão.
+  - Opção de inativar as placas que não vieram no relatório.
+  - Cooperativas e voluntários novos entram no cadastro com a grafia do SGA (sem espaço duplo). O voluntário fica ligado à cooperativa em que mais aparece.
+  - Cada importação fica registrada em `importacoes` (abas = "Base de placas (SGA)"). Alterações e inativações ficam na `auditoria`.
+- **Na despesa:** ao digitar a placa, a busca é **exata** e preenche associado, voluntário e cooperativa.
+  - Placa fora da base → aviso, e os campos ficam como estão.
+  - Placa inativa → aviso, e só preenche se você clicar em "Usar mesmo assim".
+  - Ao abrir uma despesa já salva, a tela mostra se os dados conferem com a base ou estão diferentes (com o botão "Usar os dados da base").
+  - Tudo pode ser corrigido à mão, e a alteração fica no histórico da despesa.
+- Placa repetida no arquivo com dados diferentes **não entra**: o sistema não escolhe sozinho.
+
+## Documentos do Drive (só banco, tela ainda não feita)
+Tabela `pagar_documentos_drive` e funções `drive_sync` (com chave), `drive_vincular`, `drive_desvincular` e `drive_ignorar`.
+- O nome do arquivo (`AAAA-MM-DD_Fornecedor_Valor_...`) é lido e o arquivo é ligado à despesa quando só há um candidato. NF e recibo preenchem o anexo e a NF da despesa; o comprovante vai para o pagamento.
+- Carga de dez/2026 feita: 42 arquivos, 25 vinculados e 17 pendentes.
 
 ## Conciliação bancária (etapa 1)
 Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e só funciona para a Agibens.
@@ -89,6 +109,8 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_07_cap_conta_boleto_fornecedor.sql` | `titulos_pagar.conta_bancaria_id` e `linha_digitavel`; `fornecedores.recebe_por` e `hinova_cadastrado`; `pagar_salvar` grava a conta (valida a empresa) e a linha digitável. |
 | `20261206_08_cap_cooperativa_rateio.sql` | Tabelas `cooperativas` e `voluntarios` (RLS admin, auditoria); `titulos_pagar.voluntario`, `associado` e `rateio`; `pagar_campos_faltando`; `pagar_salvar` valida os obrigatórios, o rateio (soma 100%) e o cadastro de cooperativas. |
 | `20261206_09_cap_centro_vira_departamento.sql` | Cada centro da planilha vira departamento e os títulos do Contas a Pagar passam a apontar para ele. |
+| `20261206_11_cap_documentos_drive.sql` | Documentos do Drive: tabela `pagar_documentos_drive`, leitura do nome do arquivo, vínculo automático e manual, sincronização por chave. Também a regra das contas coletivas em `pagar_campos_faltando`. |
+| `20261206_12_cap_base_placas.sql` | Base de placas do SGA (`placas`) e importação com prévia (`placas_importar`). |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
