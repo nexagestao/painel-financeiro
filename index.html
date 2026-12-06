@@ -9847,7 +9847,7 @@ const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
 const COLS_PAGAR_CTRL = 'id,origem,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
 const CP_PGTOS = {}, DEPTOS = {};
-const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio';
+const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem';
 async function carregarEmpresaReal(emp){
   const EMP_ID = EMPRESA_IDS[emp];
   if(!EMP_ID) return;
@@ -9888,7 +9888,7 @@ async function carregarEmpresaReal(emp){
       conta:r.conta_codigo, centro:r.centro||'', banco:r.banco||'',
       comp:compStr(venc), emissao:venc, venc, pgto,
       vprev:Number(r.valor_previsto), vpago:Number(r.valor_pago||0), status,
-      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null};
+      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||''};
     if(!c){
       // lançamento antigo (antes do controle de pagamentos): dados cadastrais para exibir, filtrar e editar
       const dep = (DEPTOS[emp]||[]).find(d=>d.id===r.departamento_id);
@@ -9919,7 +9919,7 @@ async function carregarEmpresaReal(emp){
       desc:r.cliente, conta:r.conta_codigo, centro:'Receitas', banco:'',
       comp:compStr(venc), emissao:venc, venc, rec,
       vprev:Number(r.valor_previsto), vrec:Number(r.valor_recebido||0), status,
-      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null};
+      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||''};
   });
 
   // DRE e Demonstrativo do Fluxo usam todos os títulos reais, de qualquer mês
@@ -12958,14 +12958,19 @@ const MGF_NOV_RECEBER = [
 ];
 function aplicarReconciliacaoMGF(){
   const AGO = 7, SET = 8, OUT = 9, NOV = 10;
-  if(!PAGAR.AGIBENS.some(t=>t.id==='MGA-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_AGO_PAGAR);
-  if(!RECEBER.AGIBENS.some(t=>t.id==='MGA-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_AGO_RECEBER);
-  if(!PAGAR.AGIBENS.some(t=>t.id==='MGS-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_SET_PAGAR);
-  if(!RECEBER.AGIBENS.some(t=>t.id==='MGS-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_SET_RECEBER);
-  if(!PAGAR.AGIBENS.some(t=>t.id==='MGO-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_OUT_PAGAR);
-  if(!RECEBER.AGIBENS.some(t=>t.id==='MGO-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_OUT_RECEBER);
-  if(!PAGAR.AGIBENS.some(t=>t.id==='MGN-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_NOV_PAGAR);
-  if(!RECEBER.AGIBENS.some(t=>t.id==='MGN-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_NOV_RECEBER);
+  // Mês com despesas E receitas do relatório MGF já importadas no banco (origem 'mgf'):
+  // a DRE usa o banco (já calculado em VAL) e a cópia fixa abaixo não entra nem é somada.
+  const noBanco = m => PAGAR.AGIBENS.some(t=>t.origem==='mgf' && t.status!=='Cancelado' && t.pgto && t.pgto.getFullYear()===ANO && t.pgto.getMonth()===m)
+    && RECEBER.AGIBENS.some(t=>t.origem==='mgf' && t.status!=='Cancelado' && t.rec && t.rec.getFullYear()===ANO && t.rec.getMonth()===m);
+  const usaFixo = {[AGO]:!noBanco(AGO), [SET]:!noBanco(SET), [OUT]:!noBanco(OUT), [NOV]:!noBanco(NOV)};
+  if(usaFixo[AGO] && !PAGAR.AGIBENS.some(t=>t.id==='MGA-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_AGO_PAGAR);
+  if(usaFixo[AGO] && !RECEBER.AGIBENS.some(t=>t.id==='MGA-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_AGO_RECEBER);
+  if(usaFixo[SET] && !PAGAR.AGIBENS.some(t=>t.id==='MGS-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_SET_PAGAR);
+  if(usaFixo[SET] && !RECEBER.AGIBENS.some(t=>t.id==='MGS-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_SET_RECEBER);
+  if(usaFixo[OUT] && !PAGAR.AGIBENS.some(t=>t.id==='MGO-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_OUT_PAGAR);
+  if(usaFixo[OUT] && !RECEBER.AGIBENS.some(t=>t.id==='MGO-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_OUT_RECEBER);
+  if(usaFixo[NOV] && !PAGAR.AGIBENS.some(t=>t.id==='MGN-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_NOV_PAGAR);
+  if(usaFixo[NOV] && !RECEBER.AGIBENS.some(t=>t.id==='MGN-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_NOV_RECEBER);
   const realizadoAgosto = {};
   MGF_AGO_PAGAR.forEach(t=>{ realizadoAgosto[t.conta] = (realizadoAgosto[t.conta]||0) + t.vpago; });
   // Recebimento em conta redutora de custo (ex.: 2.1.99 Cota de Participação)
@@ -12986,10 +12991,10 @@ function aplicarReconciliacaoMGF(){
   todasContas.forEach(code=>{
     if(!/^\d/.test(code)) return;
     if(!VAL.AGIBENS[code]) VAL.AGIBENS[code] = {prev:Array(12).fill(0), real:Array(12).fill(null)};
-    VAL.AGIBENS[code].real[AGO] = realizadoAgosto[code] || 0;
-    VAL.AGIBENS[code].real[SET] = realizadoSetembro[code] || 0;
-    VAL.AGIBENS[code].real[OUT] = realizadoOutubro[code] || 0;
-    VAL.AGIBENS[code].real[NOV] = realizadoNovembro[code] || 0;
+    if(usaFixo[AGO]) VAL.AGIBENS[code].real[AGO] = realizadoAgosto[code] || 0;
+    if(usaFixo[SET]) VAL.AGIBENS[code].real[SET] = realizadoSetembro[code] || 0;
+    if(usaFixo[OUT]) VAL.AGIBENS[code].real[OUT] = realizadoOutubro[code] || 0;
+    if(usaFixo[NOV]) VAL.AGIBENS[code].real[NOV] = realizadoNovembro[code] || 0;
   });
 }
 
