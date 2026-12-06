@@ -43,6 +43,10 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 - **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
 - **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
 
+## Cadastro em janela e histórico por campo
+- **Janela central**: o cadastro e a edição abrem numa janela no centro da tela, com seções recolhíveis (Dados, Classificação, Operacional, Pagamento, Recorrência, Documentação e Observações), atalhos para cada seção e os botões Cancelar e Salvar sempre visíveis. Os campos e as regras são os mesmos de antes. Ao salvar, todas as seções se abrem, para que nenhum aviso fique escondido.
+- **Histórico** (no detalhe, "Ver alterações"): uma linha por campo alterado, com data, usuário, campo, valor anterior (riscado) e valor novo. Os valores aparecem formatados (moeda, data, nome do departamento, da conta e da categoria). Mostra também a criação da despesa e cada pagamento. Lê a tabela `auditoria`, por isso só o administrador vê.
+
 ## Resumo da repetição e parcelas
 No detalhe de qualquer parcela de uma repetição aparece o bloco **Repetição · parcela N de M**:
 - **totais**: previsto, pago e em aberto; e as quantidades de parcelas pagas, pendentes e vencidas;
