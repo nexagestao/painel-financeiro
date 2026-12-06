@@ -16,7 +16,7 @@ A DRE segue em **regime de caixa**.
 | Correção | Pagamento nunca é apagado: correção por **estorno** com motivo. Título nunca é apagado: **cancelamento** com motivo, só sem pagamentos ativos e fora de borderô. |
 | Duplicidade | Mesmo fornecedor + vencimento + valor gera aviso, e o lançamento só segue com confirmação. Pagamento repetido (duplo clique, rede) é bloqueado pela chave de idempotência. |
 | NF | "Aguardando NF" ou documento "Pendente" **pode ser pago**, mas fica sinalizado (alerta na lista, no detalhe e na baixa). |
-| Recorrência | Na criação, o formulário pergunta se a despesa se repete (semanal, quinzenal, mensal, anual ou a cada N dias; até 120 lançamentos, por quantidade ou data final). Na edição de uma parcela, é possível aplicar a mudança "só nesta" ou "nesta e nas seguintes ainda não pagas". |
+| Recorrência | Na criação, o formulário pergunta se a despesa se repete (semanal, quinzenal, mensal, anual ou a cada N dias; até 120 lançamentos, por quantidade ou data final). Ao **salvar** a edição de uma parcela que tem próximas parcelas em aberto, o sistema pergunta: "Só nesta" ou "Nesta e nas próximas". Nas próximas, o vencimento anda o mesmo número de dias, e NF, documento e anexo de cada uma não mudam. Despesas vindas da planilha não formam série e por isso não perguntam. |
 | Fornecedores | Cadastro `fornecedores` (único por nome normalizado), com CPF/CNPJ, PIX e dados bancários. É visível só ao administrador. |
 | Departamento | Setor de origem da despesa (`departamentos`). Pode ser criado no próprio formulário. |
 | Auditoria | `auditoria` grava o antes e o depois de títulos do controle, pagamentos, fornecedores e departamentos. O detalhe do título mostra o histórico. |
@@ -35,6 +35,46 @@ Ao confirmar no borderô o pagamento de um título do novo controle, é registra
 (`pagar_registrar_pagamento`, com `bordero_item_id` e a conta do borderô). O valor não pode passar do
 saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcialmente pagos podem entrar em borderô.
 
+## Conta de pagamento, boleto e dados do fornecedor
+- **Conta de pagamento** no cadastro da despesa (`titulos_pagar.conta_bancaria_id`): de onde sai o dinheiro. Vem marcada na baixa e, com isso, o pagamento já entra na conta certa para a conciliação. Em despesas repetidas, ao alterar "esta e as próximas", a conta vale para todas. A lista do Contas a Pagar tem filtro por conta (inclusive "Sem conta definida").
+- **Linha digitável / código de barras** do boleto (`titulos_pagar.linha_digitavel`), só no título em que foi informada.
+- **Fornecedor › Recebe por** (`fornecedores.recebe_por`): PIX exige a chave; Transferência exige banco, agência e conta; **Boleto não exige dados bancários**. Ao escolher um fornecedor que recebe por boleto, a forma de pagamento vem como Boleto.
+- **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
+- **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
+
+## Criar repetição a partir de um lançamento solto
+No detalhe de uma despesa sem repetição aparece o botão **"Criar repetição"** (função `pagar_criar_serie`).
+- Você escolhe a periodicidade e a quantidade (ou a data final). O lançamento vira a parcela 1.
+- **Prévia** antes de gravar: para cada data seguinte, um lançamento solto do mesmo fornecedor a até 10 dias é **aproveitado** (vinculado à série, mantendo valor, vencimento, NF e pagamentos dele). Os que faltarem são **criados** copiando os dados do original: categoria, departamento, conta, placa, cooperativa, rateio etc.
+- Na prévia dá para desmarcar um aproveitamento. Nesse caso, aquele lançamento fica solto e a parcela daquela data é criada.
+- Depois disso, editar qualquer parcela pergunta se a alteração vale também para as próximas.
+
+## Cooperativa, voluntário, associado e rateio
+- **Cadastros** (botão "Cooperativas e voluntários" no Contas a Pagar): tabelas `cooperativas` e `voluntarios`. Dá para colar uma lista inteira, um nome por linha; para voluntários, `Nome ; Cooperativa`. Itens podem ser inativados. Quando há cooperativas cadastradas, a despesa só aceita cooperativa do cadastro.
+- **Campos obrigatórios por categoria** (`pagar_campos_faltando`, mesma regra no front):
+  - 2.1 Sinistro, 2.2 Assistência e 2.3 Rastreador: placa, cooperativa, voluntário e associado;
+  - 3.3.6 Viagens: cooperativa.
+  - Despesa rateada entre cooperativas dispensa placa, voluntário e associado.
+- **Pendências:** despesas já lançadas sem esses dados ganham a marca "Dados" na lista, um aviso com o filtro "Ver só essas" e um alerta no detalhe. A baixa não é bloqueada.
+- **Rateio** (`titulos_pagar.rateio` = `[{cooperativa, pct}]`, soma 100%): a despesa é paga cheia uma vez só. Os nomes também vão para `cooperativa_rateio`. O "Resultado por Cooperativa" usa o percentual de cada uma (antes dividia igual). Na tela há os botões "Dividir igualmente" e "Todas as ativas", e cada linha pode ser preenchida por % ou por valor.
+- **Departamento:** o antigo "Centro (legado)" da planilha virou departamento (migration 09). No detalhe aparece um campo só.
+
+## Conciliação bancária (etapa 1)
+Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e só funciona para a Agibens.
+- **Sem depender de OFX** (aba "Pagamentos do CAP", a que abre por padrão): cada pagamento do Contas a Pagar aparece como *A conciliar*, *Conciliado* (marcado à mão) ou *Conciliado (extrato)*. Na baixa, a opção "Já conferi no banco" vem marcada e concilia na hora. Na tela, dá para conciliar um a um (informando conta e data, se faltarem) ou vários de uma vez, e também desfazer. Função `conc_marcar_pagamento`; colunas `pagar_pagamentos.conciliado_manual*`.
+- **Importar extrato (OFX):** o arquivo é lido no navegador e só os lançamentos são enviados a `conc_importar`. Lançamentos antes de 01/12/2026 são ignorados. Uma linha repetida não entra de novo (chave = FITID + data + valor). Na 1ª importação, o número da conta que vem no OFX fica guardado (`contas_bancarias.ofx_acctid`): nas seguintes, a conta é reconhecida sozinha, e um arquivo de outra conta gera aviso.
+- **Casamento automático** (`conc_casar_auto`): saída do extrato ↔ pagamento ainda não conciliado com o mesmo valor total. Vale para pagamento na mesma conta (até ±3 dias) ou sem conta (até ±5 dias). Só vincula quando o par é único dos dois lados.
+- **Ao conciliar**, a data e a conta do pagamento passam a ser as do banco (regime de caixa). A observação guarda a data anterior e a auditoria guarda o antes e o depois. É assim que os 21 pagamentos da carga (data estimada, sem conta) ficam corretos.
+- **Manual:** marcar um ou mais pagamentos cuja soma feche com a saída (`conc_vincular`). Ou **"Baixar e conciliar"** uma despesa em aberto: registra o pagamento com a data, a conta e o valor do banco (`conc_baixar_titulo`).
+- **Sem vínculo:** transferência, tarifa, aplicação etc. (`conc_ignorar` com motivo). Entradas são só marcadas como conferidas, porque o Contas a Receber segue na planilha.
+- **Desfazer** (`conc_desvincular`): a linha volta para pendente e os pagamentos continuam registrados.
+- **Próximas etapas:**
+  - lançar tarifas e outras saídas direto do extrato;
+  - transferências entre contas reconhecidas sozinhas;
+  - regras aprendidas por histórico;
+  - resumo do mês;
+  - ligação com os documentos do Drive.
+
 ## Banco de dados (migrations em `supabase/migrations`)
 
 | Arquivo | Conteúdo |
@@ -44,15 +84,20 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 | `20261206_02_pagar_regras_funcoes.sql` | Escrita em `titulos_pagar` só para admin. Proteção dos campos derivados. Funções `pagar_salvar`, `pagar_registrar_pagamento`, `pagar_estornar_pagamento`, `pagar_cancelar` e `pagar_recalcular`. |
 | `20261206_03_sync_fluxo_v10_corte.sql` | `sync_fluxo_v10` só mexe no Contas a Pagar legado com vencimento **antes de 01/12/2026**. Receber e saldos não mudam. |
 | `20261206_04_carga_agenda_planilha_v10.sql` | Carga da Agenda de Pagamentos com vencimento ≥ 01/12/2026: 109 títulos, R$ 370.255,85. 21 vieram marcados como pagos (R$ 49.260,87). As 84 linhas espelho antigas da sincronização foram copiadas para `backup.titulos_pagar_sync_espelho_20261206` e removidas. |
+| `20261206_05_conciliacao_estrutura.sql` | Tabela `extrato_lancamentos` (linhas do OFX, só admin lê). Vínculo `pagar_pagamentos.extrato_id`. Colunas de extrato em `importacoes` e `contas_bancarias.ofx_acctid`. Funções `conc_importar`, `conc_casar_auto`, `conc_vincular`, `conc_baixar_titulo`, `conc_desvincular` e `conc_ignorar`. |
+| `20261206_06_conciliacao_manual.sql` | Conciliação manual sem OFX: colunas `conciliado_manual`, `conciliado_manual_em` e `conciliado_manual_por` em `pagar_pagamentos` e função `conc_marcar_pagamento`. |
+| `20261206_07_cap_conta_boleto_fornecedor.sql` | `titulos_pagar.conta_bancaria_id` e `linha_digitavel`; `fornecedores.recebe_por` e `hinova_cadastrado`; `pagar_salvar` grava a conta (valida a empresa) e a linha digitável. |
+| `20261206_08_cap_cooperativa_rateio.sql` | Tabelas `cooperativas` e `voluntarios` (RLS admin, auditoria); `titulos_pagar.voluntario`, `associado` e `rateio`; `pagar_campos_faltando`; `pagar_salvar` valida os obrigatórios, o rateio (soma 100%) e o cadastro de cooperativas. |
+| `20261206_09_cap_centro_vira_departamento.sql` | Cada centro da planilha vira departamento e os títulos do Contas a Pagar passam a apontar para ele. |
+| `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
 
 ## Pendências e limitações conhecidas
-- **Publicação**: o front-end está na branch `claude/contas-a-pagar-controle`. O push foi recusado porque o app do Claude no GitHub não está instalado na organização *nexagestao*.
 - **21 pagamentos da carga**: a planilha não informa a data real nem a conta. Foram gravados com **data = vencimento** e **sem conta bancária**, com observação "conferir". Ajuste: estorne e registre de novo com a data e a conta corretas.
 - **3 títulos sem fornecedor** na planilha (linhas 75–77, Indenização de R$ 16.600 cada) foram gravados como "(SEM FORNECEDOR NA PLANILHA)".
 - **Placas como fornecedor**: linhas cujo fornecedor na planilha é só a placa (ex.: QBP4C45) mantêm a placa como fornecedor.
 - **Possível duplicidade com a base antiga**: 2 títulos legados (CAP-166 ITAU Tarifas R$ 143,47, venc. 01/12, e CAP-170 CLARO R$ 107,48, venc. 05/12, ambos "Pago") coincidem com as linhas 36 e 38 da Agenda importada. Eles não foram alterados (fora do escopo da carga) e precisam ser conferidos.
-- **Ainda não feito**: conciliação OFX, geração automática de títulos a partir de Dívidas, calendário de feriados (tabela criada, sem dados) e fluxo diário. Pendentes por decisão: Reserva, Jornada/Sinistro e aba Desconto.
+- **Ainda não feito**: etapas 2 e 3 da conciliação, geração automática de títulos a partir de Dívidas, calendário de feriados (tabela criada, sem dados) e fluxo diário. Pendentes por decisão: Reserva, Jornada/Sinistro e aba Desconto.
 - **Parcial em outras telas**: a previsão diária de caixa já usa o saldo; listas do report diário e do dashboard ainda mostram o valor cheio do título parcialmente pago.
 - **Segurança (painel Supabase)**: ativar *Leaked password protection* em Authentication › Settings.
