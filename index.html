@@ -2677,8 +2677,11 @@ function renderTitulos(tipo){
   if((tipo==='pagar'?state.pagarModo:state.receberModo)==='analise') return renderAnalise(tipo);
   const pagar = tipo==='pagar';
   const corte = new Date(ANO, REAL_M, 1), hoje = rpDia(hojeReal());
-  // Novo Contas a Pagar: títulos com vencimento depois do ano do painel (ex.: 2027) também aparecem.
-  const fonte = pagar ? (PAGAR[state.empresa]||[]).filter(t=>tituloNoPeriodo(t) || (t.ctrl && t.venc && t.venc.getFullYear()>ANO)) : receberSel();
+  // Contas a Pagar: com filtro de vencimento (de/até) preenchido, as datas mandam (permite ver 2027);
+  // sem ele, vale o período do topo. Despesa do novo controle vencida e não paga aparece sempre.
+  const porData = !!(state.titDataIni||state.titDataFim);
+  const fonte = pagar ? (PAGAR[state.empresa]||[]).filter(t=>porData || tituloNoPeriodo(t) ||
+      (t.ctrl && t.venc && t.venc<hoje && t.status!=='Pago' && t.status!=='Cancelado')) : receberSel();
   const base = cpFiltrar(titulosDataFiltro(fonte), pagar)
     .filter(t=>t.status!=='Cancelado')
     .filter(t=>(pagar?t.status==='Pago':t.status==='Recebido') || (t.venc && t.venc>=corte))
@@ -5811,24 +5814,48 @@ function ensurePPanel(){
 }
 function openPeriodo(){ ensurePPanel(); renderPP(); $('ppanel').classList.add('on'); $('overlay').classList.add('on'); }
 function closePeriodo(){ const p=$('ppanel'); if(p)p.classList.remove('on'); }
-const PP_SHORT=[['Ano atual'],['Ano atual (até hoje)'],['Último ano'],['Mês atual'],['Último mês'],['Últimos 3 meses'],['Últimos 6 meses'],['Últimos 12 meses'],['Período personalizado']];
+const PP_SHORT=[['Ano atual'],['Ano atual (até hoje)'],['Último ano'],['Mês atual'],['Último mês'],['Últimos 2 meses'],['Últimos 3 meses'],['Últimos 6 meses'],['Últimos 12 meses'],['Período personalizado']];
+/* Mês corrente (0–11) pela data real de hoje. A base trabalha só com 2026. */
+function mesAtualIdx(){ const h=hojeReal(); return h.getFullYear()<2026?0:(h.getFullYear()>2026?11:h.getMonth()); }
+function lblMeses(a,b){ return a===b ? MESES_LONG[a].charAt(0).toUpperCase()+MESES_LONG[a].slice(1)+'/2026' : MESES[a]+' — '+MESES[b]+'/2026'; }
+function aplicarMeses(a,b,lbl){
+  a=Math.max(0,a); b=Math.max(a,b);
+  state.mesesSel=[]; for(let m=a;m<=b;m++)state.mesesSel.push(m);
+  per.start=new Date(2026,a,1); per.end=new Date(2026,b+1,0); per.calY=2026; per.calM=Math.min(10,Math.max(0,b-1));
+  aplicarLabel(lbl||lblMeses(a,b));
+}
 function ppShortcut(nome){
   per.shortcut=nome;
-  const clamp=msg=>toast('A base demonstrativa contém apenas 2026 — período ajustado. '+(msg||''));
-  let ms=null, lbl=nome;
-  if(nome==='Ano atual'){ ms=[5,11]; lbl='01/06/2026 &rarr; 31/12/2026'; }
-  else if(nome==='Ano atual (até hoje)'){ ms=[5,6]; lbl='01/06/2026 &rarr; 31/07/2026'; }
-  else if(nome==='Último ano'){ ms=[5,11]; lbl='Jun — Dez/2026'; clamp('(2025 e Jan–Mai/2026 sem dados)'); }
-  else if(nome==='Mês atual'){ ms=[6,6]; lbl='Julho/2026'; }
-  else if(nome==='Último mês'){ ms=[5,5]; lbl='Junho/2026'; }
-  else if(nome==='Últimos 3 meses'){ ms=[4,6]; lbl='Mai — Jul/2026'; }
-  else if(nome==='Últimos 6 meses'){ ms=[1,6]; lbl='Fev — Jul/2026'; }
-  else if(nome==='Últimos 12 meses'){ ms=[5,6]; lbl='Jun — Jul/2026'; clamp('(meses anteriores a junho/2026 sem dados)'); }
+  const m=mesAtualIdx();
+  if(nome==='Ano atual') aplicarMeses(5,11,'Jun — Dez/2026');
+  else if(nome==='Ano atual (até hoje)') aplicarMeses(5,m);
+  else if(nome==='Último ano'){ aplicarMeses(5,11,'Jun — Dez/2026'); toast('A base contém apenas 2026 — período ajustado.'); }
+  else if(nome==='Mês atual') aplicarMeses(m,m);
+  else if(nome==='Último mês') aplicarMeses(m-1,m-1);
+  else if(nome==='Últimos 2 meses') aplicarMeses(m-1,m);
+  else if(nome==='Últimos 3 meses') aplicarMeses(m-2,m);
+  else if(nome==='Últimos 6 meses') aplicarMeses(m-5,m);
+  else if(nome==='Últimos 12 meses') aplicarMeses(m-11,m);
   else { renderPP(); return; }
-  state.mesesSel=[]; for(let m=ms[0];m<=ms[1];m++)state.mesesSel.push(m);
-  per.start=new Date(2026,ms[0],1); per.end=new Date(2026,ms[1]+1,0);
-  aplicarLabel(lbl.replace(/&rarr;/g,'→'));
   renderPP(); render();
+}
+/* Período padrão: mês atual em todas as telas; na DRE, os 2 últimos meses
+   (anterior + atual). A DRE guarda o próprio período, separado das demais
+   telas: mudar o filtro em uma não altera a outra. */
+const PER_MEM={}; let PER_GRUPO=null;
+function perGrupo(v){ return v==='dre'?'dre':'geral'; }
+function aplicarPeriodoPadrao(g){
+  const m=mesAtualIdx();
+  if(g==='dre'){ per.shortcut='Últimos 2 meses'; aplicarMeses(m-1,m); }
+  else { per.shortcut='Mês atual'; aplicarMeses(m,m); }
+}
+function sincPeriodo(){
+  const g=perGrupo(state.view); if(g===PER_GRUPO) return;
+  if(PER_GRUPO) PER_MEM[PER_GRUPO]={meses:[...state.mesesSel],label:state.periodoLabel,sc:per.shortcut,start:per.start,end:per.end};
+  PER_GRUPO=g;
+  const x=PER_MEM[g];
+  if(x){ state.mesesSel=[...x.meses]; per.shortcut=x.sc; per.start=x.start; per.end=x.end; aplicarLabel(x.label); }
+  else aplicarPeriodoPadrao(g);
 }
 function aplicarLabel(lbl){
   state.periodoLabel=lbl;
@@ -5846,8 +5873,8 @@ function ppToggleMes(m){
   renderPP(); render();
 }
 function ppTodosMeses(on){
-  state.mesesSel = on?[5,6,7,8,9,10,11]:[6];
-  aplicarLabel(on?'Jun — Dez/2026':'Julho/2026');
+  if(on){ state.mesesSel=[5,6,7,8,9,10,11]; aplicarLabel('Jun — Dez/2026'); }
+  else { const m=mesAtualIdx(); state.mesesSel=[m]; aplicarLabel(lblMeses(m,m)); }
   renderPP(); render();
 }
 function ppDay(y,m,d){
@@ -5877,9 +5904,7 @@ function ppAplicar(){
   render();
 }
 function ppLimpar(){
-  per.start=null; per.end=null; per.shortcut='Ano atual';
-  state.mesesSel=[5,6,7,8,9,10,11];
-  aplicarLabel('Jun — Dez/2026');
+  aplicarPeriodoPadrao(perGrupo(state.view));
   renderPP(); render();
 }
 function calMonthHtml(y,m){
@@ -7970,7 +7995,7 @@ function render(){
   }
   aplicarRotaInicial();
   if(currentUser && !podeVer(state.view)){ state.view = PERFIS[state.role].mods[0]; state.adminPage = null; }
-  gravarRota();
+  gravarRota(); sincPeriodo();
   if(COB.emp && COB.emp!==state.empresa){ COB.emp=null; COB.boletos=[]; }
   if(REC.emp && REC.emp!==state.empresa){ REC.emp=null; REC.papel=null; recPapelCarregar().then(render); }
   if(RH.emp && RH.emp!==state.empresa){ RH.emp=null; RH.pode=false; rhPapelCarregar().then(render); }
