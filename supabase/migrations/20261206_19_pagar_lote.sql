@@ -64,7 +64,10 @@ begin
         'doc_situacao', t.doc_situacao, 'anexo_url', t.anexo_url, 'observacao', t.observacao,
         'etapa', t.etapa, 'forma_pagamento', t.banco) || c;
       if c ? 'cooperativa' then q := q || '{"rateio":null}'; end if;  -- cooperativa única substitui o rateio
+      -- campos obrigatórios da categoria só são cobrados se o lote mexe em categoria, placa ou cooperativa (migração 20)
+      if not (c ?| array['conta_codigo','placa','cooperativa']) then perform set_config('nexa.lote_sem_obrig','1',true); end if;
       perform pagar_salvar(q);
+      perform set_config('nexa.lote_sem_obrig','',true);
     else
       perform pagar_editar_antigo(t.id, to_jsonb(t) || c);
     end if;

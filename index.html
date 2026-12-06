@@ -3551,20 +3551,24 @@ function renderTitulos(tipo){
     const agrupa = !O && fil!=='liq';
     const temDoc = ord.some(t=>t.doc), temCentro = ord.some(t=>t.centro && t.centro!=='Receitas');
     const LIM = 400;
+    const sel = pagar && cpPodeOperar();   // seleção para ações em lote (Fase 3)
+    if(sel){ CP_LOTE_FILTRO = ord.map(t=>t.uid).filter(Boolean); }
+    const visSel = sel ? ord.slice(0,LIM).filter(t=>t.uid) : [];
+    const todosVis = visSel.length && visSel.every(t=>CP_SEL[t.uid]);
     const th = (k, lbl, cls)=>{ const on = O && O.k===k; return '<th class="th-ord'+(cls?' '+cls:'')+(on?' on':'')+'" title="Ordenar" onclick="titOrdenar(\''+k+'\')">'+lbl+
       '<span class="th-seta">'+(on?(O.d>0?'▲':'▼'):'↕')+'</span></th>'; };
     h+='<div class="tit-ordinfo">'+(O?'Ordenado por <b>'+({data:fil==='liq'?'data do pagamento':'vencimento',forn:pagar?'fornecedor':'cliente',doc:'documento',cat:'categoria',centro:'centro',valor:'valor',st:'status'}[O.k])+'</b> ('+(O.d>0?(O.k==='data'?'mais antigo primeiro':'crescente'):(O.k==='data'?'mais recente primeiro':'decrescente'))+') · <a href="#" onclick="state.titOrd=null;render();return false">voltar ao padrão</a>':'Clique no título de uma coluna para ordenar.')+'</div>';
-    h+='<div class="card"><div class="tbl-wrap tit-wrap"><table class="tbl tit-tbl"><thead><tr>'+th('data', fil==='liq'?(pagar?'Pagamento':'Recebimento'):'Vencimento')+th('forn', pagar?'Fornecedor':'Cliente')+(temDoc?th('doc','Documento'):'')+th('cat','Categoria')+(temCentro?th('centro','Centro'):'')+th('valor','Valor','num')+th('st','Status')+'</tr></thead><tbody>';
-    if(!ord.length) h+='<tr><td colspan="7"><div class="empty" style="padding:26px"><div class="t1">Nada por aqui</div><div class="t2">Nenhum título com esse filtro.</div></div></td></tr>';
+    h+='<div class="card"><div class="tbl-wrap tit-wrap"><table class="tbl tit-tbl"><thead><tr>'+(sel?'<th class="cp-selcol"><input type="checkbox" title="Selecionar as visíveis" '+(todosVis?'checked ':'')+'onclick="cpSelVisiveis(this.checked)"></th>':'')+th('data', fil==='liq'?(pagar?'Pagamento':'Recebimento'):'Vencimento')+th('forn', pagar?'Fornecedor':'Cliente')+(temDoc?th('doc','Documento'):'')+th('cat','Categoria')+(temCentro?th('centro','Centro'):'')+th('valor','Valor','num')+th('st','Status')+'</tr></thead><tbody>';
+    if(!ord.length) h+='<tr><td colspan="'+(7+(sel?1:0))+'"><div class="empty" style="padding:26px"><div class="t1">Nada por aqui</div><div class="t2">Nenhum título com esse filtro.</div></div></td></tr>';
     let grupoAnt = null;
     ord.slice(0,LIM).forEach(t=>{
       if(agrupa && t.venc){
         const g = t.venc<hoje?'Vencidos':rpMesmoDia(t.venc,hoje)?'Hoje':t.venc<=fim7?'Próximos 7 dias':MESES_LONG[t.venc.getMonth()]+' de '+t.venc.getFullYear();
         if(g!==grupoAnt){ const n=ord.filter(x=>{ const gg=x.venc<hoje?'Vencidos':rpMesmoDia(x.venc,hoje)?'Hoje':x.venc<=fim7?'Próximos 7 dias':MESES_LONG[x.venc.getMonth()]+' de '+x.venc.getFullYear(); return gg===g; });
-          h+='<tr class="tit-grp"><td colspan="'+(5+(temDoc?1:0)+(temCentro?1:0))+'">'+g+'<span>'+n.length+' · '+money(soma(n),true)+'</span></td></tr>'; grupoAnt=g; }
+          h+='<tr class="tit-grp"><td colspan="'+(5+(temDoc?1:0)+(temCentro?1:0)+(sel?1:0))+'">'+g+'<span>'+n.length+' · '+money(soma(n),true)+'</span></td></tr>'; grupoAnt=g; }
       }
       const st = t._st, cls = st==='Vencido'?'st-vencido':st==='Parcial'?'st-parcial':(st==='Pago'||st==='Recebido')?(pagar?'st-pago':'st-recebido'):'st-aberto';
-      h+='<tr class="hoverable" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')"><td class="tit-d">'+fdate(fil==='liq'&&dLiq(t)?dLiq(t):t.venc)+'</td><td class="tit-f">'+esc(t.forn||t.cli||'—')+(t.ctrl?cpMarcas(t):'')+'</td>'+
+      h+='<tr class="hoverable'+(sel&&CP_SEL[t.uid]?' cp-sel':'')+'" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')">'+(sel?'<td class="cp-selcol" onclick="event.stopPropagation()">'+(t.uid?'<input type="checkbox" '+(CP_SEL[t.uid]?'checked ':'')+'onchange="cpSelUm(\''+t.uid+'\',this.checked,this)">':'')+'</td>':'')+'<td class="tit-d">'+fdate(fil==='liq'&&dLiq(t)?dLiq(t):t.venc)+'</td><td class="tit-f">'+esc(t.forn||t.cli||'—')+(t.ctrl?cpMarcas(t):'')+'</td>'+
         (temDoc?'<td class="tit-s">'+esc(t.doc||'')+'</td>':'')+'<td class="tit-s">'+(acc(t.conta)?esc(acc(t.conta).n):esc(t.conta||''))+'</td>'+(temCentro?'<td class="tit-s">'+esc(t.centro||'')+'</td>':'')+
         '<td class="num">'+money(t.vprev,true)+(t.ctrl&&t.principal>0&&t.saldo>0?'<div class="cp-sub">saldo '+money(t.saldo,true)+'</div>':'')+'</td><td><span class="status-badge '+cls+'">'+st+'</span></td></tr>';
     });
@@ -3601,7 +3605,9 @@ function renderTitulos(tipo){
     });
     h+='</div>';
   }
+  if(pagar && modo==='lista' && cpPodeOperar()) h+='<div id="cpLoteBar"></div>';
   $('content').innerHTML=h;
+  if(pagar && modo==='lista' && cpPodeOperar()) cpLoteBarAtualizar();
 }
 
 /* =========================== CONTAS A PAGAR — CONTROLE DE PAGAMENTOS ===========================
@@ -4845,6 +4851,125 @@ function cpCancelar(uid){
     if(error){ cpRpcErro(error); return false; }
     closeDrawer(); toast('Despesa cancelada'); await recarregarBaseReal(state.empresa); return true;
   });
+}
+
+/* ---------- Ações em lote (Fase 3): baixa, edição e cancelamento ----------
+   Tudo passa por pagar_lote no banco: prévia (p_simular) mostra aceitos e recusados com o motivo
+   dado pelas mesmas funções da operação unitária; a gravação é tudo ou nada, com chave de
+   idempotência. Datas e valores das despesas nunca mudam em lote. */
+let CP_SEL = {}, CP_LOTE_FILTRO = [], CP_LOTE = null;
+function cpSelLista(){ return Object.keys(CP_SEL).map(cpByUid).filter(Boolean); }
+function cpSelUm(uid, on, el){
+  if(on) CP_SEL[uid]=true; else delete CP_SEL[uid];
+  const tr = el && el.closest('tr'); if(tr) tr.classList.toggle('cp-sel', !!on);
+  cpLoteBarAtualizar();
+}
+function cpSelVisiveis(on){
+  CP_LOTE_FILTRO.slice(0,400).forEach(u=>{ if(on) CP_SEL[u]=true; else delete CP_SEL[u]; });
+  render();
+}
+function cpSelTodasFiltro(){
+  if(CP_LOTE_FILTRO.length>300) return toast('O filtro tem '+CP_LOTE_FILTRO.length+' despesas; o lote aceita até 300. Refine o filtro.');
+  CP_LOTE_FILTRO.forEach(u=>CP_SEL[u]=true); render();
+}
+function cpSelLimpar(){ CP_SEL = {}; render(); }
+function cpLoteBarAtualizar(){
+  const el = $('cpLoteBar'); if(!el) return;
+  const ts = cpSelLista();
+  Object.keys(CP_SEL).forEach(u=>{ if(!cpByUid(u)) delete CP_SEL[u]; });
+  if(!ts.length){ el.className=''; el.innerHTML=''; return; }
+  const tot = ts.reduce((a,t)=>a+(Number(t.vprev)||0),0);
+  const naoSel = CP_LOTE_FILTRO.filter(u=>!CP_SEL[u]).length;
+  el.className = 'cp-lote-bar';
+  el.innerHTML = '<div class="cp-lote-info"><b>'+ts.length+'</b> selecionada(s) · '+money(tot,true)+
+    (naoSel?' · <a href="#" onclick="cpSelTodasFiltro();return false">selecionar as '+CP_LOTE_FILTRO.length+' do filtro</a>':'')+
+    ' · <a href="#" onclick="cpSelLimpar();return false">limpar</a></div>'+
+    '<div class="cp-lote-acoes"><button class="btn sm primary" onclick="cpLoteAbrir(\'baixar\')">'+icon('check',13)+' Dar baixa</button>'+
+    '<button class="btn sm" onclick="cpLoteAbrir(\'editar\')">'+icon('edit',13)+' Editar</button>'+
+    '<button class="btn sm" style="color:var(--neg)" onclick="cpLoteAbrir(\'cancelar\')">'+icon('x',13)+' Cancelar</button></div>';
+}
+const CP_LOTE_TIT = {baixar:'Dar baixa em lote', editar:'Editar em lote', cancelar:'Cancelar em lote'};
+async function cpLoteAbrir(tipo){
+  const emp = state.empresa, ts = cpSelLista();
+  if(!cpPodeOperar()) return toast('Somente o administrador opera o Contas a Pagar');
+  if(!ts.length) return toast('Selecione as despesas na lista');
+  if(ts.length>300) return toast('Até 300 despesas por lote ('+ts.length+' selecionadas)');
+  CP_LOTE = {tipo, ids:ts.map(t=>t.uid), chave:(crypto.randomUUID?crypto.randomUUID():null), previa:null};
+  const tot = ts.reduce((a,t)=>a+(Number(t.vprev)||0),0);
+  let h = '<div class="modal-head"><div class="drawer-title">'+CP_LOTE_TIT[tipo]+'</div></div><div class="modal-body" id="cpLoteCorpo">';
+  h += '<div class="cp-li"><span>Despesas selecionadas</span><span><b>'+ts.length+'</b> · '+cpMoney(tot)+'</span></div>';
+  if(tipo==='baixar'){
+    if(!BANCOS_REAL[emp]) await loadBancosReal(emp);
+    const contas = (BANCOS_REAL[emp].contas||[]).filter(c=>c.ativa), hoje = isoDate(hojeReal());
+    h += '<p class="cp-sub" style="margin:8px 0 12px">Cada despesa é baixada pelo <b>saldo em aberto</b>, com a mesma data e conta. Despesa já paga, cancelada, com pagamento parcial ou lançamento antigo do MGF é recusada. Juros, multa, desconto e baixa parcial: um a um.</p>';
+    h += '<div class="cp-row"><div class="field"><label>Data do pagamento *</label><input type="date" id="clData" value="'+hoje+'" max="'+hoje+'" onchange="cpLoteMudou()"></div>'+
+         '<div class="field"><label>Conta bancária *</label><select id="clConta" onchange="cpLoteMudou()"><option value="">Selecione…</option>'+contas.map(c=>'<option value="'+c.id+'">'+esc(c.banco+' — '+c.nome)+'</option>').join('')+'</select></div></div>';
+    h += '<div class="field"><label>Forma</label><select id="clForma" onchange="cpLoteMudou()"><option value="">—</option>'+CP_FORMAS.map(o=>'<option>'+o+'</option>').join('')+'</select></div>';
+  } else if(tipo==='cancelar'){
+    h += '<p class="cp-sub" style="margin:8px 0 12px">Só é cancelada despesa em aberto, sem pagamento e fora de borderô. Ela sai do Contas a Pagar, do Fluxo e da DRE, mas fica registrada com o motivo.</p>';
+    h += '<div class="field"><label>Motivo *</label><textarea id="clMotivo" rows="3" oninput="cpLoteMudou()"></textarea></div>';
+  } else {
+    if(!FORNECEDORES[emp]) await cpCarregarFornecedores(emp);
+    try{ await cpCarregarCoops(emp); }catch(e){ console.error(e); }
+    const cats = analiticas().filter(a=>!String(a.c).startsWith('1')).sort((a,b)=>String(a.c).localeCompare(String(b.c),undefined,{numeric:true}));
+    const deps = (DEPTOS[emp]||[]).filter(d=>d.ativo!==false);
+    const linha = (k, lbl, campo)=>'<div class="cp-lote-campo"><label class="cp-chk"><input type="checkbox" id="clOn_'+k+'" onchange="cpLoteMudou()"> '+lbl+'</label><div>'+campo+'</div></div>';
+    h += '<p class="cp-sub" style="margin:8px 0 12px">Marque só o que quer trocar; o resto fica como está. <b>Datas e valores nunca mudam em lote.</b> Ao trocar categoria, placa ou cooperativa, o banco cobra os campos obrigatórios da categoria.</p>';
+    h += linha('conta_codigo','Categoria','<select id="clV_conta_codigo" onchange="$(\'clOn_conta_codigo\').checked=true;cpLoteMudou()"><option value="">Selecione…</option>'+cats.map(a=>'<option value="'+a.c+'">'+esc(a.c+' — '+a.n)+'</option>').join('')+'</select>');
+    h += linha('departamento_id','Departamento','<select id="clV_departamento_id" onchange="$(\'clOn_departamento_id\').checked=true;cpLoteMudou()"><option value="">— (sem departamento)</option>'+deps.map(d=>'<option value="'+d.id+'">'+esc(d.nome)+'</option>').join('')+'</select>');
+    h += linha('cooperativa','Cooperativa', cpCoopSelect('clV_cooperativa','','onchange="$(\'clOn_cooperativa\').checked=true;cpLoteMudou()"'));
+    h += linha('fornecedor','Fornecedor','<input type="text" id="clV_fornecedor" list="clFornDL" oninput="$(\'clOn_fornecedor\').checked=true;cpLoteMudou()"><datalist id="clFornDL">'+(FORNECEDORES[emp]||[]).slice(0,2000).map(f=>'<option value="'+esc(f.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>');
+    h += linha('placa','Placa','<input type="text" id="clV_placa" oninput="$(\'clOn_placa\').checked=true;cpLoteMudou()">');
+    h += linha('observacao','Observação','<input type="text" id="clV_observacao" oninput="$(\'clOn_observacao\').checked=true;cpLoteMudou()">');
+  }
+  h += '<div id="cpLotePrevia"></div></div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Voltar</button>'+
+       '<button class="btn sm" id="clPrevBtn" onclick="cpLotePrevia()">Ver prévia</button>'+
+       '<button class="btn sm primary" id="clOkBtn" disabled onclick="cpLoteConfirmar()">Confirmar</button></div>';
+  openModal(h); $('modalCard').classList.add('wide');
+}
+function cpLoteParams(){
+  const t = CP_LOTE.tipo, v = id=>($(id)&&$(id).value||'').trim();
+  if(t==='baixar') return {data:v('clData'), conta:v('clConta'), forma:v('clForma')};
+  if(t==='cancelar') return {motivo:v('clMotivo')};
+  const campos = {};
+  ['conta_codigo','departamento_id','cooperativa','fornecedor','placa','observacao'].forEach(k=>{ if($('clOn_'+k)&&$('clOn_'+k).checked) campos[k]=v('clV_'+k); });
+  return {campos};
+}
+function cpLoteMudou(){ if(!CP_LOTE) return; CP_LOTE.previa=null; if($('cpLotePrevia')) $('cpLotePrevia').innerHTML=''; if($('clOkBtn')){ $('clOkBtn').disabled=true; $('clOkBtn').textContent='Confirmar'; } }
+async function cpLotePrevia(){
+  const p = cpLoteParams(), t = CP_LOTE.tipo;
+  if(t==='baixar' && (!p.data || !p.conta)) return toast('Informe a data e a conta bancária');
+  if(t==='baixar' && p.data > isoDate(hojeReal())) return toast('A data do pagamento não pode ser futura');
+  if(t==='cancelar' && !p.motivo) return toast('Informe o motivo');
+  if(t==='editar' && !Object.keys(p.campos).length) return toast('Marque pelo menos um campo para alterar');
+  const btn = $('clPrevBtn'); btn.disabled=true; btn.textContent='Conferindo…';
+  const { data, error } = await sb.rpc('pagar_lote', {p_empresa:EMPRESA_IDS[state.empresa], p_tipo:t, p_ids:CP_LOTE.ids, p, p_simular:true, p_chave:null});
+  btn.disabled=false; btn.textContent='Ver prévia';
+  if(error) return cpRpcErro(error);
+  CP_LOTE.previa = data; CP_LOTE.params = p;
+  const lin = x=>'<tr><td>'+fdate(parseYMD(x.vencimento))+'</td><td>'+esc(x.fornecedor||'—')+'</td><td class="num">'+cpMoney(x.valor)+'</td>'+(x.motivo!==undefined?'<td class="cp-sub">'+esc(x.motivo)+'</td>':'')+'</tr>';
+  let h = '<div class="cp-lote-res"><div class="cp-li"><span>'+icon('check',13)+' Serão '+({baixar:'baixadas',editar:'alteradas',cancelar:'canceladas'}[t])+'</span><span><b>'+data.qtd+'</b> · '+cpMoney(data.valor)+'</span></div>';
+  if(data.recusados.length){
+    h += '<div class="cp-li" style="color:var(--neg)"><span>'+icon('alert',13)+' Recusadas (ficam como estão)</span><span><b>'+data.recusados.length+'</b></span></div>';
+    h += '<div class="tbl-wrap" style="max-height:220px;overflow:auto"><table class="tbl"><thead><tr><th>Venc.</th><th>Fornecedor</th><th class="num">Valor</th><th>Motivo</th></tr></thead><tbody>'+data.recusados.map(lin).join('')+'</tbody></table></div>';
+  }
+  if(data.aceitos.length){
+    h += '<details style="margin-top:8px"><summary class="cp-sub">Ver as '+data.qtd+' que serão '+({baixar:'baixadas',editar:'alteradas',cancelar:'canceladas'}[t])+'</summary><div class="tbl-wrap" style="max-height:220px;overflow:auto"><table class="tbl"><tbody>'+data.aceitos.map(lin).join('')+'</tbody></table></div></details>';
+  }
+  h += '</div>';
+  $('cpLotePrevia').innerHTML = h;
+  const ok = $('clOkBtn'); ok.disabled = !data.qtd;
+  ok.textContent = data.qtd ? ({baixar:'Baixar ',editar:'Alterar ',cancelar:'Cancelar '}[t])+data.qtd+' despesa(s)' : 'Nada a gravar';
+}
+async function cpLoteConfirmar(){
+  const L = CP_LOTE; if(!L || !L.previa || !L.previa.qtd) return;
+  const btn = $('clOkBtn'); btn.disabled=true; btn.textContent='Gravando…';
+  const ids = L.previa.aceitos.map(x=>x.id);
+  const { data, error } = await sb.rpc('pagar_lote', {p_empresa:EMPRESA_IDS[state.empresa], p_tipo:L.tipo, p_ids:ids, p:L.params, p_simular:false, p_chave:L.chave});
+  if(error){ btn.disabled=false; btn.textContent='Tentar de novo'; cpRpcErro(error); return; }
+  closeModal(); CP_SEL = {}; CP_LOTE = null;
+  toast(data.repetido ? 'Este lote já tinha sido gravado' : (data.qtd+' despesa(s) '+({baixar:'baixadas',editar:'alteradas',cancelar:'canceladas'}[L.tipo])+' · '+money(data.valor,true)));
+  await recarregarBaseReal(state.empresa);
 }
 
 /* =========================== BORDERÔ DE PAGAMENTOS ===========================
@@ -7083,6 +7208,17 @@ body.dark .card{border-color:var(--border)}
 .cp-alert span{flex:1;color:var(--text)}
 .cp-alert.neg{color:var(--neg);background:var(--neg-soft);border-color:rgba(220,38,38,.25)}
 .cp-li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px}
+.cp-selcol{width:32px;text-align:center;padding-left:8px!important;padding-right:0!important}
+.cp-selcol input{cursor:pointer;width:15px;height:15px}
+tr.cp-sel td{background:var(--accent-soft)}
+.cp-lote-bar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:40;display:flex;gap:16px;align-items:center;flex-wrap:wrap;
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--shadow-lg);padding:10px 14px;max-width:calc(100vw - 32px)}
+.cp-lote-info{font-size:13px}.cp-lote-info a{color:var(--accent)}
+.cp-lote-acoes{display:flex;gap:8px}
+.cp-lote-campo{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:center;margin-bottom:8px}
+.cp-lote-campo input[type=text],.cp-lote-campo select{width:100%}
+.cp-lote-res{margin-top:12px;border-top:1px solid var(--border);padding-top:8px}
+@media (max-width:640px){.cp-lote-campo{grid-template-columns:1fr}.cp-lote-bar{bottom:8px}}
 .cp-li>span:first-child{color:var(--text2)}
 .cp-li>span:last-child{font-weight:500;text-align:right;max-width:62%}
 .cp-sec{margin:18px 0 8px;font-size:11.5px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--text2)}
