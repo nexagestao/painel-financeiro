@@ -156,6 +156,16 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 - **Casar automaticamente** (aba Extrato): sugere transferências, estornos, aplicações, pagamentos 1:1 (até 7 dias), uma saída = 2 a 4 despesas e tarifas somadas. Mostra a lista antes de gravar. Com os extratos de ago–nov, casou 659 das 670 despesas MGF.
 - **Fechamento diário** (aba nova): por conta, saldo inicial, entradas, saídas, saldo calculado, saldo do extrato e diferença de cada dia (`conc_dias`, só até o último dia coberto por extrato). "Fechar dias sem diferença" fecha em sequência e para na 1ª diferença (`conc_fechar_dias`). Um dia com diferença só fecha com justificativa. "Reabrir" (`conc_reabrir_dia`, com motivo) reabre aquele dia e os seguintes. Dia fechado não aceita linha nova de extrato. Tabela `conc_fechamentos`.
 
+## Ações em lote (Fase 3)
+
+Na lista do Contas a Pagar (modo Lista), o administrador marca as despesas pela caixinha de cada linha. A caixinha do cabeçalho marca as visíveis, e a barra do rodapé oferece "selecionar as N do filtro" (até 300). A barra mostra a quantidade, o valor e três ações:
+
+- **Dar baixa:** mesma data e mesma conta bancária para todas. Cada despesa é baixada pelo saldo em aberto. São recusadas as já pagas, as canceladas, as com pagamento parcial e os lançamentos antigos (MGF/planilha). Juros, multa, desconto e baixa parcial continuam sendo feitos um a um.
+- **Editar:** só os campos marcados mudam: categoria, departamento, cooperativa, fornecedor, placa e observação. **Datas e valores nunca mudam em lote.** Lançamentos antigos usam `pagar_editar_antigo`; as despesas do controle usam `pagar_salvar` (só esta). Os campos obrigatórios da categoria só são cobrados quando o lote muda categoria, placa ou cooperativa.
+- **Cancelar:** motivo obrigatório. Só cancela despesa do controle em aberto, sem pagamento e fora de borderô.
+
+Toda ação abre uma **prévia** (`pagar_lote`, `p_simular = true`). Ela aplica cada despesa num subbloco que é desfeito e lista as aceitas e as recusadas, com o motivo dado pelas mesmas funções da operação unitária. A gravação recebe só as aceitas e é **tudo ou nada**: se uma falhar, nada é gravado e a mensagem diz qual. Uma chave de idempotência impede gravar o mesmo lote duas vezes (duplo clique). Cada lote fica em `pagar_lotes`, e as linhas de `auditoria` gravadas durante o lote levam o `lote_id`.
+
 ## Banco de dados (migrations em `supabase/migrations`)
 
 | Arquivo | Conteúdo |
@@ -178,6 +188,8 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_14_fase1_serie_escopo.sql` | `pagar_salvar` aceita o escopo `serie` (toda a série, só parcelas em aberto e sem pagamento). |
 | `20261206_13_fase0_seguranca_travas.sql` | Fase 0 da auditoria: contas bancárias, saldos e Contas a Receber só o administrador grava; borderô só Administrador e Financeiro (`pode_operar_bordero`); `sync_log` só o administrador lê; `search_path` fixo nas funções do Drive; trigger `titulos_pagar_trava_pago` (despesa paga não muda vencimento nem valor). |
 | `20261206_18_conciliacao_ago_nov_fechamento.sql` | Conciliação desde 01/08: saldo inicial e período em `importacoes`; saldo, ordem, grupo e vínculo em `extrato_lancamentos`; `titulos_pagar.conc_grupo`; tabela `conc_fechamentos`; `conc_importar` (confere o fechamento do arquivo e grava os saldos de fim de mês), `conc_vincular_grupos`, `conc_desfazer_grupo`, `conc_dias`, `conc_fechar_dias` e `conc_reabrir_dia`. |
+| `20261206_19_pagar_lote.sql` | Fase 3: tabela `pagar_lotes`, `auditoria.lote_id` e `pagar_lote` (prévia e gravação tudo-ou-nada de baixa, edição e cancelamento em lote, reaproveitando as funções unitárias). |
+| `20261206_20_pagar_lote_obrigatorios.sql` | No lote, `pagar_salvar` só cobra os campos obrigatórios da categoria quando o lote muda categoria, placa ou cooperativa. |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
