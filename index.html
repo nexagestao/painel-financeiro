@@ -290,13 +290,16 @@ td.clickv:hover{background:var(--accent-soft);color:var(--accent)}
 /* ---------- Drawer / Modal ---------- */
 #overlay{position:fixed;inset:0;background:rgba(16,24,40,.4);opacity:0;pointer-events:none;transition:opacity .2s;z-index:40}
 #overlay.on{opacity:1;pointer-events:auto}
-#drawer{position:fixed;top:0;right:-560px;width:540px;max-width:94vw;height:100vh;background:var(--surface);border-left:1px solid var(--border);box-shadow:var(--shadow-lg);z-index:50;transition:right .25s cubic-bezier(.4,0,.2,1);display:flex;flex-direction:column}
+#drawer{position:fixed;top:0;right:-560px;width:540px;max-width:94vw;height:100vh;height:100dvh;background:var(--surface);border-left:1px solid var(--border);box-shadow:var(--shadow-lg);z-index:50;transition:right .25s cubic-bezier(.4,0,.2,1);display:flex;flex-direction:column}
 #drawer.on{right:0}
 .drawer-head{padding:18px 22px;border-bottom:1px solid var(--border);display:flex;align-items:flex-start;gap:10px}
 .drawer-title{font-family:var(--font-display);font-size:15.5px;font-weight:650}
 .drawer-sub{font-size:12px;color:var(--text2);margin-top:3px}
 .drawer-body{flex:1;overflow-y:auto;padding:18px 22px}
 .drawer-foot{padding:14px 22px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end}
+.drawer-head,.drawer-foot{flex-shrink:0}
+.drawer-body{min-height:0}
+@supports (padding:max(0px)){.drawer-foot{padding-bottom:max(14px,env(safe-area-inset-bottom))}}
 #modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:60}
 #modal.on{display:flex}
 .modal-card{width:680px;max-width:94vw;max-height:88vh;background:var(--surface);border-radius:16px;box-shadow:var(--shadow-lg);display:flex;flex-direction:column;overflow:hidden;z-index:61}
@@ -1304,9 +1307,22 @@ function setRole(r){
   toast('Visualizando como perfil: '+r);
   render();
 }
+/* Rota na URL (#/pagar, #/admin/usuarios): o F5 volta para a mesma tela.
+   A permissão continua sendo conferida em render() via podeVer(). Hashes com
+   "=" (retorno de login/recuperação de senha do Supabase) são ignorados. */
+let ROTA_INICIAL=(function(){ const m=(location.hash||'').match(/^#\/([\w-]+)(?:\/([\w-]+))?$/); return m?{view:m[1],admin:m[2]||null}:null; })();
+function aplicarRotaInicial(){
+  if(!ROTA_INICIAL || !currentUser || !podeVer(ROTA_INICIAL.view)) return;
+  state.view=ROTA_INICIAL.view; state.adminPage=ROTA_INICIAL.view==='admin'?ROTA_INICIAL.admin:null; ROTA_INICIAL=null;
+}
+function gravarRota(){
+  if(!currentUser) return;
+  const h='#/'+state.view+(state.view==='admin'&&state.adminPage?'/'+state.adminPage:'');
+  if(location.hash!==h){ try{ history.replaceState(null,'',h); }catch(e){} }
+}
 function go(view){
   if(!podeVer(view)){ toast('Acesso não autorizado para o perfil '+state.role); return; }
-  state.view=view; state.adminPage=null; render();
+  ROTA_INICIAL=null; state.view=view; state.adminPage=null; render();
   $('content').scrollTop=0;
 }
 
@@ -2923,8 +2939,14 @@ async function cpForm(uid){
   const f2 = (a,b)=>'<div class="cp-row">'+a+b+'</div>';
   let h = drawerHead(t?'Editar despesa':'Nova despesa', EMPRESAS[emp].curto);
   h += '<div class="drawer-body">';
-  h += '<datalist id="cpFornList">'+(FORNECEDORES[emp]||[]).filter(f=>f.ativo!==false).map(f=>'<option value="'+esc(f.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
-  h += '<div class="field"><label>Fornecedor *</label><input type="text" id="cpForn" list="cpFornList" autocomplete="off" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo()"><div id="cpFornInfo" class="cp-sub"></div></div>';
+  h += '<div class="field cp-forn-campo"><label>Fornecedor *</label><div class="cp-sug-wrap"><input type="text" id="cpForn" autocomplete="off" placeholder="Buscar por nome ou CNPJ…" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo();cpFornSug()" onfocus="cpFornSug()" onblur="setTimeout(cpFornSugFechar,200)" onkeydown="cpFornSugTecla(event)">'+
+       '<div id="cpFornSug" class="cp-sug" style="display:none"></div></div><div id="cpFornInfo" class="cp-sub"></div></div>';
+  h += '<details class="cp-forn" id="cpFornBox"><summary>Dados do fornecedor (CPF/CNPJ, PIX, banco)</summary>'+
+       fld('cfDoc','CPF / CNPJ','')+
+       f2('<div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>opt(o,o||'—','')).join('')+'</select></div>', fld('cfPix','Chave PIX',''))+
+       f2(fld('cfBanco','Banco',''), fld('cfAg','Agência',''))+
+       fld('cfConta','Conta','')+
+       '<div class="cp-sub">Ficam no cadastro do fornecedor e valem para as próximas despesas dele. Só o administrador vê esses dados.</div></details>';
   h += fld('cpDesc','Descrição', t?x.descricao:'');
   h += '<div class="field"><label>Categoria (plano de contas) *</label><select id="cpConta"><option value="">Selecione…</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, t?t.conta:'')).join('')+'</select></div>';
   h += '<div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(d=>opt(d.id,d.nome,x.departamento_id||'')).join('')+'</select>'+
@@ -2955,19 +2977,77 @@ async function cpForm(uid){
   h += '</div><div class="drawer-foot"><button class="btn" onclick="'+(t?'cpDetalhe(\''+t.uid+'\')':'closeDrawer()')+'">Cancelar</button>'+
        '<button class="btn primary" id="cpSalvarBtn" onclick="cpSalvar('+(t?'\''+t.uid+'\'':'null')+')">Salvar</button></div>';
   openDrawer(h);
-  cpFornInfo();
+  CP_FORN_ATUAL = undefined; cpFornInfo();
 }
 function cpRepToggle(){
   const v = $('cpRep').value;
   $('cpRepBox').style.display = v ? '' : 'none';
   $('cpIntBox').style.display = v==='personalizada' ? '' : 'none';
 }
+function cpNormNome(n){ return String(n||'').trim().toUpperCase().replace(/\s+/g,' '); }
+const CP_FORN_CAMPOS = {cfDoc:'documento', cfPixT:'pix_tipo', cfPix:'pix_chave', cfBanco:'banco', cfAg:'agencia', cfConta:'conta'};
+let CP_FORN_ATUAL = undefined;
 function cpFornInfo(){
   const el = $('cpFornInfo'); if(!el) return;
-  const n = ($('cpForn').value||'').trim().toUpperCase().replace(/\s+/g,' ');
-  const f = (FORNECEDORES[state.empresa]||[]).find(k=>k.nome.toUpperCase().replace(/\s+/g,' ')===n);
-  el.innerHTML = !n ? '' : f ? (f.pix_chave?'PIX '+esc(f.pix_tipo||'')+': '+esc(f.pix_chave):(f.banco?esc([f.banco,f.agencia,f.conta].filter(Boolean).join(' · ')):'Fornecedor cadastrado'))+
-    ' · <a href="#" onclick="cpFornEditar(\''+f.id+'\');return false">dados de pagamento</a>' : 'Fornecedor novo — será cadastrado ao salvar.';
+  const n = cpNormNome($('cpForn').value);
+  const f = n ? (FORNECEDORES[state.empresa]||[]).find(k=>cpNormNome(k.nome)===n) : null;
+  el.textContent = !n ? '' : f ? 'Fornecedor cadastrado'+(f.documento?' · '+f.documento:'')+(f.pix_chave?' · PIX '+f.pix_chave:'') : 'Fornecedor novo — será cadastrado ao salvar.';
+  // ao trocar de fornecedor, os campos passam a mostrar o cadastro dele (ou ficam vazios se for novo)
+  const id = f ? f.id : null;
+  if(id !== CP_FORN_ATUAL){
+    CP_FORN_ATUAL = id;
+    Object.entries(CP_FORN_CAMPOS).forEach(([campo,col])=>{ if($(campo)) $(campo).value = f ? (f[col]||'') : ''; });
+  }
+}
+/* busca de fornecedor já cadastrado: por nome (sem acento) ou CPF/CNPJ */
+function cpSemAcento(x){ return String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim(); }
+let CP_SUG = [], CP_SUG_I = -1;
+function cpFornSug(){
+  const box = $('cpFornSug'); if(!box) return;
+  const q = cpSemAcento($('cpForn').value), dig = q.replace(/\D/g,'');
+  const todos = (FORNECEDORES[state.empresa]||[]).filter(f=>f.ativo!==false);
+  CP_SUG = todos.filter(f=>!q || cpSemAcento(f.nome).includes(q) || (dig.length>=3 && String(f.documento||'').replace(/\D/g,'').includes(dig)))
+    .sort((a,b)=>{ const ia=cpSemAcento(a.nome).indexOf(q), ib=cpSemAcento(b.nome).indexOf(q); return (ia===0?0:1)-(ib===0?0:1) || a.nome.localeCompare(b.nome); })
+    .slice(0, 30);
+  CP_SUG_I = -1;
+  const exato = CP_SUG.some(f=>cpSemAcento(f.nome)===q);
+  box.innerHTML = (CP_SUG.length ? CP_SUG.map((f,i)=>'<div class="cp-sug-it" data-i="'+i+'" onpointerdown="event.preventDefault();cpFornEscolher('+i+')"><b>'+esc(f.nome)+'</b>'+
+      (f.documento||f.pix_chave?'<span>'+esc([f.documento, f.pix_chave?'PIX '+f.pix_chave:''].filter(Boolean).join(' · '))+'</span>':'')+'</div>').join('') : '')+
+    (q && !exato ? '<div class="cp-sug-novo">'+(CP_SUG.length?'Não é nenhum desses? ':'Nenhum fornecedor encontrado. ')+'"'+esc($('cpForn').value.trim())+'" será cadastrado como novo ao salvar.</div>' : '')+
+    (!q && !CP_SUG.length ? '<div class="cp-sug-novo">Nenhum fornecedor cadastrado ainda.</div>' : '');
+  box.style.display = box.innerHTML ? '' : 'none';
+}
+function cpFornSugFechar(){ const box=$('cpFornSug'); if(box) box.style.display='none'; }
+function cpFornEscolher(i){
+  const f = CP_SUG[i]; if(!f) return;
+  $('cpForn').value = f.nome; cpFornSugFechar(); cpFornInfo();
+}
+function cpFornSugTecla(e){
+  const box = $('cpFornSug'); if(!box || box.style.display==='none' || !CP_SUG.length) return;
+  if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+    e.preventDefault(); CP_SUG_I = Math.max(0, Math.min(CP_SUG.length-1, CP_SUG_I + (e.key==='ArrowDown'?1:-1)));
+    box.querySelectorAll('.cp-sug-it').forEach((el,k)=>el.classList.toggle('on', k===CP_SUG_I));
+    const on = box.querySelector('.cp-sug-it.on'); if(on) on.scrollIntoView({block:'nearest'});
+  } else if(e.key==='Enter' && CP_SUG_I>=0){ e.preventDefault(); cpFornEscolher(CP_SUG_I); }
+  else if(e.key==='Escape'){ cpFornSugFechar(); }
+}
+async function cpFornGravar(emp, nome){
+  const dados = {}; let algum = false;
+  Object.entries(CP_FORN_CAMPOS).forEach(([campo,col])=>{ const v = ($(campo)?$(campo).value:'').trim(); dados[col] = v || null; if(v) algum = true; });
+  const f = (FORNECEDORES[emp]||[]).find(k=>cpNormNome(k.nome)===cpNormNome(nome));
+  if(!f && !algum) return true;                       // fornecedor novo sem dados: pagar_salvar cadastra só o nome
+  if(f && Object.keys(dados).every(k=>(f[k]||null)===dados[k])) return true;   // nada mudou
+  let error;
+  if(f){
+    ({ error } = await sb.from('fornecedores').update(Object.assign({}, dados, {updated_at:new Date().toISOString(), updated_by:currentUser?currentUser.id:null})).eq('id', f.id));
+    if(!error) Object.assign(f, dados);
+  } else {
+    let r = await sb.from('fornecedores').insert(Object.assign({empresa_id:EMPRESA_IDS[emp], nome:nome.trim()}, dados)).select('id,nome,documento,pix_tipo,pix_chave,banco,agencia,conta,ativo').single();
+    error = r.error;
+    if(!error) (FORNECEDORES[emp]=FORNECEDORES[emp]||[]).push(r.data);
+  }
+  if(error){ console.error(error); toast('Falha ao salvar os dados do fornecedor — a despesa não foi gravada'); return false; }
+  return true;
 }
 async function cpNovoDepto(){
   const nome = (window.prompt('Nome do novo departamento (setor de origem da despesa):')||'').trim();
@@ -2978,26 +3058,6 @@ async function cpNovoDepto(){
   DEPTOS[emp] = (DEPTOS[emp]||[]).concat(data).sort((a,b)=>a.nome.localeCompare(b.nome));
   const s = $('cpDep'); if(s){ const o=document.createElement('option'); o.value=data.id; o.textContent=data.nome; s.appendChild(o); s.value=data.id; }
   toast('Departamento criado');
-}
-function cpFornEditar(id){
-  const emp = state.empresa, f = (FORNECEDORES[emp]||[]).find(k=>k.id===id); if(!f) return;
-  const v = k => esc(f[k]||'').replace(/"/g,'&quot;');
-  openModal('<div class="modal-head"><div class="drawer-title">Dados de pagamento — '+esc(f.nome)+'</div></div><div class="modal-body">'+
-    fld('cfDoc','CPF/CNPJ', f.documento||'')+
-    '<div class="cp-row"><div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>'<option'+(o===(f.pix_tipo||'')?' selected':'')+'>'+o+'</option>').join('')+'</select></div>'+
-    '<div class="field"><label>Chave PIX</label><input type="text" id="cfPix" value="'+v('pix_chave')+'"></div></div>'+
-    '<div class="cp-row"><div class="field"><label>Banco</label><input type="text" id="cfBanco" value="'+v('banco')+'"></div><div class="field"><label>Agência</label><input type="text" id="cfAg" value="'+v('agencia')+'"></div></div>'+
-    fld('cfConta','Conta', f.conta||'')+
-    '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" onclick="cpFornSalvar(\''+id+'\')">Salvar</button></div>');
-}
-async function cpFornSalvar(id){
-  const emp = state.empresa, g = k => ($(k).value||'').trim() || null;
-  const patch = {documento:g('cfDoc'), pix_tipo:g('cfPixT'), pix_chave:g('cfPix'), banco:g('cfBanco'), agencia:g('cfAg'), conta:g('cfConta'),
-    updated_at:new Date().toISOString(), updated_by:currentUser?currentUser.id:null};
-  const { error } = await sb.from('fornecedores').update(patch).eq('id', id);
-  if(error){ toast('Falha ao salvar o fornecedor'); console.error(error); return; }
-  Object.assign((FORNECEDORES[emp]||[]).find(k=>k.id===id)||{}, patch);
-  closeModal(); cpFornInfo(); toast('Dados de pagamento salvos');
 }
 async function cpSalvar(uid, confirmarDup){
   const emp = state.empresa, g = k => $(k) ? ($(k).value||'').trim() : '';
@@ -3015,6 +3075,7 @@ async function cpSalvar(uid, confirmarDup){
     Object.assign(p, {repetir:true, periodicidade:g('cpRep'), intervalo_dias:g('cpInt'), quantidade:g('cpFim')?'':g('cpQtd'), data_fim:g('cpFim')});
   }
   const btn = $('cpSalvarBtn'); if(btn){ btn.disabled=true; btn.textContent='Salvando…'; }
+  if(!confirmarDup && !(await cpFornGravar(emp, p.fornecedor))){ if(btn){ btn.disabled=false; btn.textContent='Salvar'; } return; }
   const { data, error } = await sb.rpc('pagar_salvar', {p});
   if(btn){ btn.disabled=false; btn.textContent='Salvar'; }
   if(error){ cpRpcErro(error); return; }
@@ -3761,7 +3822,7 @@ body.kpi4 #content > .kpi-grid > .kpi:nth-child(n+5){display:none}
 </style>
 <script>
 /* =========================== ADMINISTRAÇÃO =========================== */
-function goAdmin(page){ state.view='admin'; state.adminPage=page; render(); $('content').scrollTop=0; }
+function goAdmin(page){ ROTA_INICIAL=null; state.view='admin'; state.adminPage=page; render(); $('content').scrollTop=0; }
 const ADMIN_CARDS=[
   {id:'importacoes', ic:'upload',  t:'Importações',        d:'Histórico, pendências e nova importação de planilhas Excel.'},
   {id:'empresas',    ic:'building',t:'Empresas',           d:'Cadastro das empresas atendidas pela plataforma.'},
@@ -5363,6 +5424,15 @@ body.dark .card{border-color:var(--border)}
 .cp-row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
 .cp-inline{display:flex;gap:8px}.cp-inline select{flex:1}
 .cp-total{margin:-2px 0 14px;font-size:13px;color:var(--text2)}.cp-total b{color:var(--text);font-size:14px}
+.cp-sug-wrap{position:relative}
+.cp-sug{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;max-height:260px;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-lg)}
+.cp-sug-it{padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px}
+.cp-sug-it span{display:block;font-size:11px;color:var(--text2);margin-top:2px}
+.cp-sug-it:hover,.cp-sug-it.on{background:var(--accent-soft,rgba(0,0,0,.05))}
+.cp-sug-novo{padding:9px 12px;font-size:11.5px;color:var(--text2)}
+.cp-forn{margin:-4px 0 16px;padding:10px 14px;border:1px solid var(--border);border-radius:10px}
+.cp-forn summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text2)}
+.cp-forn[open] summary{margin-bottom:12px}
 .cp-hist{display:grid;grid-template-columns:130px 1fr;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--text2)}
 .cp-hist>div:last-child{color:var(--text);word-break:break-word}
 </style>
@@ -7898,7 +7968,9 @@ function render(){
     toast('Acesso negado: empresa não autorizada para o seu usuário');
     state.empresa = primeira;
   }
+  aplicarRotaInicial();
   if(currentUser && !podeVer(state.view)){ state.view = PERFIS[state.role].mods[0]; state.adminPage = null; }
+  gravarRota();
   if(COB.emp && COB.emp!==state.empresa){ COB.emp=null; COB.boletos=[]; }
   if(REC.emp && REC.emp!==state.empresa){ REC.emp=null; REC.papel=null; recPapelCarregar().then(render); }
   if(RH.emp && RH.emp!==state.empresa){ RH.emp=null; RH.pode=false; rhPapelCarregar().then(render); }
