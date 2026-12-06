@@ -16,7 +16,7 @@ A DRE segue em **regime de caixa**.
 | Correção | Pagamento nunca é apagado: correção por **estorno** com motivo. Título nunca é apagado: **cancelamento** com motivo, só sem pagamentos ativos e fora de borderô. |
 | Duplicidade | Mesmo fornecedor + vencimento + valor gera aviso, e o lançamento só segue com confirmação. Pagamento repetido (duplo clique, rede) é bloqueado pela chave de idempotência. |
 | NF | "Aguardando NF" ou documento "Pendente" **pode ser pago**, mas fica sinalizado (alerta na lista, no detalhe e na baixa). |
-| Recorrência | Na criação, o formulário pergunta se a despesa se repete (semanal, quinzenal, mensal, anual ou a cada N dias; até 120 lançamentos, por quantidade ou data final). Na edição de uma parcela, é possível aplicar a mudança "só nesta" ou "nesta e nas seguintes ainda não pagas". |
+| Recorrência | Na criação, o formulário pergunta se a despesa se repete (semanal, quinzenal, mensal, anual ou a cada N dias; até 120 lançamentos, por quantidade ou data final). Ao **salvar** a edição de uma parcela que tem próximas parcelas em aberto, o sistema pergunta: "Só nesta" ou "Nesta e nas próximas". Nas próximas, o vencimento anda o mesmo número de dias, e NF, documento e anexo de cada uma não mudam. Despesas vindas da planilha não formam série e por isso não perguntam. |
 | Fornecedores | Cadastro `fornecedores` (único por nome normalizado), com CPF/CNPJ, PIX e dados bancários. É visível só ao administrador. |
 | Departamento | Setor de origem da despesa (`departamentos`). Pode ser criado no próprio formulário. |
 | Auditoria | `auditoria` grava o antes e o depois de títulos do controle, pagamentos, fornecedores e departamentos. O detalhe do título mostra o histórico. |
@@ -37,6 +37,7 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 
 ## Conciliação bancária (etapa 1)
 Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e só funciona para a Agibens.
+- **Sem depender de OFX** (aba "Pagamentos do CAP", a que abre por padrão): cada pagamento do Contas a Pagar aparece como *A conciliar*, *Conciliado* (marcado à mão) ou *Conciliado (extrato)*. Na baixa, a opção "Já conferi no banco" vem marcada e concilia na hora. Na tela, dá para conciliar um a um (informando conta e data, se faltarem) ou vários de uma vez, e também desfazer. Função `conc_marcar_pagamento`; colunas `pagar_pagamentos.conciliado_manual*`.
 - **Importar extrato (OFX):** o arquivo é lido no navegador e só os lançamentos são enviados a `conc_importar`. Lançamentos antes de 01/12/2026 são ignorados. Uma linha repetida não entra de novo (chave = FITID + data + valor). Na 1ª importação, o número da conta que vem no OFX fica guardado (`contas_bancarias.ofx_acctid`): nas seguintes, a conta é reconhecida sozinha, e um arquivo de outra conta gera aviso.
 - **Casamento automático** (`conc_casar_auto`): saída do extrato ↔ pagamento ainda não conciliado com o mesmo valor total. Vale para pagamento na mesma conta (até ±3 dias) ou sem conta (até ±5 dias). Só vincula quando o par é único dos dois lados.
 - **Ao conciliar**, a data e a conta do pagamento passam a ser as do banco (regime de caixa). A observação guarda a data anterior e a auditoria guarda o antes e o depois. É assim que os 21 pagamentos da carga (data estimada, sem conta) ficam corretos.
@@ -60,6 +61,7 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_03_sync_fluxo_v10_corte.sql` | `sync_fluxo_v10` só mexe no Contas a Pagar legado com vencimento **antes de 01/12/2026**. Receber e saldos não mudam. |
 | `20261206_04_carga_agenda_planilha_v10.sql` | Carga da Agenda de Pagamentos com vencimento ≥ 01/12/2026: 109 títulos, R$ 370.255,85. 21 vieram marcados como pagos (R$ 49.260,87). As 84 linhas espelho antigas da sincronização foram copiadas para `backup.titulos_pagar_sync_espelho_20261206` e removidas. |
 | `20261206_05_conciliacao_estrutura.sql` | Tabela `extrato_lancamentos` (linhas do OFX, só admin lê). Vínculo `pagar_pagamentos.extrato_id`. Colunas de extrato em `importacoes` e `contas_bancarias.ofx_acctid`. Funções `conc_importar`, `conc_casar_auto`, `conc_vincular`, `conc_baixar_titulo`, `conc_desvincular` e `conc_ignorar`. |
+| `20261206_06_conciliacao_manual.sql` | Conciliação manual sem OFX: colunas `conciliado_manual`, `conciliado_manual_em` e `conciliado_manual_por` em `pagar_pagamentos` e função `conc_marcar_pagamento`. |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
 

@@ -1334,7 +1334,7 @@ function go(view){
    Escopo: Agibens, lançamentos a partir de 01/12/2026. Entradas são só conferidas
    (o Contas a Receber continua na planilha). */
 const CONC = {};          // CONC[emp] = {linhas:[], imps:[]}
-state.conc = state.conc || {status:'pendente', conta:'', busca:''};
+state.conc = state.conc || {modo:'pagamentos', status:'pendente', conta:'', busca:''};
 async function concCarregar(emp){
   const id = EMPRESA_IDS[emp];
   const [l, i] = await Promise.all([
@@ -1487,8 +1487,11 @@ function renderConciliacao(){
   const pend = doPeriodo.filter(l=>l.status==='pendente'), pendS = pend.filter(l=>l.valor<0);
   const conc = doPeriodo.filter(l=>l.status==='conciliado');
   const linhas = concFiltrar(C.linhas);
-  let h = pageHead('Conciliação bancária', 'Extrato do banco × pagamentos do Contas a Pagar',
-    cpPodeOperar() ? '<button class="btn primary" onclick="concImportar()">'+icon('upload',15)+' Importar extrato (OFX)</button>' : '');
+  let h = pageHead('Conciliação bancária', 'Pagamentos do Contas a Pagar conferidos com o banco',
+    cpPodeOperar() ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato (OFX)</button>' : '');
+  const tab=(m,l)=>'<button class="btn sm'+(f.modo===m?' primary':'')+'" onclick="state.conc.modo=\''+m+'\';CONC_PSEL={};render()">'+l+'</button>';
+  h += '<div style="display:flex;gap:6px;margin-bottom:14px">'+tab('pagamentos','Pagamentos do CAP')+tab('extrato','Extrato importado (OFX)')+'</div>';
+  if(f.modo==='pagamentos'){ $('content').innerHTML = h + concPagamentosHtml(); return; }
   h += '<div class="kpi-grid">'+
     kpi('Lançamentos no período', String(doPeriodo.length), null, esc(state.periodoLabel))+
     kpi('Conciliados', String(conc.length), null, doPeriodo.length ? Math.round(conc.length*100/doPeriodo.length)+'% do extrato' : '—', 'pos')+
@@ -1511,11 +1514,92 @@ function renderConciliacao(){
   } else {
     h += tbl([['Data'],['Conta'],['Histórico'],['Valor',1],['Situação'],['Vínculo']],
       linhas.map(l=>'<tr class="hoverable" onclick="concDetalhe(\''+l.id+'\')"><td>'+concDataBR(l.data)+'</td><td style="white-space:nowrap">'+esc(concContaNome(l.conta_bancaria_id))+'</td>'+
-        '<td>'+esc(l.historico||'')+'</td><td class="num" style="color:'+(l.valor<0?'var(--neg)':'var(--pos)')+'">'+cpMoney(l.valor)+'</td>'+
+        '<td style="white-space:normal">'+esc(l.historico||'')+'</td><td class="num" style="color:'+(l.valor<0?'var(--neg)':'var(--pos)')+'">'+cpMoney(l.valor)+'</td>'+
         '<td><span class="status-badge '+concStatusCls(l)+'">'+concStatusLbl(l)+'</span></td><td style="color:var(--text2);font-size:12.5px">'+concVinculoTxt(l)+'</td></tr>').join('') ||
         '<tr><td colspan="6" style="text-align:center;color:var(--text2);padding:24px">Nada neste filtro.</td></tr>');
   }
   $('content').innerHTML = h;
+}
+
+
+/* ---------- visão "Pagamentos do CAP": conciliação manual, sem OFX ---------- */
+let CONC_PSEL = {};
+function concPgSit(g){ return g.extrato_id ? 'extrato' : g.conciliado_manual ? 'manual' : 'pendente'; }
+function concPagamentosHtml(){
+  const f = state.conc, ms = MSEL(), b = (f.busca||'').trim().toLowerCase(), op = cpPodeOperar();
+  const base = concPgtos().filter(g=>{ if(g.estornado || g.data_pagamento < '2026-12-01') return false;
+    const d=parseYMD(g.data_pagamento); return d && d.getFullYear()===2026 && ms.includes(d.getMonth()) && (!f.conta || g.conta_bancaria_id===f.conta); });
+  const pend = base.filter(g=>concPgSit(g)==='pendente'), concl = base.filter(g=>concPgSit(g)!=='pendente');
+  const soma = a=>a.reduce((s,g)=>s+Number(g.valor_total),0);
+  let h = '<div class="kpi-grid">'+
+    kpi('Pagamentos no período', String(base.length), null, cpMoney(soma(base)))+
+    kpi('Conciliados', String(concl.length), null, base.length?Math.round(concl.length*100/base.length)+'% dos pagamentos':'—', 'pos')+
+    kpi('A conciliar', String(pend.length), null, cpMoney(soma(pend)), pend.length?'neg':'')+
+    kpi('Sem conta bancária', String(pend.filter(g=>!g.conta_bancaria_id).length), null, 'informe a conta ao conciliar')+'</div>';
+  const lista = base.filter(g=>{
+    const sit = concPgSit(g);
+    if(f.status==='pendente' && sit!=='pendente') return false;
+    if(f.status==='conciliado' && sit==='pendente') return false;
+    if(b){ const t=concTitulo(g.titulo_id); if(!(((t&&t.forn)||'').toLowerCase().includes(b) || String(g.valor_total).includes(b.replace(',','.')))) return false; }
+    return true;
+  }).sort((x,y)=>x.data_pagamento<y.data_pagamento?-1:x.data_pagamento>y.data_pagamento?1:0);
+  const opt=(v,l,cur)=>'<option value="'+v+'"'+(cur===v?' selected':'')+'>'+l+'</option>';
+  const nSel = Object.keys(CONC_PSEL).length;
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">'+
+    '<select class="select" onchange="state.conc.status=this.value;CONC_PSEL={};render()">'+opt('pendente','A conciliar',f.status)+opt('conciliado','Conciliados',f.status)+opt('todos','Todos',f.status)+'</select>'+
+    '<select class="select" onchange="state.conc.conta=this.value;CONC_PSEL={};render()">'+opt('','Todas as contas',f.conta)+concContas().map(c=>opt(c.id,esc(concContaNome(c.id)),f.conta)).join('')+'</select>'+
+    '<input class="select" style="min-width:200px" placeholder="Buscar fornecedor ou valor…" value="'+esc(f.busca||'')+'" onchange="state.conc.busca=this.value;render()">'+
+    '<div style="flex:1"></div>'+(op&&f.status!=='conciliado'?'<button class="btn sm primary" '+(nSel?'':'disabled ')+'onclick="concPgConciliarSel()">Conciliar selecionados'+(nSel?' ('+nSel+')':'')+'</button>':'')+
+    '<span style="font-size:12px;color:var(--text2)">'+lista.length+' pagamento(s)</span></div>';
+  const sitHtml = g=>{ const s=concPgSit(g); return '<span class="status-badge '+(s==='pendente'?'st-aberto':'st-pago')+'">'+(s==='extrato'?'Conciliado (extrato)':s==='manual'?'Conciliado':'A conciliar')+'</span>'; };
+  h += tbl([[''],['Data'],['Fornecedor'],['Conta'],['Valor',1],['Situação'],['']],
+    lista.map(g=>{ const t=concTitulo(g.titulo_id), s=concPgSit(g);
+      const chk = op && s==='pendente' && g.conta_bancaria_id ? '<input type="checkbox" '+(CONC_PSEL[g.id]?'checked ':'')+'onclick="event.stopPropagation();concPgSel(\''+g.id+'\',this.checked)">' : '';
+      const acao = !op ? '' : s==='pendente' ? '<button class="btn sm" onclick="event.stopPropagation();concPgConciliar(\''+g.id+'\')">Conciliar</button>'
+                 : s==='manual' ? '<button class="btn sm ghost" onclick="event.stopPropagation();concPgDesfazer(\''+g.id+'\')">Desfazer</button>' : '';
+      return '<tr class="hoverable" onclick="'+(t?'cpDetalhe(\''+t.uid+'\')':'')+'"><td style="width:1%">'+chk+'</td><td>'+concDataBR(g.data_pagamento)+'</td>'+
+        '<td style="white-space:normal">'+esc(t?t.forn:'—')+(t&&t.desc&&t.desc!==t.forn?'<div class="cp-sub">'+esc(t.desc)+'</div>':'')+'</td>'+
+        '<td style="white-space:nowrap">'+(g.conta_bancaria_id?esc(concContaNome(g.conta_bancaria_id)):'<span style="color:var(--neg)">sem conta</span>')+'</td>'+
+        '<td class="num">'+cpMoney(g.valor_total)+'</td><td>'+sitHtml(g)+'</td><td style="width:1%;white-space:nowrap">'+acao+'</td></tr>'; }).join('') ||
+      '<tr><td colspan="7" style="text-align:center;color:var(--text2);padding:24px">Nada neste filtro.</td></tr>');
+  return h;
+}
+function concPgSel(id, on){ if(on) CONC_PSEL[id]=true; else delete CONC_PSEL[id]; render(); }
+function concPgConciliar(id){
+  const g = concPgtos().find(x=>x.id===id); if(!g) return;
+  const t = concTitulo(g.titulo_id), hoje = isoDate(hojeReal());
+  openModal('<div class="modal-head"><div class="drawer-title">Conciliar pagamento</div></div><div class="modal-body">'+
+    '<div class="cp-li"><span>'+esc(t?t.forn:'')+'</span><span><b>'+cpMoney(g.valor_total)+'</b></span></div>'+
+    '<div class="field" style="margin-top:12px"><label>Conta bancária de onde saiu *</label><select class="select" id="cpgConta" style="width:100%"><option value="">Escolha…</option>'+
+      concContas().map(c=>'<option value="'+c.id+'"'+(c.id===g.conta_bancaria_id?' selected':'')+'>'+esc(concContaNome(c.id))+'</option>').join('')+'</select></div>'+
+    '<div class="field"><label>Data em que saiu do banco *</label><input type="date" id="cpgData" value="'+g.data_pagamento+'" max="'+hoje+'"></div>'+
+    '<div class="cp-sub">Se a data ou a conta mudarem, o pagamento é ajustado (regime de caixa) e a data anterior fica registrada na observação e na auditoria.</div></div>'+
+    '<div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" id="cpgBtn" onclick="concPgConciliarOk(\''+id+'\')">Conciliar</button></div>');
+}
+async function concPgConciliarOk(id){
+  const conta = $('cpgConta').value, data = $('cpgData').value;
+  if(!conta) return toast('Escolha a conta bancária');
+  if(!data) return toast('Informe a data');
+  $('cpgBtn').disabled = true;
+  const { error } = await sb.rpc('conc_marcar_pagamento', {p_pagamento:id, p_conciliado:true, p_conta:conta, p_data:data});
+  if(error){ $('cpgBtn').disabled=false; return cpRpcErro(error); }
+  closeModal(); toast('Pagamento conciliado'); await concAtualizar();
+}
+async function concPgConciliarSel(){
+  const ids = Object.keys(CONC_PSEL); if(!ids.length) return;
+  let ok = 0, falhas = [];
+  for(const id of ids){
+    const { error } = await sb.rpc('conc_marcar_pagamento', {p_pagamento:id, p_conciliado:true});
+    if(error) falhas.push(error.message||''); else ok++;
+  }
+  CONC_PSEL = {};
+  toast(ok+' pagamento(s) conciliado(s)'+(falhas.length?' · '+falhas.length+' com erro: '+falhas[0]:''));
+  await concAtualizar();
+}
+function concPgDesfazer(id){
+  confirmDialog({title:'Desfazer conciliação', msg:'O pagamento volta para "A conciliar". Data e conta continuam como estão.', confirmLabel:'Desfazer',
+    onConfirm: async ()=>{ const { error } = await sb.rpc('conc_marcar_pagamento', {p_pagamento:id, p_conciliado:false});
+      if(error){ cpRpcErro(error); throw error; } toast('Conciliação desfeita'); await concAtualizar(); }});
 }
 
 /* ---------- detalhe de uma linha ---------- */
@@ -3174,6 +3258,7 @@ function cpDetalhe(uid){
       h+='<tr'+(g.estornado?' class="cp-estornado"':'')+'><td>'+fdate(parseYMD(g.data_pagamento))+
         '<div class="cp-sub">'+esc([g.forma_pagamento, c?c.banco+' — '+c.nome:(g.conta_bancaria_id?'':'sem conta bancária'), g.origem==='planilha_v10'?'carga da planilha':''].filter(Boolean).join(' · '))+'</div>'+
         (g.observacao?'<div class="cp-sub">'+esc(g.observacao)+'</div>':'')+
+        (!g.estornado&&(g.extrato_id||g.conciliado_manual)?'<div class="cp-sub"><span class="status-badge st-pago">'+(g.extrato_id?'Conciliado pelo extrato':'Conciliado')+'</span></div>':'')+
         (g.estornado?'<div class="cp-sub neg">Estornado em '+fdate(new Date(g.estornado_em))+': '+esc(g.estorno_motivo||'')+'</div>':'')+'</td>'+
         '<td class="num">'+cpMoney(g.valor_principal)+'</td>'+
         '<td class="num">'+cpMoney(g.valor_total)+((+g.juros||+g.multa||+g.desconto)?'<div class="cp-sub">'+[+g.juros?'juros '+cpMoney(g.juros):'', +g.multa?'multa '+cpMoney(g.multa):'', +g.desconto?'desc. '+cpMoney(g.desconto):''].filter(Boolean).join('<br>')+'</div>':'')+(g.comprovante_url?'<div class="cp-sub"><a href="'+esc(g.comprovante_url).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener">comprovante</a></div>':'')+'</td>'+
@@ -3257,8 +3342,8 @@ async function cpForm(uid){
          f2(fld('cpQtd','Quantidade de lançamentos','12','number'), fld('cpFim','Ou até a data','', 'date'))+
          '<div class="cp-sub">Até 120 lançamentos. Cada um vira um título próprio, com a mesma categoria e valor.</div></div>';
   } else if(x.serie_id){
-    h += '<div class="cp-sec">Despesa recorrente</div><div class="field"><label>Aplicar a alteração em</label><select id="cpEscopo">'+
-         opt('esta','Somente nesta parcela','esta')+opt('seguintes','Nesta e nas seguintes ainda não pagas','')+'</select></div>';
+    h += '<div class="cp-sub" style="margin-top:8px">Despesa recorrente'+(x.parcela_num?' (parcela '+x.parcela_num+(x.parcela_total?' de '+x.parcela_total:'')+')':'')+
+         ': ao salvar, você escolhe se a alteração vale só para esta ou também para as próximas.</div>';
   }
   h += '</div><div class="drawer-foot"><button class="btn" onclick="'+(t?'cpDetalhe(\''+t.uid+'\')':'closeDrawer()')+'">Cancelar</button>'+
        '<button class="btn primary" id="cpSalvarBtn" onclick="cpSalvar('+(t?'\''+t.uid+'\'':'null')+')">Salvar</button></div>';
@@ -3345,7 +3430,26 @@ async function cpNovoDepto(){
   const s = $('cpDep'); if(s){ const o=document.createElement('option'); o.value=data.id; o.textContent=data.nome; s.appendChild(o); s.value=data.id; }
   toast('Departamento criado');
 }
-async function cpSalvar(uid, confirmarDup){
+/* Próximas parcelas da mesma repetição que ainda podem ser alteradas
+   (mesma regra do banco: em aberto e sem pagamento). */
+function cpProximasDaSerie(t){
+  if(!t || !t.ctrl || !t.x.serie_id) return [];
+  return (PAGAR[state.empresa]||[]).filter(o=>o.ctrl && o.x.serie_id===t.x.serie_id && (o.x.parcela_num||0)>(t.x.parcela_num||0) &&
+    o.status==='Em aberto' && !(o.pagamentos||[]).some(g=>!g.estornado));
+}
+function cpPerguntarEscopo(t, n){
+  return new Promise(resolve=>{
+    openModal('<div class="modal-head"><div class="drawer-title">Despesa recorrente</div></div><div class="modal-body">'+
+      '<p style="font-size:13px;color:var(--text2);line-height:1.5">Esta despesa se repete. Quer aplicar a alteração também nas <b>'+n+'</b> próxima(s) parcela(s) de '+esc(t.forn)+' ainda não paga(s)?</p>'+
+      '<p class="cp-sub" style="margin-top:8px">Nas próximas, o vencimento anda o mesmo número de dias; NF, documento e anexo de cada parcela não mudam.</p></div>'+
+      '<div class="modal-foot" style="flex-wrap:wrap"><button class="btn sm ghost" id="cpEscX">Cancelar</button><div style="flex:1"></div>'+
+      '<button class="btn sm" id="cpEscEsta">Só nesta</button><button class="btn sm primary" id="cpEscSeg">Nesta e nas próximas</button></div>');
+    $('cpEscX').onclick=()=>{ closeModal(); resolve(null); };
+    $('cpEscEsta').onclick=()=>{ closeModal(); resolve('esta'); };
+    $('cpEscSeg').onclick=()=>{ closeModal(); resolve('seguintes'); };
+  });
+}
+async function cpSalvar(uid, confirmarDup, escopoEscolhido){
   const emp = state.empresa, g = k => $(k) ? ($(k).value||'').trim() : '';
   const valor = parseValorBR(g('cpValor'));
   if(!g('cpForn')){ toast('Informe o fornecedor'); return; }
@@ -3356,7 +3460,15 @@ async function cpSalvar(uid, confirmarDup){
     departamento_id:g('cpDep'), competencia_data:g('cpComp')?g('cpComp')+'-01':'', emissao:g('cpEmis'), vencimento:g('cpVenc'),
     valor_previsto:Math.round(valor*100)/100, nota_fiscal:g('cpNF'), doc_situacao:g('cpDocSit'), etapa:g('cpEtapa'),
     forma_pagamento:g('cpForma'), placa:g('cpPlaca'), cooperativa:g('cpCoop'), responsavel:g('cpResp'),
-    anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:g('cpEscopo')||'esta', confirmar_duplicidade:!!confirmarDup};
+    anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
+  if(uid && !escopoEscolhido){
+    const t0 = cpByUid(uid), prox = cpProximasDaSerie(t0);
+    if(prox.length){
+      const esc0 = await cpPerguntarEscopo(t0, prox.length);
+      if(!esc0) return;
+      return cpSalvar(uid, confirmarDup, esc0);
+    }
+  }
   if(!uid && g('cpRep')){
     Object.assign(p, {repetir:true, periodicidade:g('cpRep'), intervalo_dias:g('cpInt'), quantidade:g('cpFim')?'':g('cpQtd'), data_fim:g('cpFim')});
   }
@@ -3369,7 +3481,7 @@ async function cpSalvar(uid, confirmarDup){
     const n = (data.existentes||[]).length;
     confirmDialog({title:'Possível despesa duplicada', danger:false, confirmLabel:'Lançar mesmo assim',
       msg:'Já existe '+n+' despesa(s) de '+p.fornecedor+' com o mesmo vencimento e valor ('+money(p.valor_previsto,true)+'). Confirme se é realmente outra despesa.',
-      onConfirm: async ()=>{ closeModal(); await cpSalvar(uid, true); }});
+      onConfirm: async ()=>{ closeModal(); await cpSalvar(uid, true, escopoEscolhido); }});
     return;
   }
   const n = (data && data.ids || []).length;
@@ -3399,6 +3511,8 @@ async function cpBaixa(uid){
        '<div class="field"><label>Forma</label><select id="cbForma">'+CP_FORMAS.map(o=>'<option'+(o===t.banco?' selected':'')+'>'+o+'</option>').join('')+'</select></div></div>';
   h += ff('cbComp','Link do comprovante','','url');
   h += '<div class="field"><label>Observação</label><textarea id="cbObs" rows="2"></textarea></div>';
+  h += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer;margin-top:4px"><input type="checkbox" id="cbConc" checked style="margin-top:3px">'+
+       '<span>Já conferi no banco: marcar como <b>conciliado</b><br><span class="cp-sub">Sem precisar de extrato OFX. Se o OFX for importado depois, a linha do banco casa com este pagamento.</span></span></label>';
   h += '</div><div class="drawer-foot"><button class="btn" onclick="cpDetalhe(\''+uid+'\')">Voltar</button><button class="btn primary" id="cbBtn" onclick="cpBaixaSalvar(\''+uid+'\')">Confirmar pagamento</button></div>';
   openDrawer(h);
 }
@@ -3422,11 +3536,16 @@ async function cpBaixaSalvar(uid){
   if(!conta){ toast('Escolha a conta bancária'); return; }
   const btn = $('cbBtn'); btn.disabled = true; btn.textContent = 'Registrando…';
   const r2 = x => Math.round(x*100)/100;
-  const { error } = await sb.rpc('pagar_registrar_pagamento', {p:{titulo_id:uid, data_pagamento:data, valor_principal:r2(v.princ),
+  const { data:res, error } = await sb.rpc('pagar_registrar_pagamento', {p:{titulo_id:uid, data_pagamento:data, valor_principal:r2(v.princ),
     juros:r2(v.juros), multa:r2(v.multa), desconto:r2(v.desc), conta_bancaria_id:conta, forma_pagamento:$('cbForma').value,
     comprovante_url:($('cbComp').value||'').trim(), observacao:($('cbObs').value||'').trim(), chave_idempotencia:CP_CHAVE||''}});
   if(error){ btn.disabled=false; btn.textContent='Confirmar pagamento'; cpRpcErro(error); return; }
-  CP_CHAVE = null; closeDrawer(); toast('Pagamento registrado');
+  let msg = 'Pagamento registrado';
+  if($('cbConc') && $('cbConc').checked && res && res.pagamento_id){
+    const r = await sb.rpc('conc_marcar_pagamento', {p_pagamento:res.pagamento_id, p_conciliado:true});
+    if(r.error){ console.error(r.error); msg += ' — não foi possível marcar como conciliado: '+(r.error.message||''); } else msg += ' e conciliado';
+  }
+  CP_CHAVE = null; closeDrawer(); toast(msg);
   await recarregarBaseReal(state.empresa);
 }
 
