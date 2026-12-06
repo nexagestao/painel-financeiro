@@ -122,7 +122,7 @@ Tabela `pagar_documentos_drive` e funções `drive_sync` (com chave), `drive_vin
 ## Conciliação bancária (etapa 1)
 Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e só funciona para a Agibens.
 - **Sem depender de OFX** (aba "Pagamentos do CAP", a que abre por padrão): cada pagamento do Contas a Pagar aparece como *A conciliar*, *Conciliado* (marcado à mão) ou *Conciliado (extrato)*. Na baixa, a opção "Já conferi no banco" vem marcada e concilia na hora. Na tela, dá para conciliar um a um (informando conta e data, se faltarem) ou vários de uma vez, e também desfazer. Função `conc_marcar_pagamento`; colunas `pagar_pagamentos.conciliado_manual*`.
-- **Importar extrato (OFX):** o arquivo é lido no navegador e só os lançamentos são enviados a `conc_importar`. Lançamentos antes de 01/12/2026 são ignorados. Uma linha repetida não entra de novo (chave = FITID + data + valor). Na 1ª importação, o número da conta que vem no OFX fica guardado (`contas_bancarias.ofx_acctid`): nas seguintes, a conta é reconhecida sozinha, e um arquivo de outra conta gera aviso.
+- **Importar extrato (OFX):** o arquivo é lido no navegador e só os lançamentos são enviados a `conc_importar`. Lançamentos antes de 01/08/2026 são ignorados (corte da etapa 2). Uma linha repetida não entra de novo (chave = FITID + data + valor). Na 1ª importação, o número da conta que vem no OFX fica guardado (`contas_bancarias.ofx_acctid`): nas seguintes, a conta é reconhecida sozinha, e um arquivo de outra conta gera aviso.
 - **Casamento automático** (`conc_casar_auto`): saída do extrato ↔ pagamento ainda não conciliado com o mesmo valor total. Vale para pagamento na mesma conta (até ±3 dias) ou sem conta (até ±5 dias). Só vincula quando o par é único dos dois lados.
 - **Ao conciliar**, a data e a conta do pagamento passam a ser as do banco (regime de caixa). A observação guarda a data anterior e a auditoria guarda o antes e o depois. É assim que os 21 pagamentos da carga (data estimada, sem conta) ficam corretos.
 - **Manual:** marcar um ou mais pagamentos cuja soma feche com a saída (`conc_vincular`). Ou **"Baixar e conciliar"** uma despesa em aberto: registra o pagamento com a data, a conta e o valor do banco (`conc_baixar_titulo`).
@@ -134,6 +134,18 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
   - regras aprendidas por histórico;
   - resumo do mês;
   - ligação com os documentos do Drive.
+
+## Conciliação bancária (etapa 2: desde 01/08/2026)
+- **Extratos aceitos**: OFX, **PDF do Itaú**, **PDF do Asaas** e **Excel da Hinova Pay**. O arquivo é lido no navegador (o leitor de PDF, pdf.js 3.11.174, é baixado do CDN jsdelivr só quando um PDF é escolhido). A prévia mostra período, saldo inicial, movimento e saldo final. **A importação só é liberada quando saldo inicial + movimento = saldo final**, e o banco confere de novo (`conc_importar` recusa o arquivo que não fecha).
+- **Saldos de fim de mês**: ao importar, o saldo final do mês (e o do dia anterior ao início, quando o arquivo começa no dia 1º) é gravado em `saldos_bancarios`. O valor antigo fica na `auditoria`. Isso corrige os saldos de 31/07, 31/08 e 30/09 que estavam diferentes dos extratos.
+- **Vínculos em grupo** (`conc_vincular_grupos`, `extrato_lancamentos.grupo`/`vinculo`, `titulos_pagar.conc_grupo`):
+  - *pagamento*: uma ou mais saídas ↔ uma ou mais despesas antigas pagas (MGF/planilha), com somas iguais. A despesa recebe a conta do banco; data e valor pagos **não mudam**;
+  - *transferência* entre contas próprias (uma saída e uma entrada de mesmo valor, até 3 dias): fica fora da DRE;
+  - *estorno* (saída e entrada que se anulam na mesma conta, até 5 dias);
+  - *aplicação/resgate*.
+  Cada grupo é validado no banco; um título ou linha já usado é recusado. `conc_desfazer_grupo` desfaz.
+- **Casar automaticamente** (aba Extrato): sugere transferências, estornos, aplicações, pagamentos 1:1 (até 7 dias), uma saída = 2 a 4 despesas e tarifas somadas. Mostra a lista antes de gravar. Com os extratos de ago–nov, casou 659 das 670 despesas MGF.
+- **Fechamento diário** (aba nova): por conta, saldo inicial, entradas, saídas, saldo calculado, saldo do extrato e diferença de cada dia (`conc_dias`, só até o último dia coberto por extrato). "Fechar dias sem diferença" fecha em sequência e para na 1ª diferença (`conc_fechar_dias`). Um dia com diferença só fecha com justificativa. "Reabrir" (`conc_reabrir_dia`, com motivo) reabre aquele dia e os seguintes. Dia fechado não aceita linha nova de extrato. Tabela `conc_fechamentos`.
 
 ## Banco de dados (migrations em `supabase/migrations`)
 
@@ -155,6 +167,7 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_15_importar_relatorio_mgf.sql` | `pagar_importar_mgf` (relatório MGF com prévia, sobreposição do período e backup) e `mgf__norm`. |
 | `20261206_14_fase1_serie_escopo.sql` | `pagar_salvar` aceita o escopo `serie` (toda a série, só parcelas em aberto e sem pagamento). |
 | `20261206_13_fase0_seguranca_travas.sql` | Fase 0 da auditoria: contas bancárias, saldos e Contas a Receber só o administrador grava; borderô só Administrador e Financeiro (`pode_operar_bordero`); `sync_log` só o administrador lê; `search_path` fixo nas funções do Drive; trigger `titulos_pagar_trava_pago` (despesa paga não muda vencimento nem valor). |
+| `20261206_18_conciliacao_ago_nov_fechamento.sql` | Conciliação desde 01/08: saldo inicial e período em `importacoes`; saldo, ordem, grupo e vínculo em `extrato_lancamentos`; `titulos_pagar.conc_grupo`; tabela `conc_fechamentos`; `conc_importar` (confere o fechamento do arquivo e grava os saldos de fim de mês), `conc_vincular_grupos`, `conc_desfazer_grupo`, `conc_dias`, `conc_fechar_dias` e `conc_reabrir_dia`. |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
@@ -164,6 +177,6 @@ Todas as funções de escrita conferem a permissão no banco. A tela só esconde
 - **3 títulos sem fornecedor** na planilha (linhas 75–77, Indenização de R$ 16.600 cada) foram gravados como "(SEM FORNECEDOR NA PLANILHA)".
 - **Placas como fornecedor**: linhas cujo fornecedor na planilha é só a placa (ex.: QBP4C45) mantêm a placa como fornecedor.
 - **Possível duplicidade com a base antiga**: 2 títulos legados (CAP-166 ITAU Tarifas R$ 143,47, venc. 01/12, e CAP-170 CLARO R$ 107,48, venc. 05/12, ambos "Pago") coincidem com as linhas 36 e 38 da Agenda importada. Eles não foram alterados (fora do escopo da carga) e precisam ser conferidos.
-- **Ainda não feito**: etapas 2 e 3 da conciliação, geração automática de títulos a partir de Dívidas, calendário de feriados (tabela criada, sem dados) e fluxo diário. Pendentes por decisão: Reserva, Jornada/Sinistro e aba Desconto.
+- **Ainda não feito**: etapa 3 da conciliação (tarifas lançadas direto do extrato, regras aprendidas), geração automática de títulos a partir de Dívidas, calendário de feriados (tabela criada, sem dados) e fluxo diário. Pendentes por decisão: Reserva, Jornada/Sinistro e aba Desconto.
 - **Parcial em outras telas**: a previsão diária de caixa já usa o saldo; listas do report diário e do dashboard ainda mostram o valor cheio do título parcialmente pago.
 - **Segurança (painel Supabase)**: ativar *Leaked password protection* em Authentication › Settings.

@@ -1334,7 +1334,8 @@ function go(view){
    Importa o extrato OFX de cada conta, casa as saídas com os pagamentos do
    Contas a Pagar e permite baixar um título a partir da linha do extrato.
    Toda a regra fica no banco (funções conc_*); a tela só lê e chama as funções.
-   Escopo: Agibens, lançamentos a partir de 01/12/2026. Entradas são só conferidas
+   Escopo: Agibens, lançamentos a partir de 01/08/2026 (extratos OFX, Excel da Hinova Pay ou PDF do
+   Itaú/Asaas). Entradas são só conferidas
    (o Contas a Receber continua na planilha). */
 const CONC = {};          // CONC[emp] = {linhas:[], imps:[]}
 state.conc = state.conc || {modo:'pagamentos', status:'pendente', conta:'', busca:''};
@@ -1397,37 +1398,405 @@ async function ofxTextoDoArquivo(file){
   return new TextDecoder(utf8 ? 'utf-8' : 'windows-1252').decode(buf);
 }
 
+/* ---------- leitura de extratos em PDF (Itaú, Asaas) e Excel (Hinova Pay) ----------
+   Tudo é lido no navegador. Cada leitura devolve período, saldo inicial, saldo final e
+   linhas; a importação só é liberada quando saldo inicial + movimento = saldo final. */
+let PDFJS_P = null;
+const PDFJS_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/';
+function extCarregarPdfjs(){
+  if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return PDFJS_P = PDFJS_P || new Promise((ok, err)=>{
+    const s = document.createElement('script'); s.src = PDFJS_URL+'pdf.min.js';
+    s.onload = ()=>{ window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_URL+'pdf.worker.min.js'; ok(window.pdfjsLib); };
+    s.onerror = ()=>{ PDFJS_P = null; err(new Error('Não consegui carregar o leitor de PDF. Confira a internet e tente de novo.')); };
+    document.head.appendChild(s);
+  });
+}
+// texto do PDF linha a linha (itens na mesma altura viram uma linha; espaço largo vira "   ")
+async function extPdfLinhas(buf){
+  const lib = await extCarregarPdfjs();
+  const pdf = await lib.getDocument({data:new Uint8Array(buf)}).promise, out = [];
+  for(let p=1; p<=pdf.numPages; p++){
+    const tc = await (await pdf.getPage(p)).getTextContent();
+    const its = tc.items.filter(i=>i.str && i.str.trim()).map(i=>({s:i.str, x:i.transform[4], y:i.transform[5], w:i.width||0}));
+    its.sort((a,b)=>b.y-a.y || a.x-b.x);
+    const grupos = [];
+    its.forEach(i=>{ const g = grupos.length && Math.abs(grupos[grupos.length-1].y - i.y) <= 2.5 ? grupos[grupos.length-1] : null;
+      if(g) g.it.push(i); else grupos.push({y:i.y, it:[i]}); });
+    grupos.forEach(g=>{ g.it.sort((a,b)=>a.x-b.x); let t='', fim=null;
+      g.it.forEach(i=>{ if(fim!==null){ const gap=i.x-fim; t += gap>8 ? '   ' : gap>0.8 ? ' ' : ''; } t += i.s; fim = i.x+i.w; });
+      out.push(t.replace(/\s+$/,'')); });
+  }
+  return out;
+}
+function extNum(s){ if(s==null) return null; const n = Number(String(s).replace(/R\$\s*/,'').replace(/\s/g,'').replace(/\./g,'').replace(',','.')); return isFinite(n) ? Math.round(n*100)/100 : null; }
+function extIso(br){ const m = String(br||'').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? m[3]+'-'+m[2]+'-'+m[1] : null; }
+const EXT_NUM = /-?\d{1,3}(?:\.\d{3})*,\d{2}(?!\d)/g;
+function extChaves(pref, linhas){   // chave estável: mesma linha no mesmo arquivo (ou em outro arquivo do mesmo banco) → mesma chave
+  const vistos = {};
+  linhas.forEach((l,i)=>{ const base = pref+'|'+l.data+'|'+l.valor.toFixed(2)+'|'+String(l.historico||'').toUpperCase().replace(/\s+/g,' ').trim();
+    vistos[base] = (vistos[base]||0)+1; l.chave = base+'#'+vistos[base]; l.ordem = i+1; });
+  return linhas;
+}
+function extItau(L){
+  const tudo = L.join('\n');
+  const ag = tudo.match(/Ag[eê]ncia\s*(\d+)\s*Conta\s*([\d.-]+)/i);
+  const per = tudo.match(/per[ií]odo:?\s*(\d{2}\/\d{2}\/\d{4})\s*at[eé]\s*(\d{2}\/\d{2}\/\d{4})/i);
+  let ini = null, prev = ''; const tx = [], saldos = {};
+  L.forEach(ln=>{
+    const m = ln.match(/^\s*(\d{2}\/\d{2}\/\d{4})\s+(.*)$/);
+    if(!m){ const t = ln.trim(); if(t && !/\d,\d{2}\s*$/.test(t)) prev = t; return; }
+    const d = extIso(m[1]), rest = m[2], nums = rest.match(EXT_NUM) || [];
+    if(/SALDO ANTERIOR/i.test(rest)){ ini = extNum(nums[nums.length-1]); return; }
+    if(/SALDO TOTAL|SALDO DISPON/i.test(rest)){ if(nums.length) saldos[d] = extNum(nums[nums.length-1]); return; }
+    if(!nums.length) return;
+    let h = rest.slice(0, rest.indexOf(nums[0])).trim().replace(/\s{3,}/g,' | ');
+    if(!h) h = prev; prev = '';
+    tx.push({data:d, valor:extNum(nums[0]), historico:h});
+  });
+  // saldo do dia informado pelo banco fica na última linha do dia
+  Object.keys(saldos).forEach(d=>{ const u = tx.filter(t=>t.data===d).pop(); if(u) u.saldo = saldos[d]; });
+  const dias = Object.keys(saldos).sort(), fimSaldo = dias.length ? saldos[dias[dias.length-1]] : ini;
+  return {formato:'PDF Itaú', acctid: ag ? 'ITAU '+ag[1]+'/'+ag[2] : null, ini: per ? extIso(per[1]) : (tx[0]||{}).data,
+    fim: per ? extIso(per[2]) : (tx[tx.length-1]||{}).data, saldo_inicial: ini, saldo: fimSaldo, linhas: extChaves('ITAU', tx)};
+}
+function extAsaas(L){
+  const tudo = L.join('\n'), MES = ['janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  const sem = s=>String(s).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+  const si = tudo.match(/Saldo inicial do per[ií]odo\s*R\$\s*(-?[\d.]+,\d{2})/i), sf = tudo.match(/Saldo final do per[ií]odo\s*R\$\s*(-?[\d.]+,\d{2})/i);
+  const per = tudo.match(/Per[ií]odo\s+(\d{1,2}) de (\S+) de (\d{4}) a (\d{1,2}) de (\S+) de (\d{4})/i);
+  const pd = (d,m,y)=>{ const k = MES.indexOf(sem(m)); return k<0 ? null : y+'-'+String(k+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'); };
+  const ct = tudo.match(/Ag[eê]ncia:?\s*(\d+)\s*Conta:?\s*([\d\s-]+?\d)\b/i);
+  const tx = []; let pend = '';
+  L.forEach(ln=>{
+    const m = ln.match(/^\s*(\d{2}\/\d{2}\/\d{4})\s+(.*?)\s*R\$\s*(-?[\d.]+,\d{2})\s*$/);
+    if(m){ const h = (m[2].trim() || pend).replace(/\s+/g,' '); tx.push({data:extIso(m[1]), valor:extNum(m[3]), historico:h}); pend=''; return; }
+    const t = ln.trim();
+    if(t && !/R\$|Saldo|Per[ií]odo|Data\s+Movimenta|CNPJ|ASAAS|Extrato gerado/i.test(t)) pend = t; else if(!t) pend = '';
+  });
+  return {formato:'PDF Asaas', acctid: ct ? 'ASAAS '+ct[1]+'/'+ct[2].replace(/\s/g,'') : null,
+    ini: per ? pd(per[1],per[2],per[3]) : (tx[0]||{}).data, fim: per ? pd(per[4],per[5],per[6]) : (tx[tx.length-1]||{}).data,
+    saldo_inicial: si ? extNum(si[1]) : null, saldo: sf ? extNum(sf[1]) : null, linhas: extChaves('ASAAS', tx)};
+}
+function extHinova(wb){
+  const ws = wb.Sheets[wb.SheetNames[0]], L = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null});
+  const sem = v=>String(v||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().trim();
+  const hi = L.findIndex(r=>r && sem(r[0])==='DATA DA OPERACAO');
+  if(hi<0) throw new Error('Planilha sem o cabeçalho "DATA DA OPERAÇÃO" do extrato Hinova Pay.');
+  const H = L[hi].map(sem), c = n=>H.indexOf(n);
+  const iD=c('DATA DA OPERACAO'), iH=c('DESCRICAO'), iV=c('VALOR'), iS=c('SALDO'), iN=c('NUMERO DA TRANSACAO');
+  const dt = v=>{ if(v instanceof Date){ const d=new Date(v.getTime()+12*3600e3); return d.toISOString().slice(0,10); } const s=String(v||''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0,10) : extIso(s); };
+  const num = v=>typeof v==='number' ? Math.round(v*100)/100 : extNum(v);
+  let si=null, sf=null, dIni=null, dFim=null; const tx = [];
+  L.slice(hi+1).forEach(r=>{
+    if(!r || r[iD]==null) return;
+    const h = String(r[iH]||'').trim(), d = dt(r[iD]);
+    if(/^saldo inicial$/i.test(h)){ si = num(r[iV]); dIni = d; return; }
+    if(/^saldo final$/i.test(h)){ sf = num(r[iV]); dFim = d; return; }
+    const v = num(r[iV]); if(!v) return;
+    const id = r[iN]!=null ? String(r[iN]) : '';
+    tx.push({data:d, valor:v, historico:h, documento:id, saldo: iS>=0 ? num(r[iS]) : null, fitid:id});
+  });
+  tx.forEach((t,i)=>{ t.ordem = i+1; t.chave = t.fitid ? 'HN|'+t.fitid : 'HN|'+t.data+'|'+t.valor.toFixed(2)+'|'+t.historico+'#'+(i+1); });
+  // saldo informado só fica na última linha de cada dia (as do meio do dia são parciais)
+  tx.forEach((t,i)=>{ if(tx[i+1] && tx[i+1].data===t.data) t.saldo = null; else if(t.saldo!=null) t.saldo = Math.round(t.saldo*100)/100; });
+  const prox = d=>{ const x=new Date(d+'T12:00'); x.setDate(x.getDate()+1); return x.toISOString().slice(0,10); };
+  return {formato:'Excel Hinova Pay', acctid:'HINOVA', ini: dIni ? prox(dIni) : (tx[0]||{}).data, fim: dFim || (tx[tx.length-1]||{}).data,
+    saldo_inicial: si, saldo: sf, linhas: tx};
+}
+// lê qualquer extrato aceito; devolve o mesmo formato para todos
+async function extLerArquivo(file){
+  const nome = file.name.toLowerCase(), buf = await file.arrayBuffer();
+  let o;
+  if(/\.ofx$/.test(nome)){
+    o = ofxLer(await ofxTextoDoArquivo(file)); o.formato = 'OFX';
+    o.saldo_inicial = null;   // OFX não traz saldo inicial
+  } else if(/\.xlsx?$/.test(nome)){
+    o = extHinova(XLSX.read(buf, {type:'array', cellDates:true}));
+  } else if(/\.pdf$/.test(nome)){
+    const L = await extPdfLinhas(buf), t = L.join('\n');
+    if(/ASAAS/i.test(t)) o = extAsaas(L);
+    else if(/ita[uú]/i.test(t) || /SALDO ANTERIOR/.test(t)) o = extItau(L);
+    else throw new Error('PDF não reconhecido: aceito o extrato do Itaú e do Asaas.');
+  } else throw new Error('Formato não aceito: use OFX, Excel da Hinova Pay ou PDF do Itaú/Asaas.');
+  if(!o.linhas.length) throw new Error('Não achei lançamentos no arquivo.');
+  o.mov = Math.round(o.linhas.reduce((s,l)=>s+l.valor,0)*100)/100;
+  o.fecha = (o.saldo_inicial==null || o.saldo==null) ? null : Math.abs(o.saldo_inicial + o.mov - o.saldo) < 0.01;
+  return o;
+}
+
+
+/* ---------- vínculos com despesas antigas, transferências, estornos e aplicações (grupos) ---------- */
+const CONC_VINC_LBL = {pagamento:'Despesa antiga', transferencia:'Transferência entre contas', estorno:'Envio devolvido (estorno)', aplicacao:'Aplicação / resgate'};
+const CONC_PROPRIA = /AGIBENS|42\.?037\.?228/i;
+function concLegados(){   // despesas antigas pagas (ex.: relatório MGF) ainda sem vínculo com o extrato
+  return (PAGAR[state.empresa]||[]).filter(t=>t.lx && t.status==='Pago' && !t.lx.conc_grupo && t.pgto && Number(t.vpago)>0);
+}
+function concIso(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function concDias(a, b){ return Math.round((parseYMD(a)-parseYMD(b))/86400000); }
+function concGrupoLinhas(g){ return (CONC[state.empresa]||{linhas:[]}).linhas.filter(x=>x.grupo===g); }
+function concGrupoTitulos(g){ return (PAGAR[state.empresa]||[]).filter(t=>t.lx && t.lx.conc_grupo===g); }
+function concGrupoTxt(l){
+  if(l.vinculo==='pagamento') return concGrupoTitulos(l.grupo).map(t=>esc(t.forn)).join(', ') || 'Despesa antiga';
+  if(l.vinculo==='transferencia'){ const o = concGrupoLinhas(l.grupo).find(x=>x.id!==l.id); return 'Transferência '+(l.valor<0?'para ':'de ')+esc(o?concContaNome(o.conta_bancaria_id):'outra conta'); }
+  return CONC_VINC_LBL[l.vinculo]||'';
+}
+
+/* casamento automático: a tela sugere, o banco valida cada grupo (soma, conta, situação) */
+function concSugerir(){
+  const C = CONC[state.empresa]; if(!C) return [];
+  const pend = C.linhas.filter(l=>l.status==='pendente' && !l.grupo);
+  const usadoL = new Set(), usadoT = new Set(), grupos = [];
+  const deb = pend.filter(l=>l.valor<0), cred = pend.filter(l=>l.valor>0);
+  const TARIFA = /TARIFA|TAXA D|TAR /i;
+  const igual = (a,b)=>Math.abs(a-b)<0.005;
+  // 1. transferências entre contas próprias (saída e entrada com o nome/CNPJ da Agibens, mesmo valor, até 1 dia)
+  deb.forEach(d=>{
+    if(usadoL.has(d.id) || !CONC_PROPRIA.test(d.historico||'')) return;
+    const c = cred.find(c=>!usadoL.has(c.id) && c.conta_bancaria_id!==d.conta_bancaria_id && igual(c.valor,-d.valor) &&
+      CONC_PROPRIA.test(c.historico||'') && concDias(c.data,d.data)>=0 && concDias(c.data,d.data)<=1);
+    if(c){ usadoL.add(d.id); usadoL.add(c.id); grupos.push({vinculo:'transferencia', linhas:[d.id,c.id], valor:-d.valor}); }
+  });
+  // 2. envio devolvido pelo banco (ESTORNO na mesma conta, mesmo valor, até 2 dias)
+  cred.filter(c=>/ESTORNO/i.test(c.historico||'')).forEach(c=>{
+    if(usadoL.has(c.id)) return;
+    const nome = String(c.historico||'').replace(/^.*?ESTORNO\s*/i,'').replace(/\s*-\s*\d+\s*$/,'').replace(/^ENVIO PIX\s*-?\s*/i,'').trim().slice(0,15).toUpperCase();
+    const d = deb.find(d=>!usadoL.has(d.id) && d.conta_bancaria_id===c.conta_bancaria_id && igual(d.valor,-c.valor) &&
+      concDias(c.data,d.data)>=0 && concDias(c.data,d.data)<=2 && (!nome || String(d.historico||'').toUpperCase().includes(nome)));
+    if(d){ usadoL.add(d.id); usadoL.add(c.id); grupos.push({vinculo:'estorno', linhas:[d.id,c.id], valor:c.valor}); }
+  });
+  // 3. aplicação / resgate financeiro
+  pend.filter(l=>/^\s*(APLICAC[AÃ]O|RESGATE)\b/i.test(l.historico||'') && !usadoL.has(l.id)).forEach(l=>{ usadoL.add(l.id); grupos.push({vinculo:'aplicacao', linhas:[l.id], valor:Math.abs(l.valor)}); });
+  // 4. despesas antigas: 1 saída = 1 despesa (mesmo valor; data igual, até 3 e até 7 dias)
+  const tits = concLegados().map(t=>({id:t.uid, v:Number(t.vpago), d:concIso(t.pgto), conta:t.lx.conta_bancaria_id||null}));
+  const livresT = ()=>tits.filter(t=>!usadoT.has(t.id));
+  const cabe = (t,l)=>!t.conta || t.conta===l.conta_bancaria_id;
+  const naoTar = deb.filter(l=>!TARIFA.test(l.historico||''));
+  const umPraUm = (lista, tol)=>lista.forEach(l=>{
+    if(usadoL.has(l.id)) return;
+    const op = livresT().filter(t=>cabe(t,l) && igual(t.v,-l.valor) && Math.abs(concDias(t.d,l.data))<=tol)
+      .sort((a,b)=>Math.abs(concDias(a.d,l.data))-Math.abs(concDias(b.d,l.data)));
+    if(op.length){ usadoL.add(l.id); usadoT.add(op[0].id); grupos.push({vinculo:'pagamento', linhas:[l.id], titulos:[op[0].id], valor:-l.valor}); }
+  });
+  [0,3,7].forEach(tol=>umPraUm(naoTar, tol));
+  // 5. um PIX pagando 2 a 4 despesas
+  naoTar.forEach(l=>{
+    if(usadoL.has(l.id)) return;
+    for(const tol of [0,3]){
+      const op = livresT().filter(t=>cabe(t,l) && t.v < -l.valor+0.005 && Math.abs(concDias(t.d,l.data))<=tol);
+      let achou = null;
+      const busca = (ini, alvo, r, acc)=>{ if(achou) return; if(r===0){ if(Math.abs(alvo)<0.005) achou = acc.slice(); return; }
+        for(let i=ini;i<op.length && !achou;i++){ if(op[i].v<=alvo+0.005){ acc.push(op[i]); busca(i+1, alvo-op[i].v, r-1, acc); acc.pop(); } } };
+      for(const r of [2,3,4]){ if(r>2 && op.length>40) break; busca(0, -l.valor, r, []); if(achou) break; }
+      if(achou){ usadoL.add(l.id); achou.forEach(t=>usadoT.add(t.id)); grupos.push({vinculo:'pagamento', linhas:[l.id], titulos:achou.map(t=>t.id), valor:-l.valor}); break; }
+    }
+  });
+  // 6. tarifas: uma linha "tarifas" do relatório soma várias tarifas do banco no mesmo dia (ou até 2 dias), na mesma conta
+  const tar = deb.filter(l=>TARIFA.test(l.historico||''));
+  const subset = (vals, alvo)=>{ const best = new Map([[0,[]]]);
+    for(let i=0;i<vals.length;i++){ for(const [s,l] of [...best]){ const n=s+vals[i]; if(n<=alvo && !best.has(n)) best.set(n, l.concat(i)); } if(best.has(alvo)) return best.get(alvo); }
+    return best.get(alvo); };
+  livresT().filter(t=>t.v<=200).sort((a,b)=>a.d.localeCompare(b.d)).forEach(t=>{
+    const alvo = Math.round(t.v*100);
+    for(const tol of [0,1,2]){
+      const porConta = {};
+      tar.filter(l=>!usadoL.has(l.id) && cabe(t,l) && Math.abs(concDias(l.data,t.d))<=tol).forEach(l=>{ (porConta[l.conta_bancaria_id]=porConta[l.conta_bancaria_id]||[]).push(l); });
+      let feito = false;
+      for(const ls of Object.values(porConta)){
+        ls.sort((a,b)=>Math.abs(concDias(a.data,t.d))-Math.abs(concDias(b.data,t.d)));
+        const idx = subset(ls.map(l=>Math.round(-l.valor*100)), alvo);
+        if(idx && idx.length){ const sel = idx.map(i=>ls[i]); sel.forEach(l=>usadoL.add(l.id)); usadoT.add(t.id);
+          grupos.push({vinculo:'pagamento', linhas:sel.map(l=>l.id), titulos:[t.id], valor:t.v}); feito = true; break; }
+      }
+      if(feito) break;
+    }
+  });
+  [3,7].forEach(tol=>umPraUm(tar, tol));
+  return grupos;
+}
+function concAuto(){
+  const g = concSugerir();
+  if(!g.length) return toast('Nenhuma sugestão nova: o que sobrou precisa ser vinculado à mão');
+  const por = {}; g.forEach(x=>{ por[x.vinculo]=por[x.vinculo]||{n:0,v:0,l:0}; por[x.vinculo].n++; por[x.vinculo].v+=x.valor; por[x.vinculo].l+=x.linhas.length; });
+  window.CONC_SUG = g;
+  openModal('<div class="modal-head"><div class="drawer-title">Casar automaticamente</div></div><div class="modal-body">'+
+    '<div style="font-size:12.5px;color:var(--text2);margin-bottom:10px">Sugestões pelas regras: mesmo valor e data próxima; um PIX para várias despesas; tarifas somadas por dia; transferências entre contas da Agibens; envios devolvidos; aplicações. O banco confere cada uma antes de gravar. Data e valor das despesas não mudam.</div>'+
+    Object.keys(por).map(k=>'<div class="cp-li"><span>'+CONC_VINC_LBL[k]+'</span><span>'+por[k].n+' vínculo(s) · '+por[k].l+' linha(s) do extrato · '+cpMoney(por[k].v)+'</span></div>').join('')+
+    '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" id="concAutoOk" onclick="concAutoOk()">Gravar '+g.length+' vínculo(s)</button></div>');
+}
+async function concAutoOk(){
+  const btn=$('concAutoOk'); if(btn){ btn.disabled=true; btn.textContent='Gravando…'; }
+  const g = (window.CONC_SUG||[]).map(x=>({vinculo:x.vinculo, linhas:x.linhas, titulos:x.titulos||[]}));
+  const { data, error } = await sb.rpc('conc_vincular_grupos', {p_empresa:EMPRESA_IDS[state.empresa], p_grupos:g, p_auto:true});
+  if(error){ if(btn){ btn.disabled=false; btn.textContent='Gravar'; } return cpRpcErro(error); }
+  closeModal();
+  toast(data.criados+' vínculo(s) gravado(s)'+(data.recusados.length?' · '+data.recusados.length+' recusado(s) pelo banco':''));
+  await concAtualizar();
+}
+async function concGrupoGravar(g){
+  const { data, error } = await sb.rpc('conc_vincular_grupos', {p_empresa:EMPRESA_IDS[state.empresa], p_grupos:[g], p_auto:false});
+  if(error) return cpRpcErro(error);
+  if(data.recusados.length) return toast(data.recusados[0].motivo);
+  closeModal(); closeDrawer(); toast('Vínculo gravado'); await concAtualizar();
+}
+function concDesfazerGrupo(g){
+  confirmDialog({title:'Desfazer vínculo', msg:'As linhas do extrato voltam para pendente e as despesas perdem o vínculo (data e valor não mudam).', confirmLabel:'Desfazer',
+    onConfirm: async ()=>{ const { error } = await sb.rpc('conc_desfazer_grupo', {p_grupo:g});
+      if(error){ cpRpcErro(error); throw error; } closeDrawer(); toast('Vínculo desfeito'); await concAtualizar(); }});
+}
+// manual: despesas antigas para uma saída
+let CONC_LSEL = {};
+function concLegadoMarcar(tid, v, on, alvo){
+  if(on) CONC_LSEL[tid]=v; else delete CONC_LSEL[tid];
+  const soma = Math.round(Object.values(CONC_LSEL).reduce((s,x)=>s+x,0)*100)/100, ok = Math.abs(soma-alvo)<0.005;
+  $('concLSoma').innerHTML = Object.keys(CONC_LSEL).length ? 'Selecionado: <b>'+cpMoney(soma)+'</b> '+(ok?'<span class="status-badge st-pago">fecha com o extrato</span>':'<span style="color:var(--neg)">diferença '+cpMoney(alvo-soma)+'</span>') : '';
+  $('concLBtn').disabled = !ok;
+}
+function concLegadoHtml(l, op){
+  const alvo = -Number(l.valor); CONC_LSEL = {};
+  const c = concLegados().filter(t=>(!t.lx.conta_bancaria_id || t.lx.conta_bancaria_id===l.conta_bancaria_id) && Number(t.vpago)<=alvo+0.005 && Math.abs(concDias(concIso(t.pgto), l.data))<=10)
+    .sort((a,b)=>(Math.abs(a.vpago-alvo)<0.005?0:1)-(Math.abs(b.vpago-alvo)<0.005?0:1) || Math.abs(concDias(concIso(a.pgto),l.data))-Math.abs(concDias(concIso(b.pgto),l.data))).slice(0,40);
+  let h = '<div style="font-weight:600;margin:18px 0 4px">Despesas antigas pagas (antes de 01/12)</div>'+
+    '<div style="font-size:12px;color:var(--text2);margin-bottom:6px">Pagas até 10 dias antes ou depois. Marque uma ou mais: a soma precisa fechar com '+cpMoney(alvo)+'.</div>';
+  h += c.length ? c.map(t=>'<label class="cp-li" style="cursor:pointer;align-items:center"><span><input type="checkbox" '+(op?'':'disabled ')+'onchange="concLegadoMarcar(\''+t.uid+'\','+Number(t.vpago)+',this.checked,'+alvo+')"> '+
+      esc(t.forn)+' <small style="color:var(--text2)">· '+esc(t.desc&&t.desc!==t.forn?t.desc+' · ':'')+'pago em '+t.pgto.toLocaleDateString('pt-BR')+'</small></span><span>'+cpMoney(t.vpago)+'</span></label>').join('')
+    : '<div style="font-size:12.5px;color:var(--text2)">Nenhuma despesa antiga paga perto dessa data com valor compatível.</div>';
+  h += '<div id="concLSoma" style="font-size:12.5px;margin-top:6px;color:var(--text2)"></div>';
+  if(op && c.length) h += '<div style="margin-top:8px"><button class="btn sm primary" id="concLBtn" disabled onclick="concGrupoGravar({vinculo:\'pagamento\',linhas:[\''+l.id+'\'],titulos:Object.keys(CONC_LSEL)})">Vincular despesas selecionadas</button></div>';
+  return h;
+}
+function concParHtml(l, op){
+  const C = CONC[state.empresa];
+  const outras = C.linhas.filter(x=>x.status==='pendente' && !x.grupo && x.id!==l.id && Math.abs(Number(x.valor)+Number(l.valor))<0.005 && Math.abs(concDias(x.data,l.data))<=5);
+  if(!op) return '';
+  let h = '<div style="font-weight:600;margin:18px 0 4px">Não é despesa</div>';
+  const tr = outras.filter(x=>x.conta_bancaria_id!==l.conta_bancaria_id && Math.abs(concDias(x.data,l.data))<=3);
+  const es = outras.filter(x=>x.conta_bancaria_id===l.conta_bancaria_id);
+  h += tr.map(x=>'<div class="cp-li" style="align-items:center"><span>Transferência '+(l.valor<0?'para ':'de ')+esc(concContaNome(x.conta_bancaria_id))+' <small style="color:var(--text2)">· '+concDataBR(x.data)+' · '+esc((x.historico||'').slice(0,60))+'</small></span>'+
+      '<button class="btn sm" onclick="concGrupoGravar({vinculo:\'transferencia\',linhas:[\''+l.id+'\',\''+x.id+'\']})">Ligar</button></div>').join('');
+  h += es.map(x=>'<div class="cp-li" style="align-items:center"><span>Envio devolvido <small style="color:var(--text2)">· '+concDataBR(x.data)+' · '+esc((x.historico||'').slice(0,60))+'</small></span>'+
+      '<button class="btn sm" onclick="concGrupoGravar({vinculo:\'estorno\',linhas:[\''+l.id+'\',\''+x.id+'\']})">Ligar</button></div>').join('');
+  if(!tr.length && !es.length) h += '<div style="font-size:12.5px;color:var(--text2)">Nenhuma linha de mesmo valor em outra conta (transferência) ou devolução na mesma conta.</div>';
+  h += '<div style="margin-top:8px"><button class="btn sm ghost" onclick="concGrupoGravar({vinculo:\'aplicacao\',linhas:[\''+l.id+'\']})">Aplicação / resgate financeiro</button></div>';
+  return h;
+}
+
+/* ---------- fechamento diário por conta ---------- */
+let CONC_DIAS = null;
+async function concDiasCarregar(){
+  const f = state.conc, conta = f.contaF || (concContas()[0]||{}).id; if(!conta) return;
+  f.contaF = conta;
+  const ms = MSEL().slice().sort((a,b)=>a-b), ini = concIso(new Date(ANO, ms[0], 1)), fim = concIso(new Date(ANO, ms[ms.length-1]+1, 0));
+  const { data, error } = await sb.rpc('conc_dias', {p_conta:conta, p_ini:ini, p_fim:fim});
+  if(error){ cpRpcErro(error); CONC_DIAS = {conta, ini, fim, dias:[], erro:true}; }
+  else CONC_DIAS = {conta, ini, fim, dias:data||[]};
+  render();
+}
+function concFechamentoHtml(){
+  const f = state.conc, ms = MSEL().slice().sort((a,b)=>a-b);
+  const ini = concIso(new Date(ANO, ms[0], 1)), fim = concIso(new Date(ANO, ms[ms.length-1]+1, 0));
+  const conta = f.contaF || (concContas()[0]||{}).id;
+  if(!CONC_DIAS || CONC_DIAS.conta!==conta || CONC_DIAS.ini!==ini || CONC_DIAS.fim!==fim){ concDiasCarregar(); return '<div class="card"><div class="empty"><div class="t1">Calculando os dias…</div></div></div>'; }
+  const D = CONC_DIAS.dias, op = cpPodeOperar();
+  const opt=(v,l,cur)=>'<option value="'+v+'"'+(cur===v?' selected':'')+'>'+l+'</option>';
+  let h = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">'+
+    '<select class="select" onchange="state.conc.contaF=this.value;CONC_DIAS=null;render()">'+concContas().map(c=>opt(c.id,esc(concContaNome(c.id)),conta)).join('')+'</select>'+
+    '<span style="font-size:12.5px;color:var(--text2)">Período: '+esc(state.periodoLabel)+'</span><div style="flex:1"></div>';
+  const abertos = D.filter(d=>!d.fechado), prim = abertos.find(d=>d.diferenca!=null && Math.abs(d.diferenca)>0.005);   // só o primeiro dia aberto com diferença pode ser fechado com justificativa
+  if(op && abertos.length) h += '<button class="btn sm primary" onclick="concFecharAte()">Fechar dias sem diferença</button>';
+  h += '</div>';
+  if(!D.length) return h + '<div class="card"><div class="empty"><div class="t1">Sem extrato com saldo inicial para esta conta</div><div class="t2">Importe o extrato do mês (Excel da Hinova ou PDF do Itaú/Asaas): o saldo inicial do primeiro arquivo abre a conta.</div></div></div>';
+  const comMov = D.filter(d=>d.linhas>0 || d.saldo_extrato!=null || d.fechado || (d.diferenca!=null && Math.abs(d.diferenca)>0.005));
+  const ult = D[D.length-1], dif = D.filter(d=>d.diferenca!=null && Math.abs(d.diferenca)>0.005);
+  h += '<div class="kpi-grid">'+
+    kpi('Saldo inicial', cpMoney(D[0].saldo_inicial), null, concDataBR(D[0].data))+
+    kpi('Saldo final', cpMoney(ult.saldo_final), null, concDataBR(ult.data)+(ult.saldo_extrato!=null?' · extrato '+cpMoney(ult.saldo_extrato):''))+
+    kpi('Dias fechados', D.filter(d=>d.fechado).length+' de '+D.length, null, abertos.length?'primeiro aberto: '+concDataBR(prim.data):'tudo fechado', abertos.length?'':'pos')+
+    kpi('Dias com diferença', String(dif.length), null, dif.length?'primeiro: '+concDataBR(dif[0].data):'saldo bate com o banco', dif.length?'neg':'pos')+'</div>';
+  h += tbl([['Data'],['Saldo inicial',1],['Entradas',1],['Saídas',1],['Saldo final',1],['Saldo do extrato',1],['Diferença',1],['Situação'],['']],
+    comMov.map(d=>{
+      const temDif = d.diferenca!=null && Math.abs(d.diferenca)>0.005;
+      const sit = d.fechado ? '<span class="status-badge st-pago">Fechado</span>'+(d.justificativa?' <small title="'+esc(d.justificativa)+'">✎</small>':'')
+        : temDif ? '<span class="status-badge st-vencido">Diferença</span>' : '<span class="status-badge st-aberto">Aberto</span>';
+      const ac = !op ? '' : d.fechado ? '<button class="btn sm ghost" onclick="concReabrir(\''+d.data+'\')">Reabrir</button>'
+        : (temDif && prim && prim.data===d.data) ? '<button class="btn sm" onclick="concFecharJust(\''+d.data+'\')">Fechar com justificativa</button>' : '';
+      return '<tr><td>'+concDataBR(d.data)+(d.pendentes?' <small style="color:var(--text2)" title="linhas do extrato ainda sem vínculo">· '+d.pendentes+' pend.</small>':'')+'</td>'+
+        '<td class="num">'+cpMoney(d.saldo_inicial)+'</td><td class="num" style="color:var(--pos)">'+(d.entradas?cpMoney(d.entradas):'')+'</td>'+
+        '<td class="num" style="color:var(--neg)">'+(d.saidas?cpMoney(-d.saidas):'')+'</td><td class="num"><b>'+cpMoney(d.saldo_final)+'</b></td>'+
+        '<td class="num">'+(d.saldo_extrato!=null?cpMoney(d.saldo_extrato):'<span style="color:var(--text2)">—</span>')+'</td>'+
+        '<td class="num" style="color:'+(temDif?'var(--neg)':'var(--text2)')+'">'+(d.diferenca!=null?cpMoney(d.diferenca):'')+'</td><td>'+sit+'</td><td>'+ac+'</td></tr>'; }).join(''));
+  h += '<div style="font-size:12px;color:var(--text2);margin-top:8px">Cada dia começa com o saldo final do dia anterior. "Saldo do extrato" é o saldo que o banco informa no fim do dia (o Asaas só informa no início e no fim do mês). Dias sem movimento não aparecem.</div>';
+  return h;
+}
+async function concFecharAte(){
+  const D = CONC_DIAS; if(!D || !D.dias.length) return;
+  const { data, error } = await sb.rpc('conc_fechar_dias', {p_conta:D.conta, p_ate:D.dias[D.dias.length-1].data, p_justificativa:null, p_so_sem_diferenca:true});
+  if(error) return cpRpcErro(error);
+  toast(data.fechados+' dia(s) fechado(s)'+(data.parou_em?' · parou em '+concDataBR(data.parou_em)+': '+data.motivo:''));
+  CONC_DIAS = null; render();
+}
+function concFecharJust(dia){
+  openModal('<div class="modal-head"><div class="drawer-title">Fechar '+concDataBR(dia)+' com diferença</div></div><div class="modal-body">'+
+    '<div class="field"><label>Justificativa</label><textarea class="select" id="concJust" rows="3" style="width:100%" placeholder="Ex.: tarifa lançada pelo banco no dia seguinte"></textarea></div></div>'+
+    '<div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" onclick="concFecharJustOk(\''+dia+'\')">Fechar o dia</button></div>');
+}
+async function concFecharJustOk(dia){
+  const j = ($('concJust').value||'').trim(); if(!j) return toast('Escreva a justificativa');
+  const { data, error } = await sb.rpc('conc_fechar_dias', {p_conta:CONC_DIAS.conta, p_ate:dia, p_justificativa:j, p_so_sem_diferenca:false});
+  if(error) return cpRpcErro(error);
+  closeModal(); toast(data.fechados+' dia(s) fechado(s)'); CONC_DIAS = null; render();
+}
+function concReabrir(dia){
+  openModal('<div class="modal-head"><div class="drawer-title">Reabrir '+concDataBR(dia)+'</div></div><div class="modal-body">'+
+    '<div style="font-size:12.5px;color:var(--text2);margin-bottom:8px">Os dias seguintes também são reabertos, porque o saldo deles depende deste.</div>'+
+    '<div class="field"><label>Motivo</label><input class="select" id="concReabMot" style="width:100%"></div></div>'+
+    '<div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" onclick="concReabrirOk(\''+dia+'\')">Reabrir</button></div>');
+}
+async function concReabrirOk(dia){
+  const m = ($('concReabMot').value||'').trim(); if(!m) return toast('Informe o motivo');
+  const { data, error } = await sb.rpc('conc_reabrir_dia', {p_conta:CONC_DIAS.conta, p_data:dia, p_motivo:m});
+  if(error) return cpRpcErro(error);
+  closeModal(); toast(data.reabertos+' dia(s) reaberto(s)'); CONC_DIAS = null; render();
+}
+
 /* ---------- importação ---------- */
 let CONC_IMP = null;
 function concImportar(){
   if(!cpPodeOperar()) return toast('Apenas o administrador da Agibens importa extratos');
   CONC_IMP = null;
   const contas = concContas();
-  openModal('<div class="modal-head"><div class="drawer-title">Importar extrato (OFX)</div></div>'+
+  openModal('<div class="modal-head"><div class="drawer-title">Importar extrato</div></div>'+
     '<div class="modal-body">'+
-    '<div class="field"><label>Arquivo OFX</label><input type="file" id="concArq" accept=".ofx,.OFX" onchange="concLerArquivo(this)"></div>'+
+    '<div class="field"><label>Arquivo (OFX, Excel da Hinova Pay ou PDF do Itaú/Asaas)</label><input type="file" id="concArq" accept=".ofx,.OFX,.xlsx,.xls,.pdf,.PDF" onchange="concLerArquivo(this)"></div>'+
     '<div class="field"><label>Conta bancária</label><select class="select" id="concConta" style="width:100%">'+
       '<option value="">Escolha a conta…</option>'+contas.map(c=>'<option value="'+c.id+'">'+esc(concContaNome(c.id))+'</option>').join('')+'</select></div>'+
-    '<div id="concPrev" style="font-size:12.5px;color:var(--text2);line-height:1.6">Lançamentos anteriores a 01/12/2026 são ignorados. Importar o mesmo arquivo de novo não duplica nada.</div>'+
+    '<div id="concPrev" style="font-size:12.5px;color:var(--text2);line-height:1.6">Lançamentos anteriores a 01/08/2026 são ignorados. Importar o mesmo arquivo de novo não duplica nada. O arquivo só é aceito se o saldo inicial mais o movimento fechar com o saldo final.</div>'+
     '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button>'+
     '<button class="btn sm primary" id="concImpBtn" onclick="concConfirmarImport()" disabled>Importar</button></div>');
 }
 async function concLerArquivo(inp){
   const f = inp.files && inp.files[0]; if(!f) return;
+  $('concPrev').innerHTML = 'Lendo '+esc(f.name)+'…'; $('concImpBtn').disabled = true;
   try{
-    const o = ofxLer(await ofxTextoDoArquivo(f));
+    const o = await extLerArquivo(f);
     o.arquivo = f.name; CONC_IMP = o;
-    const conta = concContas().find(c=>c.ofx_acctid && c.ofx_acctid===o.acctid);
+    const contas = concContas();
+    const banco = o.acctid && /^ITAU/.test(o.acctid) ? /ita[uú]/i : o.acctid && /^ASAAS/.test(o.acctid) ? /asaas/i : o.acctid==='HINOVA' ? /hinova/i : null;
+    const conta = contas.find(c=>c.ofx_acctid && c.ofx_acctid===o.acctid) || (banco ? contas.filter(c=>banco.test(c.banco||'')).length===1 && contas.find(c=>banco.test(c.banco||'')) : null);
     if(conta) $('concConta').value = conta.id;
     const said = o.linhas.filter(l=>l.valor<0), ent = o.linhas.filter(l=>l.valor>0);
     const datas = o.linhas.map(l=>l.data).sort();
-    $('concPrev').innerHTML = '<div class="cp-li"><span>Conta no arquivo</span><span>'+esc(o.acctid||'—')+(conta?' <span class="status-badge st-pago">reconhecida</span>':'')+'</span></div>'+
-      '<div class="cp-li"><span>Período</span><span>'+concDataBR(datas[0])+' a '+concDataBR(datas[datas.length-1])+'</span></div>'+
-      '<div class="cp-li"><span>Saídas</span><span>'+said.length+' · '+cpMoney(-said.reduce((s,l)=>s+l.valor,0))+'</span></div>'+
-      '<div class="cp-li"><span>Entradas</span><span>'+ent.length+' · '+cpMoney(ent.reduce((s,l)=>s+l.valor,0))+'</span></div>'+
-      (o.saldo!=null?'<div class="cp-li"><span>Saldo no extrato</span><span>'+cpMoney(o.saldo)+(o.dataSaldo?' em '+concDataBR(o.dataSaldo):'')+'</span></div>':'');
-    $('concImpBtn').disabled = false;
-  }catch(e){ CONC_IMP=null; $('concImpBtn').disabled=true; $('concPrev').innerHTML='<span style="color:var(--neg)">'+esc(e.message||e)+'</span>'; }
+    const li=(k,v)=>'<div class="cp-li"><span>'+k+'</span><span>'+v+'</span></div>';
+    $('concPrev').innerHTML = li('Arquivo', esc(o.formato)+(o.acctid?' · '+esc(o.acctid):'')+(conta?' <span class="status-badge st-pago">conta reconhecida</span>':''))+
+      li('Período', concDataBR(o.ini||datas[0])+' a '+concDataBR(o.fim||datas[datas.length-1]))+
+      (o.saldo_inicial!=null?li('Saldo inicial', cpMoney(o.saldo_inicial)):'')+
+      li('Entradas', ent.length+' · '+cpMoney(ent.reduce((s,l)=>s+l.valor,0)))+
+      li('Saídas', said.length+' · '+cpMoney(-said.reduce((s,l)=>s+l.valor,0)))+
+      (o.saldo!=null?li('Saldo final no extrato', cpMoney(o.saldo)+(o.dataSaldo?' em '+concDataBR(o.dataSaldo):'')):'')+
+      (o.fecha===true?'<div class="cp-alert" style="margin-top:8px">'+icon('check',14)+'<span>O extrato fecha: saldo inicial + movimento = saldo final.</span></div>'
+       : o.fecha===false?'<div class="cp-alert" style="margin-top:8px;color:var(--neg)">'+icon('alert',14)+'<span>O extrato NÃO fecha: saldo inicial '+cpMoney(o.saldo_inicial)+' + movimento '+cpMoney(o.mov)+' ≠ saldo final '+cpMoney(o.saldo)+'. Confira se o arquivo está completo.</span></div>' : '');
+    $('concImpBtn').disabled = o.fecha===false;
+  }catch(e){ console.error(e); CONC_IMP=null; $('concImpBtn').disabled=true; $('concPrev').innerHTML='<span style="color:var(--neg)">'+esc(e.message||e)+'</span>'; }
 }
 async function concConfirmarImport(forcar){
   const o = CONC_IMP, conta = $('concConta').value;
@@ -1435,7 +1804,8 @@ async function concConfirmarImport(forcar){
   if(!conta) return toast('Escolha a conta bancária');
   const btn = $('concImpBtn'); btn.disabled=true; btn.textContent='Importando…';
   const { data, error } = await sb.rpc('conc_importar', {p:{conta_bancaria_id:conta, arquivo:o.arquivo, acctid:o.acctid, saldo:o.saldo,
-    data_saldo:o.dataSaldo||null, forcar:!!forcar, linhas:o.linhas}});
+    data_saldo:o.dataSaldo||null, forcar:!!forcar, formato:o.formato||'OFX', saldo_inicial:o.saldo_inicial, ini:o.ini||null, fim:o.fim||null,
+    linhas:o.linhas.map(l=>({chave:l.chave, fitid:l.fitid||null, data:l.data, valor:l.valor, historico:l.historico, documento:l.documento||null, tipo:l.tipo||null, saldo:l.saldo==null?null:l.saldo, ordem:l.ordem||null}))}});
   btn.disabled=false; btn.textContent='Importar';
   if(error){
     if(/não da conta escolhida/.test(error.message||'')){
@@ -1445,12 +1815,12 @@ async function concConfirmarImport(forcar){
     return cpRpcErro(error);
   }
   closeModal();
-  toast(data.novos+' lançamento(s) novo(s), '+data.duplicados+' já importado(s)'+(data.antes_corte?', '+data.antes_corte+' antes de 01/12 ignorado(s)':'')+' · '+data.conciliados_auto+' conciliado(s) automaticamente');
+  toast(data.novos+' lançamento(s) novo(s), '+data.duplicados+' já importado(s)'+(data.antes_corte?', '+data.antes_corte+' antes de 01/08 ignorado(s)':'')+' · '+data.conciliados_auto+' conciliado(s) automaticamente');
   await concAtualizar();
 }
 async function concAtualizar(){
   const emp = state.empresa;
-  delete CONC[emp];
+  delete CONC[emp]; CONC_DIAS = null;
   await recarregarBaseReal(emp);   // pagamentos/títulos mudam com a conciliação
 }
 
@@ -1470,6 +1840,7 @@ function concFiltrar(linhas){
   });
 }
 function concVinculoTxt(l){
+  if(l.grupo) return concGrupoTxt(l);
   if(l.status==='ignorado') return esc(l.observacao||'');
   const pg = concPgtos().filter(g=>g.extrato_id===l.id);
   return pg.map(g=>{ const t=concTitulo(g.titulo_id); return esc(t?t.forn:'—'); }).join(', ');
@@ -1491,10 +1862,11 @@ function renderConciliacao(){
   const conc = doPeriodo.filter(l=>l.status==='conciliado');
   const linhas = concFiltrar(C.linhas);
   let h = pageHead('Conciliação bancária', 'Pagamentos do Contas a Pagar conferidos com o banco',
-    cpPodeOperar() ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato (OFX)</button>' : '');
+    cpPodeOperar() ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '');
   const tab=(m,l)=>'<button class="btn sm'+(f.modo===m?' primary':'')+'" onclick="state.conc.modo=\''+m+'\';CONC_PSEL={};render()">'+l+'</button>';
-  h += '<div style="display:flex;gap:6px;margin-bottom:14px">'+tab('pagamentos','Pagamentos do CAP')+tab('extrato','Extrato importado (OFX)')+'</div>';
+  h += '<div style="display:flex;gap:6px;margin-bottom:14px">'+tab('pagamentos','Pagamentos do CAP')+tab('extrato','Extrato importado')+tab('fechamento','Fechamento diário')+'</div>';
   if(f.modo==='pagamentos'){ $('content').innerHTML = h + concPagamentosHtml(); return; }
+  if(f.modo==='fechamento'){ $('content').innerHTML = h + concFechamentoHtml(); return; }
   h += '<div class="kpi-grid">'+
     kpi('Lançamentos no período', String(doPeriodo.length), null, esc(state.periodoLabel))+
     kpi('Conciliados', String(conc.length), null, doPeriodo.length ? Math.round(conc.length*100/doPeriodo.length)+'% do extrato' : '—', 'pos')+
@@ -1511,9 +1883,9 @@ function renderConciliacao(){
     '<select class="select" onchange="state.conc.status=this.value;render()">'+opt('pendente','Pendentes',f.status)+opt('saidas','Só saídas',f.status)+opt('conciliado','Conciliados',f.status)+opt('ignorado','Sem vínculo / conferidos',f.status)+opt('todos','Todos',f.status)+'</select>'+
     '<select class="select" onchange="state.conc.conta=this.value;render()">'+opt('','Todas as contas',f.conta)+concContas().map(c=>opt(c.id,esc(concContaNome(c.id)),f.conta)).join('')+'</select>'+
     '<input class="select" style="min-width:200px" placeholder="Buscar histórico ou valor…" value="'+esc(f.busca||'')+'" onchange="state.conc.busca=this.value;render()">'+
-    '<div style="flex:1"></div><span style="font-size:12px;color:var(--text2)">'+linhas.length+' linha(s)</span></div>';
+    '<div style="flex:1"></div>'+(cpPodeOperar()&&pend.length?'<button class="btn sm" onclick="concAuto()">Casar automaticamente</button>':'')+'<span style="font-size:12px;color:var(--text2)">'+linhas.length+' linha(s)</span></div>';
   if(!C.linhas.length){
-    h += '<div class="card"><div class="empty"><div class="t1">Nenhum extrato importado ainda</div><div class="t2">Baixe o extrato em OFX no site do banco e use "Importar extrato (OFX)".</div></div></div>';
+    h += '<div class="card"><div class="empty"><div class="t1">Nenhum extrato importado ainda</div><div class="t2">Use "Importar extrato" com o OFX, o Excel da Hinova Pay ou o PDF do Itaú/Asaas.</div></div></div>';
   } else {
     h += tbl([['Data'],['Conta'],['Histórico'],['Valor',1],['Situação'],['Vínculo']],
       linhas.map(l=>'<tr class="hoverable" onclick="concDetalhe(\''+l.id+'\')"><td>'+concDataBR(l.data)+'</td><td style="white-space:nowrap">'+esc(concContaNome(l.conta_bancaria_id))+'</td>'+
@@ -1626,7 +1998,14 @@ function concDetalhe(id){
     (l.documento?li('Documento', esc(l.documento)):'')+li('Situação', '<span class="status-badge '+concStatusCls(l)+'">'+concStatusLbl(l)+'</span>')+
     (l.observacao?li('Observação', esc(l.observacao)):'');
   let foot = '';
-  if(l.status==='conciliado'){
+  if(l.grupo){
+    const ls = concGrupoLinhas(l.grupo), ts = concGrupoTitulos(l.grupo);
+    h += '<div style="font-weight:600;margin:18px 0 6px">'+esc(CONC_VINC_LBL[l.vinculo]||'Vínculo')+'</div>';
+    h += ts.map(t=>'<div class="cp-li"><span>'+esc(t.forn)+(t.desc&&t.desc!==t.forn?'<br><small>'+esc(t.desc)+'</small>':'')+'<br><small style="color:var(--text2)">pago em '+t.pgto.toLocaleDateString('pt-BR')+'</small></span><span>'+cpMoney(t.vpago)+'</span></div>').join('');
+    if(ls.length>1) h += '<div style="font-size:12px;color:var(--text2);margin:8px 0 4px">Linhas do extrato no vínculo</div>'+
+      ls.map(x=>'<div class="cp-li"><span>'+concDataBR(x.data)+' · '+esc(concContaNome(x.conta_bancaria_id))+'<br><small>'+esc(x.historico||'')+'</small></span><span>'+cpMoney(x.valor)+'</span></div>').join('');
+    if(op) foot = '<button class="btn sm ghost" onclick="concDesfazerGrupo(\''+l.grupo+'\')">Desfazer vínculo</button>';
+  } else if(l.status==='conciliado'){
     const pg = concPgtos().filter(g=>g.extrato_id===l.id);
     h += '<div style="font-weight:600;margin:18px 0 6px">Pagamentos vinculados</div>'+
       pg.map(g=>{ const t=concTitulo(g.titulo_id); return '<div class="cp-li"><span>'+esc(t?t.forn:'—')+(t&&t.desc&&t.desc!==t.forn?'<br><small>'+esc(t.desc)+'</small>':'')+'</span><span>'+cpMoney(g.valor_total)+'</span></div>'; }).join('');
@@ -1647,10 +2026,11 @@ function concDetalhe(id){
     h += c.tit.length ? c.tit.map(t=>'<div class="cp-li" style="align-items:center"><span>'+esc(t.forn)+' <small style="color:var(--text2)">· vence '+t.venc.toLocaleDateString('pt-BR')+' · saldo '+cpMoney(t.saldo)+'</small></span>'+
         (op?'<button class="btn sm" onclick="concBaixar(\''+l.id+'\',\''+t.uid+'\')">Baixar e conciliar</button>':'')+'</div>').join('')
       : '<div style="font-size:12.5px;color:var(--text2)">Nenhuma despesa em aberto com saldo compatível (vencimento até 45 dias de diferença).</div>';
+    h += concLegadoHtml(l, op) + concParHtml(l, op);
     if(op) foot = '<button class="btn sm ghost" onclick="concIgnorar(\''+l.id+'\')">Não é despesa do Contas a Pagar</button>'+
       '<div style="flex:1"></div><button class="btn sm primary" id="concVincBtn" disabled onclick="concVincular(\''+l.id+'\')">Conciliar selecionados</button>';
   } else {
-    h += '<div style="font-size:12.5px;color:var(--text2);margin-top:14px">Entradas não são vinculadas: o Contas a Receber continua na planilha. Marque como conferida depois de olhar.</div>';
+    h += '<div style="font-size:12.5px;color:var(--text2);margin-top:14px">Entradas não são vinculadas: o Contas a Receber continua na planilha. Marque como conferida depois de olhar.</div>' + concParHtml(l, op);
     if(op) foot = '<button class="btn sm primary" onclick="concConferirEntrada(\''+l.id+'\')">Marcar como conferida</button>';
   }
   h += '</div>'+(foot?'<div class="drawer-foot" style="display:flex;gap:8px;align-items:center">'+foot+'</div>':'');
@@ -9426,7 +9806,7 @@ async function hydrateEmpresaReal(emp){
   try{ await carregarEmpresaReal(emp); }
   finally{ delete CARREGANDO[emp]; }
 }
-const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio,descricao,nota_fiscal,documento,placa,departamento_id,voluntario,associado,responsavel,anexo_url,observacao,origem,juros,multa,desconto';
+const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio,descricao,nota_fiscal,documento,placa,departamento_id,voluntario,associado,responsavel,anexo_url,observacao,origem,juros,multa,desconto,conc_grupo,conta_bancaria_id';
 // Colunas do novo Contas a Pagar (títulos com controle_pagamentos = true) — lidas
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
 const COLS_PAGAR_CTRL = 'id,origem,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
