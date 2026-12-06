@@ -2926,8 +2926,8 @@ async function cpForm(uid){
   const f2 = (a,b)=>'<div class="cp-row">'+a+b+'</div>';
   let h = drawerHead(t?'Editar despesa':'Nova despesa', EMPRESAS[emp].curto);
   h += '<div class="drawer-body">';
-  h += '<datalist id="cpFornList">'+(FORNECEDORES[emp]||[]).filter(f=>f.ativo!==false).map(f=>'<option value="'+esc(f.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
-  h += '<div class="field"><label>Fornecedor *</label><input type="text" id="cpForn" list="cpFornList" autocomplete="off" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo()" onchange="cpFornInfo(true)"><div id="cpFornInfo" class="cp-sub"></div></div>';
+  h += '<div class="field cp-forn-campo"><label>Fornecedor *</label><div class="cp-sug-wrap"><input type="text" id="cpForn" autocomplete="off" placeholder="Buscar por nome ou CNPJ…" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo();cpFornSug()" onfocus="cpFornSug()" onblur="setTimeout(cpFornSugFechar,200)" onkeydown="cpFornSugTecla(event)">'+
+       '<div id="cpFornSug" class="cp-sug" style="display:none"></div></div><div id="cpFornInfo" class="cp-sub"></div></div>';
   h += '<details class="cp-forn" id="cpFornBox"><summary>Dados do fornecedor (CPF/CNPJ, PIX, banco)</summary>'+
        fld('cfDoc','CPF / CNPJ','')+
        f2('<div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>opt(o,o||'—','')).join('')+'</select></div>', fld('cfPix','Chave PIX',''))+
@@ -2985,6 +2985,38 @@ function cpFornInfo(){
     CP_FORN_ATUAL = id;
     Object.entries(CP_FORN_CAMPOS).forEach(([campo,col])=>{ if($(campo)) $(campo).value = f ? (f[col]||'') : ''; });
   }
+}
+/* busca de fornecedor já cadastrado: por nome (sem acento) ou CPF/CNPJ */
+function cpSemAcento(x){ return String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim(); }
+let CP_SUG = [], CP_SUG_I = -1;
+function cpFornSug(){
+  const box = $('cpFornSug'); if(!box) return;
+  const q = cpSemAcento($('cpForn').value), dig = q.replace(/\D/g,'');
+  const todos = (FORNECEDORES[state.empresa]||[]).filter(f=>f.ativo!==false);
+  CP_SUG = todos.filter(f=>!q || cpSemAcento(f.nome).includes(q) || (dig.length>=3 && String(f.documento||'').replace(/\D/g,'').includes(dig)))
+    .sort((a,b)=>{ const ia=cpSemAcento(a.nome).indexOf(q), ib=cpSemAcento(b.nome).indexOf(q); return (ia===0?0:1)-(ib===0?0:1) || a.nome.localeCompare(b.nome); })
+    .slice(0, 30);
+  CP_SUG_I = -1;
+  const exato = CP_SUG.some(f=>cpSemAcento(f.nome)===q);
+  box.innerHTML = (CP_SUG.length ? CP_SUG.map((f,i)=>'<div class="cp-sug-it" data-i="'+i+'" onpointerdown="event.preventDefault();cpFornEscolher('+i+')"><b>'+esc(f.nome)+'</b>'+
+      (f.documento||f.pix_chave?'<span>'+esc([f.documento, f.pix_chave?'PIX '+f.pix_chave:''].filter(Boolean).join(' · '))+'</span>':'')+'</div>').join('') : '')+
+    (q && !exato ? '<div class="cp-sug-novo">'+(CP_SUG.length?'Não é nenhum desses? ':'Nenhum fornecedor encontrado. ')+'"'+esc($('cpForn').value.trim())+'" será cadastrado como novo ao salvar.</div>' : '')+
+    (!q && !CP_SUG.length ? '<div class="cp-sug-novo">Nenhum fornecedor cadastrado ainda.</div>' : '');
+  box.style.display = box.innerHTML ? '' : 'none';
+}
+function cpFornSugFechar(){ const box=$('cpFornSug'); if(box) box.style.display='none'; }
+function cpFornEscolher(i){
+  const f = CP_SUG[i]; if(!f) return;
+  $('cpForn').value = f.nome; cpFornSugFechar(); cpFornInfo();
+}
+function cpFornSugTecla(e){
+  const box = $('cpFornSug'); if(!box || box.style.display==='none' || !CP_SUG.length) return;
+  if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+    e.preventDefault(); CP_SUG_I = Math.max(0, Math.min(CP_SUG.length-1, CP_SUG_I + (e.key==='ArrowDown'?1:-1)));
+    box.querySelectorAll('.cp-sug-it').forEach((el,k)=>el.classList.toggle('on', k===CP_SUG_I));
+    const on = box.querySelector('.cp-sug-it.on'); if(on) on.scrollIntoView({block:'nearest'});
+  } else if(e.key==='Enter' && CP_SUG_I>=0){ e.preventDefault(); cpFornEscolher(CP_SUG_I); }
+  else if(e.key==='Escape'){ cpFornSugFechar(); }
 }
 async function cpFornGravar(emp, nome){
   const dados = {}; let algum = false;
@@ -5379,6 +5411,12 @@ body.dark .card{border-color:var(--border)}
 .cp-row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
 .cp-inline{display:flex;gap:8px}.cp-inline select{flex:1}
 .cp-total{margin:-2px 0 14px;font-size:13px;color:var(--text2)}.cp-total b{color:var(--text);font-size:14px}
+.cp-sug-wrap{position:relative}
+.cp-sug{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;max-height:260px;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-lg)}
+.cp-sug-it{padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--border);font-size:13px}
+.cp-sug-it span{display:block;font-size:11px;color:var(--text2);margin-top:2px}
+.cp-sug-it:hover,.cp-sug-it.on{background:var(--accent-soft,rgba(0,0,0,.05))}
+.cp-sug-novo{padding:9px 12px;font-size:11.5px;color:var(--text2)}
 .cp-forn{margin:-4px 0 16px;padding:10px 14px;border:1px solid var(--border);border-radius:10px}
 .cp-forn summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text2)}
 .cp-forn[open] summary{margin-bottom:12px}
