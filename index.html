@@ -1035,6 +1035,7 @@ function kfmt(x){
   return sign+'R$ '+Math.round(a);
 }
 function pct(x,dec){ return x.toLocaleString('pt-BR',{maximumFractionDigits:dec==null?1:dec})+'%'; }
+function fmtPct(x){ return pct(Number(x)||0, 2); }
 function fdate(dt){ return dt ? dt.toLocaleDateString('pt-BR') : '—'; }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
 </script>
@@ -2796,12 +2797,15 @@ function coopLancamentos(){
       const g=coopRaiz(t.conta); if(!g) return;
       if(state.coopDim==='cooperativa' && state.coopRegional && coopNome(t.regional)!==state.coopRegional) return;
       const sel=state.coopSel[state.coopDim];
-      const chaves=coopChaves(t), parte=1/chaves.length;
+      const chaves=coopChaves(t);
+      // rateio do Contas a Pagar guarda o percentual de cada cooperativa; sem ele, divide igual
+      const pesos = chaves.length>1 && t.coopPesos && t.coopPesos.length===chaves.length ? t.coopPesos : null;
       meses.forEach(m=>{
         const info=tituloInfoMes(t,tipo,m,reg); if(!info) return;
         // receber soma, pagar subtrai; com rateio, o valor é dividido igualmente entre as cooperativas
-        const val = (tipo==='receber' ? info.valor : -info.valor) * parte;
-        chaves.forEach(chave=>{
+        const base = (tipo==='receber' ? info.valor : -info.valor);
+        chaves.forEach((chave,ci)=>{
+          const val = base * (pesos ? pesos[ci] : 1/chaves.length);
           if(sel && !sel.includes(chave)) return;
           out.push({t, tipo, m, g, conta:t.conta, chave, col:state.coopCols==='meses'?'M'+m:chave, valor:val,
             rateio:chaves.length>1?chaves.length:0, data:info.data, status:info.status});
@@ -3070,7 +3074,7 @@ function renderTitulos(tipo){
   const lista = (fil==='aberto'?aberto:fil==='vencido'?vencidos:fil==='liq'?liq:base)
     .filter(t=>!busca || ((t.forn||t.cli||'')+' '+(acc(t.conta)?acc(t.conta).n:t.conta)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
 
-  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
+  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn" onclick="cpCadastros()">'+icon('users',14)+' Cooperativas e voluntários</button><button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
   if(pagar) h+=cpAlertasHtml(base);
   h+='<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">';
   h+=kpi(pagar?'A pagar':'A receber', money(soma(aberto),true), null, aberto.length+' título(s) em aberto');
@@ -3179,9 +3183,32 @@ function cpAlerta(t){
   // pago (ou em aberto) sem documento fiscal: a despesa pode ser paga, mas fica sinalizada
   return !!(t.ctrl && t.status!=='Cancelado' && (t.etapa==='Aguardando NF' || t.docSit==='Pendente'));
 }
+/* Campos obrigatórios por categoria (mesma regra de pagar_campos_faltando no banco):
+   2.1 Sinistro, 2.2 Assistência, 2.3 Rastreador → placa, cooperativa, voluntário e associado
+   (despesa rateada entre cooperativas: basta o rateio); 3.3.6 Viagens → cooperativa (ou rateio). */
+function cpObrigatorios(conta){
+  conta = String(conta||'');
+  if(/^2\.(1|2|3)(\.|$)/.test(conta)) return ['placa','cooperativa','voluntario','associado'];
+  if(/^3\.3\.6(\.|$)/.test(conta)) return ['cooperativa'];
+  return [];
+}
+const CP_CAMPO_NOME = {placa:'placa', cooperativa:'cooperativa', voluntario:'voluntário', associado:'associado'};
+function cpFaltando(conta, v){
+  const ob = cpObrigatorios(conta); if(!ob.length) return [];
+  if(v.rateio && v.rateio.length>1) return [];
+  return ob.filter(k=>!String(v[k]||'').trim());
+}
+function cpPend(t){
+  if(!t || !t.ctrl || t.status==='Cancelado') return [];
+  const x=t.x||{};
+  return cpFaltando(t.conta, {placa:x.placa, cooperativa:t.coop, voluntario:x.voluntario, associado:x.associado, rateio:x.rateio});
+}
 function cpMarcas(t){
   let m='';
   if(t.placa) m+='<span class="cp-tag">'+esc(t.placa)+'</span>';
+  const pd = cpPend(t);
+  if(pd.length) m+='<span class="cp-tag warn" title="Falta: '+esc(pd.map(k=>CP_CAMPO_NOME[k]).join(', '))+'">Dados</span>';
+  if(t.x && Array.isArray(t.x.rateio) && t.x.rateio.length>1) m+='<span class="cp-tag" title="'+esc(t.x.rateio.map(z=>z.cooperativa+' '+fmtPct(z.pct)).join(' · '))+'">Rateio '+t.x.rateio.length+'</span>';
   if(cpAlerta(t)) m+='<span class="cp-tag warn" title="'+esc(t.etapa==='Aguardando NF'?'Aguardando nota fiscal':'Documento pendente')+'">NF</span>';
   return m;
 }
@@ -3189,7 +3216,7 @@ function cpFiltrar(arr, pagar){
   if(!pagar) return arr;
   const f = state.cpF;
   return arr.filter(t=>(!f.dep || t.depto===f.dep) && (!f.cat || t.conta===f.cat) &&
-    (!f.etapa || t.etapa===f.etapa) && (!f.alerta || cpAlerta(t)) &&
+    (!f.etapa || t.etapa===f.etapa) && (!f.alerta || cpAlerta(t)) && (!f.pend || cpPend(t).length>0) &&
     (!f.cb || (f.cb==='-' ? !(t.x&&t.x.conta_bancaria_id) : (t.x&&t.x.conta_bancaria_id)===f.cb)));
 }
 function cpSetF(k, v){ state.cpF[k]=v; render(); }
@@ -3207,6 +3234,15 @@ function cpFiltrosHtml(){
     sel('cb','Conta de pagamento',[['-','Sem conta definida']].concat(((BANCOS_REAL[state.empresa]||{}).contas||[]).filter(c=>c.ativa).map(c=>[c.id, c.banco+' — '+c.nome])));
 }
 function cpAlertasHtml(base){
+  return cpPendHtml(base) + cpAlertaNfHtml(base);
+}
+function cpPendHtml(base){
+  const pd = base.filter(t=>cpPend(t).length);
+  if(!pd.length && !state.cpF.pend) return '';
+  return '<div class="cp-alert">'+icon('alert',14)+'<span><b>'+pd.length+'</b> despesa(s) de assistência, sinistro, rastreador ou viagem com dados pendentes (placa, cooperativa, voluntário ou associado).</span>'+
+    '<button class="btn sm ghost" onclick="cpSetF(\'pend\','+(state.cpF.pend?'\'\'':'\'1\'')+')">'+(state.cpF.pend?'Mostrar todas':'Ver só essas')+'</button></div>';
+}
+function cpAlertaNfHtml(base){
   const al = base.filter(t=>cpAlerta(t));
   if(!al.length && !state.cpF.alerta) return '';
   const pagos = al.filter(t=>t._st==='Pago');
@@ -3296,10 +3332,18 @@ function cpDetalhe(uid){
   h += li('Etapa', esc(t.etapa||'—')) + li('Documento fiscal', esc(t.docSit||'—')+(x.nota_fiscal?' · NF '+esc(x.nota_fiscal):''));
   h += li('Descrição', esc(t.desc||'—'));
   h += li('Categoria', esc(t.conta+' — '+(acc(t.conta)?acc(t.conta).n:'')));
-  h += li('Departamento', esc(t.depto||'—')) + (t.centro&&t.centro!==t.depto?li('Centro (legado)', esc(t.centro)):'');
+  h += li('Departamento', esc(t.depto||t.centro||'—'));
   h += li('Competência', t.comp) + li('Emissão', fdate(parseYMD(x.emissao))) + li('Vencimento', fdate(t.venc));
+  const pend = cpPend(t);
+  if(pend.length) h = h.replace('<div class="drawer-body">','<div class="drawer-body"><div class="cp-alert">'+icon('alert',14)+'<span>Dados obrigatórios pendentes para esta categoria: <b>'+pend.map(k=>CP_CAMPO_NOME[k]).join(', ')+'</b>.'+(op?' Clique em Editar para completar.':'')+'</span></div>');
   if(x.placa) h+=li('Placa', esc(x.placa));
   if(t.coop) h+=li('Cooperativa', esc(t.coop));
+  if(x.voluntario) h+=li('Voluntário', esc(x.voluntario));
+  if(x.associado) h+=li('Associado', esc(x.associado));
+  if(Array.isArray(x.rateio) && x.rateio.length>1){
+    h+='<div class="cp-sec">Rateio entre cooperativas</div><table class="tbl cp-pg"><thead><tr><th>Cooperativa</th><th class="num">%</th><th class="num">Valor</th></tr></thead><tbody>'+
+      x.rateio.map(z=>'<tr><td>'+esc(z.cooperativa)+'</td><td class="num">'+fmtPct(z.pct)+'</td><td class="num">'+cpMoney(t.vprev*Number(z.pct)/100)+'</td></tr>').join('')+'</tbody></table>';
+  }
   if(x.responsavel) h+=li('Responsável', esc(x.responsavel));
   if(x.parcela_num) h+=li('Parcela', x.parcela_num+(x.parcela_total?'/'+x.parcela_total:'')+(x.serie_id?' (recorrente)':''));
   if(t.banco) h+=li('Forma prevista', esc(t.banco));
@@ -3362,7 +3406,7 @@ async function cpForm(uid){
   if(!cpPodeOperar()){ toast('Somente o administrador lança despesas'); return; }
   const emp = state.empresa;
   if(!BANCOS_REAL[emp]) await loadBancosReal(emp);
-  await cpCarregarFornecedores(emp);
+  await Promise.all([cpCarregarFornecedores(emp), cpCarregarCoops(emp)]);
   const t = uid ? cpByUid(uid) : null, x = t ? t.x : {};
   const hoje = isoDate(hojeReal());
   const cats = analiticas().filter(a=>!String(a.c).startsWith('1')).sort((a,b)=>String(a.c).localeCompare(String(b.c),undefined,{numeric:true}));
@@ -3382,7 +3426,7 @@ async function cpForm(uid){
        '<label id="cfHinovaBox" style="display:flex;gap:8px;align-items:center;font-size:13px;margin:2px 0 10px;cursor:pointer"><input type="checkbox" id="cfHinova"> Cadastrado na Hinova Pay como favorecido (necessário para fazer PIX por lá)</label>'+
        '<div class="cp-sub">Ficam no cadastro do fornecedor e valem para as próximas despesas dele. Com "PIX", a chave é obrigatória; com "Transferência", banco, agência e conta. Só o administrador vê esses dados.</div></details>';
   h += fld('cpDesc','Descrição', t?x.descricao:'');
-  h += '<div class="field"><label>Categoria (plano de contas) *</label><select id="cpConta"><option value="">Selecione…</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, t?t.conta:'')).join('')+'</select></div>';
+  h += '<div class="field"><label>Categoria (plano de contas) *</label><select id="cpConta" onchange="cpObrigUI()"><option value="">Selecione…</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, t?t.conta:'')).join('')+'</select></div>';
   h += '<div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(d=>opt(d.id,d.nome,x.departamento_id||'')).join('')+'</select>'+
        '<button class="btn sm ghost" type="button" onclick="cpNovoDepto()">'+icon('plus',12)+' Novo</button></div></div>';
   h += f2(fld('cpComp','Competência', comp, 'month'), fld('cpEmis','Emissão', x.emissao||'', 'date'));
@@ -3395,7 +3439,7 @@ async function cpForm(uid){
        ((BANCOS_REAL[emp]||{}).contas||[]).filter(c=>c.ativa || c.id===x.conta_bancaria_id).map(c=>opt(c.id, c.banco+' — '+c.nome, x.conta_bancaria_id||'')).join('')+'</select>'+
        '<div class="cp-sub">Vem marcada na baixa e alimenta a conciliação.</div></div>';
   h += fld('cpLinha','Linha digitável / código de barras (boleto)', x.linha_digitavel||'');
-  h += f2(fld('cpPlaca','Placa', x.placa||''), fld('cpCoop','Cooperativa', t?t.coop:''));
+  h += cpCamposCoopHtml(t, x);
   h += fld('cpResp','Responsável', x.responsavel||'');
   h += fld('cpAnexo','Link do documento (Google Drive)', x.anexo_url||'', 'url');
   h += '<div class="field"><label>Observações</label><textarea id="cpObs" rows="3">'+esc(x.observacao||'')+'</textarea></div>';
@@ -3416,6 +3460,168 @@ async function cpForm(uid){
        '<button class="btn primary" id="cpSalvarBtn" onclick="cpSalvar('+(t?'\''+t.uid+'\'':'null')+')">Salvar</button></div>';
   openDrawer(h);
   CP_FORN_ATUAL = undefined; cpFornInfo();
+  CP_RAT = Array.isArray(x.rateio) && x.rateio.length>1 ? x.rateio.map(z=>({cooperativa:z.cooperativa, pct:Number(z.pct)})) : [];
+  if($('cpRatOn')) $('cpRatOn').checked = CP_RAT.length>1;
+  cpRatRender(); cpObrigUI();
+  if($('cpValor')) $('cpValor').addEventListener('change', cpRatRender);
+}
+/* ---------- cooperativa, voluntário, associado e rateio ---------- */
+const COOPS = {}, VOLS = {};
+let CP_RAT = [];
+async function cpCarregarCoops(emp, forcar){
+  if(COOPS[emp] && !forcar) return;
+  const [a,b] = await Promise.all([
+    sb.from('cooperativas').select('id,nome,regional,ativa').eq('empresa_id', EMPRESA_IDS[emp]).order('nome'),
+    sb.from('voluntarios').select('id,nome,cooperativa_id,ativo').eq('empresa_id', EMPRESA_IDS[emp]).order('nome')]);
+  if(a.error) console.error(a.error); if(b.error) console.error(b.error);
+  COOPS[emp] = (a.data)||[]; VOLS[emp] = (b.data)||[];
+}
+function cpCoopsAtivas(cur){ return (COOPS[state.empresa]||[]).filter(c=>c.ativa || (cur && c.nome.toUpperCase()===String(cur).toUpperCase())); }
+function cpCoopSelect(id, cur, extra){
+  const lista = cpCoopsAtivas(cur);
+  if(!lista.length) return '<input type="text" id="'+id+'" list="cpCoopDL" value="'+esc(cur||'').replace(/"/g,'&quot;')+'" '+(extra||'')+'>';
+  const tem = !cur || lista.some(c=>c.nome.toUpperCase()===String(cur).toUpperCase());
+  return '<select id="'+id+'" '+(extra||'')+'><option value="">—</option>'+(tem?'':'<option value="'+esc(cur).replace(/"/g,'&quot;')+'" selected>'+esc(cur)+' (fora do cadastro)</option>')+
+    lista.map(c=>'<option value="'+esc(c.nome).replace(/"/g,'&quot;')+'"'+(cur&&c.nome.toUpperCase()===String(cur).toUpperCase()?' selected':'')+'>'+esc(c.nome)+'</option>').join('')+'</select>';
+}
+function cpCamposCoopHtml(t, x){
+  const vols = (VOLS[state.empresa]||[]).filter(v=>v.ativo);
+  const f2 = (a,b)=>'<div class="cp-row">'+a+b+'</div>';
+  let h = '<div class="cp-sec">Placa, cooperativa e associado <span id="cpObrigNota" class="cp-sub" style="font-weight:400"></span></div>';
+  h += f2(fld('cpPlaca','<span data-ob="placa">Placa</span>', x.placa||''), '<div class="field" id="cpCoopBox"><label><span data-ob="cooperativa">Cooperativa</span></label>'+cpCoopSelect('cpCoop', t?t.coop:'', 'onchange="cpVolSug()"')+'</div>');
+  h += f2('<div class="field"><label><span data-ob="voluntario">Voluntário</span></label><input type="text" id="cpVol" list="cpVolDL" autocomplete="off" value="'+esc(x.voluntario||'').replace(/"/g,'&quot;')+'"></div>',
+          fld('cpAssoc','<span data-ob="associado">Associado</span>', x.associado||''));
+  h += '<datalist id="cpVolDL">'+vols.map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
+  if(!(COOPS[state.empresa]||[]).length) h += '<div class="cp-sub" style="margin:-4px 0 10px">Nenhuma cooperativa cadastrada ainda: o campo fica livre. Cadastre em "Cooperativas e voluntários" para padronizar.</div>';
+  h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0 8px;cursor:pointer"><input type="checkbox" id="cpRatOn" onchange="cpRatToggle()"> Ratear o valor entre cooperativas (despesa paga cheia para várias)</label>';
+  h += '<div id="cpRatBox" style="display:none"></div>';
+  return h;
+}
+function cpVolSug(){
+  // sugere só os voluntários da cooperativa escolhida (os sem cooperativa aparecem sempre)
+  const dl = $('cpVolDL'); if(!dl) return;
+  const nome = ($('cpCoop')&&$('cpCoop').value||'').toUpperCase();
+  const coop = (COOPS[state.empresa]||[]).find(c=>c.nome.toUpperCase()===nome);
+  dl.innerHTML = (VOLS[state.empresa]||[]).filter(v=>v.ativo && (!coop || !v.cooperativa_id || v.cooperativa_id===coop.id))
+    .map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('');
+}
+function cpRatAtivo(){ return !!($('cpRatOn') && $('cpRatOn').checked); }
+function cpRatToggle(){
+  if(cpRatAtivo() && CP_RAT.length<2){
+    const atual = $('cpCoop') && $('cpCoop').value;
+    CP_RAT = [{cooperativa:atual||'', pct:50},{cooperativa:'', pct:50}];
+  }
+  cpRatRender(); cpObrigUI();
+}
+function cpRatValorTotal(){ const v=parseValorBR(($('cpValor')&&$('cpValor').value)||''); return v>0?v:0; }
+function cpRatRender(){
+  const box = $('cpRatBox'); if(!box) return;
+  const on = cpRatAtivo();
+  box.style.display = on ? '' : 'none';
+  if($('cpCoopBox')) $('cpCoopBox').style.display = on ? 'none' : '';
+  if(!on){ box.innerHTML=''; return; }
+  const tot = cpRatValorTotal(), soma = CP_RAT.reduce((a,r)=>a+(Number(r.pct)||0),0);
+  let h = '<table class="tbl cp-pg"><thead><tr><th>Cooperativa</th><th class="num" style="width:90px">%</th><th class="num" style="width:120px">Valor (R$)</th><th></th></tr></thead><tbody>';
+  CP_RAT.forEach((r,i)=>{
+    h += '<tr><td>'+cpCoopSelect('cpRatC'+i, r.cooperativa, 'onchange="CP_RAT['+i+'].cooperativa=this.value" style="width:100%"')+'</td>'+
+      '<td class="num"><input type="text" style="width:80px;text-align:right" value="'+String(Math.round((Number(r.pct)||0)*100)/100).replace('.',',')+'" onchange="cpRatPct('+i+',this.value)"></td>'+
+      '<td class="num"><input type="text" style="width:110px;text-align:right" value="'+(tot?(Math.round(tot*(Number(r.pct)||0))/100).toFixed(2).replace('.',','):'')+'" onchange="cpRatValor('+i+',this.value)"'+(tot?'':' disabled title="Informe o valor da despesa"')+'></td>'+
+      '<td><button type="button" class="btn sm ghost" title="Remover" onclick="CP_RAT.splice('+i+',1);cpRatRender()">'+icon('x',12)+'</button></td></tr>';
+  });
+  h += '</tbody></table><div class="cp-inline" style="margin:6px 0 4px;gap:8px;flex-wrap:wrap">'+
+    '<button type="button" class="btn sm ghost" onclick="CP_RAT.push({cooperativa:\'\',pct:0});cpRatRender()">'+icon('plus',12)+' Cooperativa</button>'+
+    '<button type="button" class="btn sm ghost" onclick="cpRatIgual()">Dividir igualmente</button>'+
+    ((COOPS[state.empresa]||[]).some(c=>c.ativa)?'<button type="button" class="btn sm ghost" onclick="cpRatTodas()">Todas as ativas</button>':'')+
+    '<span class="cp-sub" style="margin-left:auto">Total: <b style="color:'+(Math.abs(soma-100)>0.05?'var(--neg)':'inherit')+'">'+fmtPct(soma)+'</b>'+(tot?' · '+cpMoney(tot*soma/100):'')+'</span></div>'+
+    '<div class="cp-sub">O valor pago continua um só. No "Resultado por Cooperativa", cada cooperativa recebe a sua parte. Com rateio, placa, voluntário e associado não são exigidos.</div>';
+  box.innerHTML = h;
+}
+function cpRatPct(i, v){ const n=parseValorBR(v); CP_RAT[i].pct = n>0?n:0; cpRatRender(); }
+function cpRatValor(i, v){ const n=parseValorBR(v), tot=cpRatValorTotal(); if(tot>0) CP_RAT[i].pct = n>0 ? n/tot*100 : 0; cpRatRender(); }
+function cpRatIgual(){
+  const n = CP_RAT.length; if(!n) return;
+  const base = Math.floor(10000/n)/100;
+  CP_RAT.forEach((r,i)=>r.pct = i===n-1 ? Math.round((100-base*(n-1))*100)/100 : base);
+  cpRatRender();
+}
+function cpRatTodas(){
+  CP_RAT = (COOPS[state.empresa]||[]).filter(c=>c.ativa).map(c=>({cooperativa:c.nome, pct:0}));
+  cpRatIgual();
+}
+function cpObrigUI(destacar){
+  const ob = cpObrigatorios($('cpConta')&&$('cpConta').value), rat = cpRatAtivo();
+  document.querySelectorAll('#drawer [data-ob]').forEach(el=>{
+    const req = ob.includes(el.dataset.ob) && !rat;
+    el.textContent = el.textContent.replace(/ \*$/,'') + (req?' *':'');
+  });
+  const nota = $('cpObrigNota');
+  if(nota) nota.textContent = !ob.length ? '' : rat ? '— rateada entre cooperativas' : (ob.length>1 ? '— obrigatórios nesta categoria' : '— cooperativa obrigatória nesta categoria (ou rateio)');
+  if(destacar){
+    const v={placa:'cpPlaca',cooperativa:'cpCoop',voluntario:'cpVol',associado:'cpAssoc'};
+    ob.forEach(k=>{ const el=$(v[k]); if(el && !rat && !String(el.value||'').trim()) el.style.borderColor='var(--neg)'; });
+  }
+}
+
+/* ---------- cadastro de cooperativas e voluntários ---------- */
+async function cpCadastros(aba){
+  const emp = state.empresa;
+  await cpCarregarCoops(emp, true);
+  aba = aba || 'coop';
+  const coops = COOPS[emp]||[], vols = VOLS[emp]||[];
+  const nomeCoop = id => { const c=coops.find(k=>k.id===id); return c?c.nome:''; };
+  let h = drawerHead('Cooperativas e voluntários', EMPRESAS[emp].curto);
+  h += '<div class="drawer-body"><div class="seg" style="margin-bottom:12px"><button class="'+(aba==='coop'?'on':'')+'" onclick="cpCadastros(\'coop\')">Cooperativas <span class="tit-n">'+coops.length+'</span></button>'+
+       '<button class="'+(aba==='vol'?'on':'')+'" onclick="cpCadastros(\'vol\')">Voluntários <span class="tit-n">'+vols.length+'</span></button></div>';
+  if(aba==='coop'){
+    h += '<div class="field"><label>Adicionar (uma por linha; pode colar a lista inteira)</label><textarea id="cadLista" rows="4" placeholder="COOPERATIVA A&#10;COOPERATIVA B"></textarea></div>';
+    h += '<div class="cp-inline" style="margin-bottom:14px"><button class="btn sm primary" onclick="cpCadAdicionar(\'coop\')">'+icon('plus',12)+' Adicionar</button></div>';
+    h += !coops.length ? '<div class="cp-vazio">Nenhuma cooperativa cadastrada.</div>' :
+      '<table class="tbl cp-pg"><thead><tr><th>Cooperativa</th><th>Situação</th><th></th></tr></thead><tbody>'+coops.map(c=>
+        '<tr'+(c.ativa?'':' class="cp-estornado"')+'><td>'+esc(c.nome)+'</td><td>'+(c.ativa?'Ativa':'Inativa')+'</td><td><button class="btn sm ghost" onclick="cpCadAtivo(\'cooperativas\',\''+c.id+'\','+(!c.ativa)+',\'coop\')">'+(c.ativa?'Inativar':'Reativar')+'</button></td></tr>').join('')+'</tbody></table>';
+  } else {
+    h += '<div class="field"><label>Adicionar (um por linha; para ligar à cooperativa use "Nome ; Cooperativa")</label><textarea id="cadLista" rows="4" placeholder="JOÃO DA SILVA ; COOPERATIVA A&#10;MARIA SOUZA"></textarea></div>';
+    h += '<div class="cp-inline" style="margin-bottom:14px"><button class="btn sm primary" onclick="cpCadAdicionar(\'vol\')">'+icon('plus',12)+' Adicionar</button></div>';
+    h += !vols.length ? '<div class="cp-vazio">Nenhum voluntário cadastrado.</div>' :
+      '<table class="tbl cp-pg"><thead><tr><th>Voluntário</th><th>Cooperativa</th><th></th></tr></thead><tbody>'+vols.map(v=>
+        '<tr'+(v.ativo?'':' class="cp-estornado"')+'><td>'+esc(v.nome)+'</td><td>'+esc(nomeCoop(v.cooperativa_id)||'—')+'</td><td><button class="btn sm ghost" onclick="cpCadAtivo(\'voluntarios\',\''+v.id+'\','+(!v.ativo)+',\'vol\')">'+(v.ativo?'Inativar':'Reativar')+'</button></td></tr>').join('')+'</tbody></table>';
+  }
+  h += '</div><div class="drawer-foot"><button class="btn" onclick="closeDrawer()">Fechar</button></div>';
+  openDrawer(h);
+}
+async function cpCadAdicionar(aba){
+  const emp = state.empresa, eid = EMPRESA_IDS[emp];
+  const linhas = ($('cadLista').value||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  if(!linhas.length){ toast('Digite ou cole pelo menos um nome'); return; }
+  const norm = v=>String(v||'').trim().replace(/\s+/g,' ').toUpperCase();
+  let rows, tabela;
+  if(aba==='coop'){
+    const ja = new Set((COOPS[emp]||[]).map(c=>norm(c.nome)));
+    const vistos = new Set();
+    rows = linhas.map(l=>l.replace(/\s+/g,' ')).filter(n=>{ const k=norm(n); if(ja.has(k)||vistos.has(k)) return false; vistos.add(k); return true; }).map(n=>({empresa_id:eid, nome:n}));
+    tabela='cooperativas';
+  } else {
+    const ja = new Set((VOLS[emp]||[]).map(v=>norm(v.nome))), vistos = new Set(), semCoop=[];
+    rows = [];
+    linhas.forEach(l=>{
+      const [n, c] = l.split(/\s*[;\t]\s*/); const k=norm(n); if(!k || ja.has(k) || vistos.has(k)) return; vistos.add(k);
+      let coopId = null;
+      if(c){ const co=(COOPS[emp]||[]).find(x=>norm(x.nome)===norm(c)); if(co) coopId=co.id; else semCoop.push(c); }
+      rows.push({empresa_id:eid, nome:n.replace(/\s+/g,' '), cooperativa_id:coopId});
+    });
+    tabela='voluntarios';
+    if(semCoop.length) toast('Cooperativa não encontrada no cadastro: '+[...new Set(semCoop)].slice(0,3).join(', ')+' — o voluntário entra sem cooperativa');
+  }
+  if(!rows.length){ toast('Todos já estavam cadastrados'); return; }
+  const { error } = await sb.from(tabela).insert(rows);
+  if(error){ cpRpcErro(error); return; }
+  toast(rows.length+' cadastrado(s)');
+  cpCadastros(aba);
+}
+async function cpCadAtivo(tabela, id, ativo, aba){
+  const campo = tabela==='cooperativas' ? 'ativa' : 'ativo';
+  const { error } = await sb.from(tabela).update({[campo]:ativo}).eq('id', id);
+  if(error){ cpRpcErro(error); return; }
+  cpCadastros(aba);
 }
 function cpRepToggle(){
   const v = $('cpRep').value;
@@ -3537,11 +3743,22 @@ async function cpSalvar(uid, confirmarDup, escopoEscolhido){
   if(!g('cpConta')){ toast('Escolha a categoria'); return; }
   if(!g('cpVenc')){ toast('Informe o vencimento'); return; }
   if(valor===null || isNaN(valor) || valor<=0){ toast('Valor inválido'); return; }
+  const rat = cpRatAtivo() ? CP_RAT.map(r=>({cooperativa:r.cooperativa, pct:Math.round(Number(r.pct)*10000)/10000})) : null;
+  if(rat){
+    if(rat.length<2){ toast('O rateio precisa de pelo menos duas cooperativas'); return; }
+    if(rat.some(r=>!r.cooperativa)){ toast('Rateio: escolha a cooperativa de cada linha'); return; }
+    if(new Set(rat.map(r=>r.cooperativa.toUpperCase())).size!==rat.length){ toast('Rateio: cooperativa repetida'); return; }
+    if(rat.some(r=>!(r.pct>0))){ toast('Rateio: todo percentual precisa ser maior que zero'); return; }
+    const sp = rat.reduce((a,r)=>a+r.pct,0);
+    if(Math.abs(sp-100)>0.05){ toast('Rateio: os percentuais somam '+fmtPct(sp)+' (precisa fechar 100%)'); return; }
+  }
+  const falta = cpFaltando(g('cpConta'), {placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), rateio:rat});
+  if(falta.length){ toast('Para esta categoria, preencha: '+falta.map(k=>CP_CAMPO_NOME[k]).join(', ')); cpObrigUI(true); return; }
   const p = {empresa_id:EMPRESA_IDS[emp], id:uid||'', fornecedor:g('cpForn'), descricao:g('cpDesc'), conta_codigo:g('cpConta'),
     departamento_id:g('cpDep'), competencia_data:g('cpComp')?g('cpComp')+'-01':'', emissao:g('cpEmis'), vencimento:g('cpVenc'),
     valor_previsto:Math.round(valor*100)/100, nota_fiscal:g('cpNF'), doc_situacao:g('cpDocSit'), etapa:g('cpEtapa'),
-    forma_pagamento:g('cpForma'), conta_bancaria_id:g('cpContaPg'), linha_digitavel:g('cpLinha'), placa:g('cpPlaca'), cooperativa:g('cpCoop'), responsavel:g('cpResp'),
-    anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
+    forma_pagamento:g('cpForma'), conta_bancaria_id:g('cpContaPg'), linha_digitavel:g('cpLinha'), placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), responsavel:g('cpResp'),
+    rateio:rat, anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
   if(uid && !escopoEscolhido){
     const t0 = cpByUid(uid), prox = cpProximasDaSerie(t0);
     if(prox.length){
@@ -8620,7 +8837,7 @@ async function hydrateEmpresaReal(emp){
 const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio';
 // Colunas do novo Contas a Pagar (títulos com controle_pagamentos = true) — lidas
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
-const COLS_PAGAR_CTRL = 'id,origem,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
+const COLS_PAGAR_CTRL = 'id,origem,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
 const CP_PGTOS = {}, DEPTOS = {};
 const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio';
 async function carregarEmpresaReal(emp){
@@ -8674,6 +8891,7 @@ async function carregarEmpresaReal(emp){
         doc:c.nota_fiscal||'', desc:c.descricao||r.fornecedor, emissao:parseYMD(c.emissao)||venc,
         comp:c.competencia_data ? compStr(parseYMD(c.competencia_data)) : compStr(venc),
         depto:dep?dep.nome:'', centro:(dep?dep.nome:'')||r.centro||'', placa:c.placa||'',
+        coopPesos: Array.isArray(c.rateio) && c.rateio.length>1 ? c.rateio.map(z=>Number(z.pct)/100) : null,
         etapa:c.etapa||'', docSit:c.doc_situacao||''});
     }
     return t;

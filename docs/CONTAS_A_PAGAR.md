@@ -42,6 +42,16 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 - **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
 - **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
 
+## Cooperativa, voluntário, associado e rateio
+- **Cadastros** (botão "Cooperativas e voluntários" no Contas a Pagar): tabelas `cooperativas` e `voluntarios`. Dá para colar uma lista inteira, um nome por linha; para voluntários, `Nome ; Cooperativa`. Itens podem ser inativados. Quando há cooperativas cadastradas, a despesa só aceita cooperativa do cadastro.
+- **Campos obrigatórios por categoria** (`pagar_campos_faltando`, mesma regra no front):
+  - 2.1 Sinistro, 2.2 Assistência e 2.3 Rastreador: placa, cooperativa, voluntário e associado;
+  - 3.3.6 Viagens: cooperativa.
+  - Despesa rateada entre cooperativas dispensa placa, voluntário e associado.
+- **Pendências:** despesas já lançadas sem esses dados ganham a marca "Dados" na lista, um aviso com o filtro "Ver só essas" e um alerta no detalhe. A baixa não é bloqueada.
+- **Rateio** (`titulos_pagar.rateio` = `[{cooperativa, pct}]`, soma 100%): a despesa é paga cheia uma vez só. Os nomes também vão para `cooperativa_rateio`. O "Resultado por Cooperativa" usa o percentual de cada uma (antes dividia igual). Na tela há os botões "Dividir igualmente" e "Todas as ativas", e cada linha pode ser preenchida por % ou por valor.
+- **Departamento:** o antigo "Centro (legado)" da planilha virou departamento (migration 09). No detalhe aparece um campo só.
+
 ## Conciliação bancária (etapa 1)
 Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e só funciona para a Agibens.
 - **Sem depender de OFX** (aba "Pagamentos do CAP", a que abre por padrão): cada pagamento do Contas a Pagar aparece como *A conciliar*, *Conciliado* (marcado à mão) ou *Conciliado (extrato)*. Na baixa, a opção "Já conferi no banco" vem marcada e concilia na hora. Na tela, dá para conciliar um a um (informando conta e data, se faltarem) ou vários de uma vez, e também desfazer. Função `conc_marcar_pagamento`; colunas `pagar_pagamentos.conciliado_manual*`.
@@ -70,6 +80,8 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_05_conciliacao_estrutura.sql` | Tabela `extrato_lancamentos` (linhas do OFX, só admin lê). Vínculo `pagar_pagamentos.extrato_id`. Colunas de extrato em `importacoes` e `contas_bancarias.ofx_acctid`. Funções `conc_importar`, `conc_casar_auto`, `conc_vincular`, `conc_baixar_titulo`, `conc_desvincular` e `conc_ignorar`. |
 | `20261206_06_conciliacao_manual.sql` | Conciliação manual sem OFX: colunas `conciliado_manual`, `conciliado_manual_em` e `conciliado_manual_por` em `pagar_pagamentos` e função `conc_marcar_pagamento`. |
 | `20261206_07_cap_conta_boleto_fornecedor.sql` | `titulos_pagar.conta_bancaria_id` e `linha_digitavel`; `fornecedores.recebe_por` e `hinova_cadastrado`; `pagar_salvar` grava a conta (valida a empresa) e a linha digitável. |
+| `20261206_08_cap_cooperativa_rateio.sql` | Tabelas `cooperativas` e `voluntarios` (RLS admin, auditoria); `titulos_pagar.voluntario`, `associado` e `rateio`; `pagar_campos_faltando`; `pagar_salvar` valida os obrigatórios, o rateio (soma 100%) e o cadastro de cooperativas. |
+| `20261206_09_cap_centro_vira_departamento.sql` | Cada centro da planilha vira departamento e os títulos do Contas a Pagar passam a apontar para ele. |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
 
