@@ -2927,7 +2927,13 @@ async function cpForm(uid){
   let h = drawerHead(t?'Editar despesa':'Nova despesa', EMPRESAS[emp].curto);
   h += '<div class="drawer-body">';
   h += '<datalist id="cpFornList">'+(FORNECEDORES[emp]||[]).filter(f=>f.ativo!==false).map(f=>'<option value="'+esc(f.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
-  h += '<div class="field"><label>Fornecedor *</label><input type="text" id="cpForn" list="cpFornList" autocomplete="off" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo()"><div id="cpFornInfo" class="cp-sub"></div></div>';
+  h += '<div class="field"><label>Fornecedor *</label><input type="text" id="cpForn" list="cpFornList" autocomplete="off" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo()" onchange="cpFornInfo(true)"><div id="cpFornInfo" class="cp-sub"></div></div>';
+  h += '<details class="cp-forn" id="cpFornBox"><summary>Dados do fornecedor (CPF/CNPJ, PIX, banco)</summary>'+
+       fld('cfDoc','CPF / CNPJ','')+
+       f2('<div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>opt(o,o||'—','')).join('')+'</select></div>', fld('cfPix','Chave PIX',''))+
+       f2(fld('cfBanco','Banco',''), fld('cfAg','Agência',''))+
+       fld('cfConta','Conta','')+
+       '<div class="cp-sub">Ficam no cadastro do fornecedor e valem para as próximas despesas dele. Só o administrador vê esses dados.</div></details>';
   h += fld('cpDesc','Descrição', t?x.descricao:'');
   h += '<div class="field"><label>Categoria (plano de contas) *</label><select id="cpConta"><option value="">Selecione…</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, t?t.conta:'')).join('')+'</select></div>';
   h += '<div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(d=>opt(d.id,d.nome,x.departamento_id||'')).join('')+'</select>'+
@@ -2958,19 +2964,45 @@ async function cpForm(uid){
   h += '</div><div class="drawer-foot"><button class="btn" onclick="'+(t?'cpDetalhe(\''+t.uid+'\')':'closeDrawer()')+'">Cancelar</button>'+
        '<button class="btn primary" id="cpSalvarBtn" onclick="cpSalvar('+(t?'\''+t.uid+'\'':'null')+')">Salvar</button></div>';
   openDrawer(h);
-  cpFornInfo();
+  CP_FORN_ATUAL = undefined; cpFornInfo();
 }
 function cpRepToggle(){
   const v = $('cpRep').value;
   $('cpRepBox').style.display = v ? '' : 'none';
   $('cpIntBox').style.display = v==='personalizada' ? '' : 'none';
 }
+function cpNormNome(n){ return String(n||'').trim().toUpperCase().replace(/\s+/g,' '); }
+const CP_FORN_CAMPOS = {cfDoc:'documento', cfPixT:'pix_tipo', cfPix:'pix_chave', cfBanco:'banco', cfAg:'agencia', cfConta:'conta'};
+let CP_FORN_ATUAL = undefined;
 function cpFornInfo(){
   const el = $('cpFornInfo'); if(!el) return;
-  const n = ($('cpForn').value||'').trim().toUpperCase().replace(/\s+/g,' ');
-  const f = (FORNECEDORES[state.empresa]||[]).find(k=>k.nome.toUpperCase().replace(/\s+/g,' ')===n);
-  el.innerHTML = !n ? '' : f ? (f.pix_chave?'PIX '+esc(f.pix_tipo||'')+': '+esc(f.pix_chave):(f.banco?esc([f.banco,f.agencia,f.conta].filter(Boolean).join(' · ')):'Fornecedor cadastrado'))+
-    ' · <a href="#" onclick="cpFornEditar(\''+f.id+'\');return false">dados de pagamento</a>' : 'Fornecedor novo — será cadastrado ao salvar.';
+  const n = cpNormNome($('cpForn').value);
+  const f = n ? (FORNECEDORES[state.empresa]||[]).find(k=>cpNormNome(k.nome)===n) : null;
+  el.textContent = !n ? '' : f ? 'Fornecedor cadastrado'+(f.documento?' · '+f.documento:'')+(f.pix_chave?' · PIX '+f.pix_chave:'') : 'Fornecedor novo — será cadastrado ao salvar.';
+  // ao trocar de fornecedor, os campos passam a mostrar o cadastro dele (ou ficam vazios se for novo)
+  const id = f ? f.id : null;
+  if(id !== CP_FORN_ATUAL){
+    CP_FORN_ATUAL = id;
+    Object.entries(CP_FORN_CAMPOS).forEach(([campo,col])=>{ if($(campo)) $(campo).value = f ? (f[col]||'') : ''; });
+  }
+}
+async function cpFornGravar(emp, nome){
+  const dados = {}; let algum = false;
+  Object.entries(CP_FORN_CAMPOS).forEach(([campo,col])=>{ const v = ($(campo)?$(campo).value:'').trim(); dados[col] = v || null; if(v) algum = true; });
+  const f = (FORNECEDORES[emp]||[]).find(k=>cpNormNome(k.nome)===cpNormNome(nome));
+  if(!f && !algum) return true;                       // fornecedor novo sem dados: pagar_salvar cadastra só o nome
+  if(f && Object.keys(dados).every(k=>(f[k]||null)===dados[k])) return true;   // nada mudou
+  let error;
+  if(f){
+    ({ error } = await sb.from('fornecedores').update(Object.assign({}, dados, {updated_at:new Date().toISOString(), updated_by:currentUser?currentUser.id:null})).eq('id', f.id));
+    if(!error) Object.assign(f, dados);
+  } else {
+    let r = await sb.from('fornecedores').insert(Object.assign({empresa_id:EMPRESA_IDS[emp], nome:nome.trim()}, dados)).select('id,nome,documento,pix_tipo,pix_chave,banco,agencia,conta,ativo').single();
+    error = r.error;
+    if(!error) (FORNECEDORES[emp]=FORNECEDORES[emp]||[]).push(r.data);
+  }
+  if(error){ console.error(error); toast('Falha ao salvar os dados do fornecedor — a despesa não foi gravada'); return false; }
+  return true;
 }
 async function cpNovoDepto(){
   const nome = (window.prompt('Nome do novo departamento (setor de origem da despesa):')||'').trim();
@@ -2981,26 +3013,6 @@ async function cpNovoDepto(){
   DEPTOS[emp] = (DEPTOS[emp]||[]).concat(data).sort((a,b)=>a.nome.localeCompare(b.nome));
   const s = $('cpDep'); if(s){ const o=document.createElement('option'); o.value=data.id; o.textContent=data.nome; s.appendChild(o); s.value=data.id; }
   toast('Departamento criado');
-}
-function cpFornEditar(id){
-  const emp = state.empresa, f = (FORNECEDORES[emp]||[]).find(k=>k.id===id); if(!f) return;
-  const v = k => esc(f[k]||'').replace(/"/g,'&quot;');
-  openModal('<div class="modal-head"><div class="drawer-title">Dados de pagamento — '+esc(f.nome)+'</div></div><div class="modal-body">'+
-    fld('cfDoc','CPF/CNPJ', f.documento||'')+
-    '<div class="cp-row"><div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>'<option'+(o===(f.pix_tipo||'')?' selected':'')+'>'+o+'</option>').join('')+'</select></div>'+
-    '<div class="field"><label>Chave PIX</label><input type="text" id="cfPix" value="'+v('pix_chave')+'"></div></div>'+
-    '<div class="cp-row"><div class="field"><label>Banco</label><input type="text" id="cfBanco" value="'+v('banco')+'"></div><div class="field"><label>Agência</label><input type="text" id="cfAg" value="'+v('agencia')+'"></div></div>'+
-    fld('cfConta','Conta', f.conta||'')+
-    '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" onclick="cpFornSalvar(\''+id+'\')">Salvar</button></div>');
-}
-async function cpFornSalvar(id){
-  const emp = state.empresa, g = k => ($(k).value||'').trim() || null;
-  const patch = {documento:g('cfDoc'), pix_tipo:g('cfPixT'), pix_chave:g('cfPix'), banco:g('cfBanco'), agencia:g('cfAg'), conta:g('cfConta'),
-    updated_at:new Date().toISOString(), updated_by:currentUser?currentUser.id:null};
-  const { error } = await sb.from('fornecedores').update(patch).eq('id', id);
-  if(error){ toast('Falha ao salvar o fornecedor'); console.error(error); return; }
-  Object.assign((FORNECEDORES[emp]||[]).find(k=>k.id===id)||{}, patch);
-  closeModal(); cpFornInfo(); toast('Dados de pagamento salvos');
 }
 async function cpSalvar(uid, confirmarDup){
   const emp = state.empresa, g = k => $(k) ? ($(k).value||'').trim() : '';
@@ -3018,6 +3030,7 @@ async function cpSalvar(uid, confirmarDup){
     Object.assign(p, {repetir:true, periodicidade:g('cpRep'), intervalo_dias:g('cpInt'), quantidade:g('cpFim')?'':g('cpQtd'), data_fim:g('cpFim')});
   }
   const btn = $('cpSalvarBtn'); if(btn){ btn.disabled=true; btn.textContent='Salvando…'; }
+  if(!confirmarDup && !(await cpFornGravar(emp, p.fornecedor))){ if(btn){ btn.disabled=false; btn.textContent='Salvar'; } return; }
   const { data, error } = await sb.rpc('pagar_salvar', {p});
   if(btn){ btn.disabled=false; btn.textContent='Salvar'; }
   if(error){ cpRpcErro(error); return; }
@@ -5366,6 +5379,9 @@ body.dark .card{border-color:var(--border)}
 .cp-row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
 .cp-inline{display:flex;gap:8px}.cp-inline select{flex:1}
 .cp-total{margin:-2px 0 14px;font-size:13px;color:var(--text2)}.cp-total b{color:var(--text);font-size:14px}
+.cp-forn{margin:-4px 0 16px;padding:10px 14px;border:1px solid var(--border);border-radius:10px}
+.cp-forn summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--text2)}
+.cp-forn[open] summary{margin-bottom:12px}
 .cp-hist{display:grid;grid-template-columns:130px 1fr;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--text2)}
 .cp-hist>div:last-child{color:var(--text);word-break:break-word}
 </style>
