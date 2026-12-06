@@ -944,7 +944,7 @@ const USUARIOS = [
 const MODULOS_PERM = ['Dashboard','Fluxo de Caixa','DRE','Indicadores','Contas a Pagar','Borderô de Pagamentos','Contas a Receber','Administração'];
 const ACOES_PERM = ['visualizar','exportar','importar','configurar','operar'];
 const PERFIS = {
-  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','receber','dividas','admin'], importar:true, configurar:true, exportar:true},
+  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','conciliacao','receber','dividas','admin'], importar:true, configurar:true, exportar:true},
   'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','receber','dividas'], importar:true, configurar:false, exportar:true},
   'Diretoria':     {mods:['dashboard','reports','fluxo','dre','cooperativas','dividas'], importar:false, configurar:false, exportar:true},
   'Cliente':       {mods:['dashboard','dre','cooperativas','indicadores'], importar:false, configurar:false, exportar:true},
@@ -1220,6 +1220,7 @@ const NAV = [
   {sec:'Financeiro', items:[
     {id:'pagar', n:'Contas a Pagar', ic:'payUp'},
     {id:'bordero', n:'Borderô de Pagamentos', ic:'bordero'},
+    {id:'conciliacao', n:'Conciliação Bancária', ic:'swap'},
     {id:'receber', n:'Contas a Receber', ic:'payDown'},
     {id:'dividas', n:'Dívidas', ic:'layers'}]},
   {sec:'Cobrança', items:[
@@ -1324,6 +1325,291 @@ function go(view){
   if(!podeVer(view)){ toast('Acesso não autorizado para o perfil '+state.role); return; }
   ROTA_INICIAL=null; state.view=view; state.adminPage=null; render();
   $('content').scrollTop=0;
+}
+
+/* =========================== CONCILIAÇÃO BANCÁRIA (etapa 1) ===========================
+   Importa o extrato OFX de cada conta, casa as saídas com os pagamentos do
+   Contas a Pagar e permite baixar um título a partir da linha do extrato.
+   Toda a regra fica no banco (funções conc_*); a tela só lê e chama as funções.
+   Escopo: Agibens, lançamentos a partir de 01/12/2026. Entradas são só conferidas
+   (o Contas a Receber continua na planilha). */
+const CONC = {};          // CONC[emp] = {linhas:[], imps:[]}
+state.conc = state.conc || {status:'pendente', conta:'', busca:''};
+async function concCarregar(emp){
+  const id = EMPRESA_IDS[emp];
+  const [l, i] = await Promise.all([
+    fetchAllRows(o=>sb.from('extrato_lancamentos').select('*', o).eq('empresa_id', id).order('data').order('id')),
+    sb.from('importacoes').select('*').eq('empresa_id', id).not('conta_bancaria_id','is',null).order('created_at',{ascending:false}).limit(50)
+  ]);
+  if(i.error) throw i.error;
+  CONC[emp] = {linhas:l||[], imps:i.data||[]};
+  if(!BANCOS_REAL[emp]) await loadBancosReal(emp);
+}
+function concContas(){ return ((BANCOS_REAL[state.empresa]||{}).contas||[]).filter(c=>c.ativa); }
+function concContaNome(id){ const c=((BANCOS_REAL[state.empresa]||{}).contas||[]).find(k=>k.id===id); return c ? c.banco+(c.nome&&c.nome!=='Conta Corrente'?' · '+c.nome:'') : '—'; }
+function concPgtos(){ const m=CP_PGTOS[state.empresa]||{}; return Object.values(m).flat(); }
+function concTitulo(tid){ return (PAGAR[state.empresa]||[]).find(t=>t.uid===tid); }
+function concStatusLbl(l){ return l.status==='conciliado'?'Conciliado':l.status==='ignorado'?(l.valor>0?'Conferido':'Sem vínculo'):'Pendente'; }
+function concStatusCls(l){ return l.status==='conciliado'?'st-pago':l.status==='ignorado'?'st-neutro':'st-aberto'; }
+function concDataBR(s){ return s ? s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4) : ''; }
+
+/* ---------- leitura do OFX (SGML 1.x ou XML 2.x) ---------- */
+function ofxTag(bloco, tag){
+  const m = bloco.match(new RegExp('<'+tag+'>([^<\\r\\n]*)','i'));
+  return m ? m[1].trim() : '';
+}
+function ofxData(s){ const m=String(s||'').match(/^(\d{4})(\d{2})(\d{2})/); return m ? m[1]+'-'+m[2]+'-'+m[3] : ''; }
+function ofxValor(s){
+  s = String(s||'').trim(); if(!s) return NaN;
+  if(s.includes(',') && !s.includes('.')) s = s.replace(',','.');
+  else if(s.includes(',') && s.includes('.')) s = s.replace(/\./g,'').replace(',','.');
+  return Math.round(parseFloat(s)*100)/100;
+}
+function ofxLer(texto){
+  const t = String(texto||'');
+  if(!/<OFX>/i.test(t)) throw new Error('O arquivo não parece ser um OFX.');
+  const out = {acctid:ofxTag(t,'ACCTID'), bankid:ofxTag(t,'BANKID'), ini:ofxData(ofxTag(t,'DTSTART')), fim:ofxData(ofxTag(t,'DTEND')),
+               saldo:null, dataSaldo:'', linhas:[]};
+  const lb = t.match(/<LEDGERBAL>([\s\S]*?)(<\/LEDGERBAL>|<AVAILBAL>|<\/STMTRS>)/i);
+  if(lb){ const v=ofxValor(ofxTag(lb[1],'BALAMT')); if(!isNaN(v)) out.saldo=v; out.dataSaldo=ofxData(ofxTag(lb[1],'DTASOF')); }
+  const blocos = t.split(/<STMTTRN>/i).slice(1).map(b=>b.split(/<\/STMTTRN>/i)[0]);
+  const vistos = {};
+  blocos.forEach(b=>{
+    const data = ofxData(ofxTag(b,'DTPOSTED')), valor = ofxValor(ofxTag(b,'TRNAMT'));
+    if(!data || isNaN(valor) || valor===0) return;
+    const fitid = ofxTag(b,'FITID'), memo = ofxTag(b,'MEMO'), nome = ofxTag(b,'NAME');
+    const historico = [nome, memo].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(' — ');
+    let chave = fitid ? 'F|'+fitid+'|'+data+'|'+valor.toFixed(2) : 'H|'+data+'|'+valor.toFixed(2)+'|'+historico;
+    vistos[chave] = (vistos[chave]||0)+1;
+    if(vistos[chave]>1) chave += '#'+vistos[chave];
+    out.linhas.push({chave, fitid, data, valor, historico, documento:ofxTag(b,'CHECKNUM')||ofxTag(b,'REFNUM'), tipo:ofxTag(b,'TRNTYPE')});
+  });
+  if(!out.linhas.length) throw new Error('Nenhum lançamento encontrado no arquivo.');
+  return out;
+}
+async function ofxTextoDoArquivo(file){
+  const buf = await file.arrayBuffer();
+  const ini = new TextDecoder('latin1').decode(buf.slice(0, 600));
+  const utf8 = /ENCODING:\s*UTF-?8|encoding="utf-?8"/i.test(ini) && !/CHARSET:\s*1252/i.test(ini);
+  return new TextDecoder(utf8 ? 'utf-8' : 'windows-1252').decode(buf);
+}
+
+/* ---------- importação ---------- */
+let CONC_IMP = null;
+function concImportar(){
+  if(!cpPodeOperar()) return toast('Apenas o administrador da Agibens importa extratos');
+  CONC_IMP = null;
+  const contas = concContas();
+  openModal('<div class="modal-head"><div class="drawer-title">Importar extrato (OFX)</div></div>'+
+    '<div class="modal-body">'+
+    '<div class="field"><label>Arquivo OFX</label><input type="file" id="concArq" accept=".ofx,.OFX" onchange="concLerArquivo(this)"></div>'+
+    '<div class="field"><label>Conta bancária</label><select class="select" id="concConta" style="width:100%">'+
+      '<option value="">Escolha a conta…</option>'+contas.map(c=>'<option value="'+c.id+'">'+esc(concContaNome(c.id))+'</option>').join('')+'</select></div>'+
+    '<div id="concPrev" style="font-size:12.5px;color:var(--text2);line-height:1.6">Lançamentos anteriores a 01/12/2026 são ignorados. Importar o mesmo arquivo de novo não duplica nada.</div>'+
+    '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button>'+
+    '<button class="btn sm primary" id="concImpBtn" onclick="concConfirmarImport()" disabled>Importar</button></div>');
+}
+async function concLerArquivo(inp){
+  const f = inp.files && inp.files[0]; if(!f) return;
+  try{
+    const o = ofxLer(await ofxTextoDoArquivo(f));
+    o.arquivo = f.name; CONC_IMP = o;
+    const conta = concContas().find(c=>c.ofx_acctid && c.ofx_acctid===o.acctid);
+    if(conta) $('concConta').value = conta.id;
+    const said = o.linhas.filter(l=>l.valor<0), ent = o.linhas.filter(l=>l.valor>0);
+    const datas = o.linhas.map(l=>l.data).sort();
+    $('concPrev').innerHTML = '<div class="cp-li"><span>Conta no arquivo</span><span>'+esc(o.acctid||'—')+(conta?' <span class="status-badge st-pago">reconhecida</span>':'')+'</span></div>'+
+      '<div class="cp-li"><span>Período</span><span>'+concDataBR(datas[0])+' a '+concDataBR(datas[datas.length-1])+'</span></div>'+
+      '<div class="cp-li"><span>Saídas</span><span>'+said.length+' · '+cpMoney(-said.reduce((s,l)=>s+l.valor,0))+'</span></div>'+
+      '<div class="cp-li"><span>Entradas</span><span>'+ent.length+' · '+cpMoney(ent.reduce((s,l)=>s+l.valor,0))+'</span></div>'+
+      (o.saldo!=null?'<div class="cp-li"><span>Saldo no extrato</span><span>'+cpMoney(o.saldo)+(o.dataSaldo?' em '+concDataBR(o.dataSaldo):'')+'</span></div>':'');
+    $('concImpBtn').disabled = false;
+  }catch(e){ CONC_IMP=null; $('concImpBtn').disabled=true; $('concPrev').innerHTML='<span style="color:var(--neg)">'+esc(e.message||e)+'</span>'; }
+}
+async function concConfirmarImport(forcar){
+  const o = CONC_IMP, conta = $('concConta').value;
+  if(!o) return toast('Escolha o arquivo OFX');
+  if(!conta) return toast('Escolha a conta bancária');
+  const btn = $('concImpBtn'); btn.disabled=true; btn.textContent='Importando…';
+  const { data, error } = await sb.rpc('conc_importar', {p:{conta_bancaria_id:conta, arquivo:o.arquivo, acctid:o.acctid, saldo:o.saldo,
+    data_saldo:o.dataSaldo||null, forcar:!!forcar, linhas:o.linhas}});
+  btn.disabled=false; btn.textContent='Importar';
+  if(error){
+    if(/não da conta escolhida/.test(error.message||'')){
+      return confirmDialog({title:'Conta diferente', msg:(error.message||'')+' Importar mesmo assim?', confirmLabel:'Importar mesmo assim', danger:false,
+        onConfirm: async ()=>{ concImportar(); CONC_IMP=o; await concConfirmarImport(true); }});
+    }
+    return cpRpcErro(error);
+  }
+  closeModal();
+  toast(data.novos+' lançamento(s) novo(s), '+data.duplicados+' já importado(s)'+(data.antes_corte?', '+data.antes_corte+' antes de 01/12 ignorado(s)':'')+' · '+data.conciliados_auto+' conciliado(s) automaticamente');
+  await concAtualizar();
+}
+async function concAtualizar(){
+  const emp = state.empresa;
+  delete CONC[emp];
+  await recarregarBaseReal(emp);   // pagamentos/títulos mudam com a conciliação
+}
+
+/* ---------- tela ---------- */
+function concFiltrar(linhas){
+  const f = state.conc, ms = MSEL(), b = (f.busca||'').trim().toLowerCase();
+  return linhas.filter(l=>{
+    const d = parseYMD(l.data);
+    if(!(d && d.getFullYear()===2026 && ms.includes(d.getMonth()))) return false;
+    if(f.conta && l.conta_bancaria_id!==f.conta) return false;
+    if(f.status==='pendente' && l.status!=='pendente') return false;
+    if(f.status==='conciliado' && l.status!=='conciliado') return false;
+    if(f.status==='ignorado' && l.status!=='ignorado') return false;
+    if(f.status==='saidas' && l.valor>=0) return false;
+    if(b && !((l.historico||'').toLowerCase().includes(b) || String(Math.abs(l.valor)).includes(b.replace(',','.')))) return false;
+    return true;
+  });
+}
+function concVinculoTxt(l){
+  if(l.status==='ignorado') return esc(l.observacao||'');
+  const pg = concPgtos().filter(g=>g.extrato_id===l.id);
+  return pg.map(g=>{ const t=concTitulo(g.titulo_id); return esc(t?t.forn:'—'); }).join(', ');
+}
+function renderConciliacao(){
+  const emp = state.empresa;
+  if(emp!=='AGIBENS' || !EMPRESA_IDS[emp]){
+    $('content').innerHTML = pageHead('Conciliação bancária','')+'<div class="card"><div class="empty"><div class="t1">Disponível apenas para a Agibens</div></div></div>'; return;
+  }
+  if(!CONC[emp]){
+    $('content').innerHTML = pageHead('Conciliação bancária','')+'<div class="card"><div class="empty"><div class="t1">Carregando extratos…</div></div></div>';
+    concCarregar(emp).then(render).catch(err=>{ console.error(err);
+      $('content').innerHTML = pageHead('Conciliação bancária','')+'<div class="card"><div class="empty"><div class="t1">Falha ao carregar a conciliação</div><div class="t2">'+esc(err.message||err)+'</div></div></div>'; });
+    return;
+  }
+  const C = CONC[emp], f = state.conc, ms = MSEL();
+  const doPeriodo = C.linhas.filter(l=>{ const d=parseYMD(l.data); return d && d.getFullYear()===2026 && ms.includes(d.getMonth()) && (!f.conta || l.conta_bancaria_id===f.conta); });
+  const pend = doPeriodo.filter(l=>l.status==='pendente'), pendS = pend.filter(l=>l.valor<0);
+  const conc = doPeriodo.filter(l=>l.status==='conciliado');
+  const linhas = concFiltrar(C.linhas);
+  let h = pageHead('Conciliação bancária', 'Extrato do banco × pagamentos do Contas a Pagar',
+    cpPodeOperar() ? '<button class="btn primary" onclick="concImportar()">'+icon('upload',15)+' Importar extrato (OFX)</button>' : '');
+  h += '<div class="kpi-grid">'+
+    kpi('Lançamentos no período', String(doPeriodo.length), null, esc(state.periodoLabel))+
+    kpi('Conciliados', String(conc.length), null, doPeriodo.length ? Math.round(conc.length*100/doPeriodo.length)+'% do extrato' : '—', 'pos')+
+    kpi('Saídas pendentes', String(pendS.length), null, cpMoney(-pendS.reduce((s,l)=>s+Number(l.valor),0)), pendS.length?'neg':'')+
+    kpi('Entradas a conferir', String(pend.filter(l=>l.valor>0).length), null, 'Contas a Receber segue na planilha')+'</div>';
+  // última importação por conta
+  const ult = {}; C.imps.forEach(i=>{ if(!ult[i.conta_bancaria_id]) ult[i.conta_bancaria_id]=i; });
+  h += '<div class="card" style="margin-bottom:14px"><div class="card-body" style="display:flex;flex-wrap:wrap;gap:8px 22px;font-size:12.5px;color:var(--text2)">'+
+    concContas().map(c=>{ const i=ult[c.id]; return '<span><b style="color:var(--text)">'+esc(concContaNome(c.id))+'</b>: '+
+      (i ? 'importado em '+new Date(i.created_at).toLocaleDateString('pt-BR')+(i.saldo_final!=null?' · saldo do extrato '+cpMoney(i.saldo_final)+(i.data_saldo?' em '+concDataBR(i.data_saldo):''):'') : 'nenhum extrato importado')+'</span>'; }).join('')+
+    '</div></div>';
+  const opt=(v,l,cur)=>'<option value="'+v+'"'+(cur===v?' selected':'')+'>'+l+'</option>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">'+
+    '<select class="select" onchange="state.conc.status=this.value;render()">'+opt('pendente','Pendentes',f.status)+opt('saidas','Só saídas',f.status)+opt('conciliado','Conciliados',f.status)+opt('ignorado','Sem vínculo / conferidos',f.status)+opt('todos','Todos',f.status)+'</select>'+
+    '<select class="select" onchange="state.conc.conta=this.value;render()">'+opt('','Todas as contas',f.conta)+concContas().map(c=>opt(c.id,esc(concContaNome(c.id)),f.conta)).join('')+'</select>'+
+    '<input class="select" style="min-width:200px" placeholder="Buscar histórico ou valor…" value="'+esc(f.busca||'')+'" onchange="state.conc.busca=this.value;render()">'+
+    '<div style="flex:1"></div><span style="font-size:12px;color:var(--text2)">'+linhas.length+' linha(s)</span></div>';
+  if(!C.linhas.length){
+    h += '<div class="card"><div class="empty"><div class="t1">Nenhum extrato importado ainda</div><div class="t2">Baixe o extrato em OFX no site do banco e use "Importar extrato (OFX)".</div></div></div>';
+  } else {
+    h += tbl([['Data'],['Conta'],['Histórico'],['Valor',1],['Situação'],['Vínculo']],
+      linhas.map(l=>'<tr class="hoverable" onclick="concDetalhe(\''+l.id+'\')"><td>'+concDataBR(l.data)+'</td><td style="white-space:nowrap">'+esc(concContaNome(l.conta_bancaria_id))+'</td>'+
+        '<td>'+esc(l.historico||'')+'</td><td class="num" style="color:'+(l.valor<0?'var(--neg)':'var(--pos)')+'">'+cpMoney(l.valor)+'</td>'+
+        '<td><span class="status-badge '+concStatusCls(l)+'">'+concStatusLbl(l)+'</span></td><td style="color:var(--text2);font-size:12.5px">'+concVinculoTxt(l)+'</td></tr>').join('') ||
+        '<tr><td colspan="6" style="text-align:center;color:var(--text2);padding:24px">Nada neste filtro.</td></tr>');
+  }
+  $('content').innerHTML = h;
+}
+
+/* ---------- detalhe de uma linha ---------- */
+function concCandidatos(l){
+  const alvo = -Number(l.valor), d0 = parseYMD(l.data);
+  const dif = s=>Math.abs((parseYMD(s)-d0)/86400000);
+  const pg = concPgtos().filter(g=>!g.estornado && !g.extrato_id && (!g.conta_bancaria_id || g.conta_bancaria_id===l.conta_bancaria_id) &&
+      Number(g.valor_total) <= alvo+0.005 && dif(g.data_pagamento)<=15)
+    .sort((a,b)=>(Math.abs(a.valor_total-alvo)<0.005?0:1)-(Math.abs(b.valor_total-alvo)<0.005?0:1) || dif(a.data_pagamento)-dif(b.data_pagamento)).slice(0,25);
+  const tit = (PAGAR[state.empresa]||[]).filter(t=>t.ctrl && t.status!=='Cancelado' && t.saldo>0.005 && t.saldo>=alvo-0.005 && t.venc && Math.abs((t.venc-d0)/86400000)<=45)
+    .sort((a,b)=>(Math.abs(a.saldo-alvo)<0.005?0:1)-(Math.abs(b.saldo-alvo)<0.005?0:1) || Math.abs(a.venc-d0)-Math.abs(b.venc-d0)).slice(0,25);
+  return {pg, tit, alvo};
+}
+let CONC_SEL = {};
+function concDetalhe(id){
+  const l = (CONC[state.empresa]||{linhas:[]}).linhas.find(x=>x.id===id); if(!l) return;
+  const op = cpPodeOperar();
+  const li=(k,vv)=>'<div class="cp-li"><span>'+k+'</span><span>'+vv+'</span></div>';
+  let h = drawerHead(l.valor<0?'Saída do extrato':'Entrada do extrato', esc(concContaNome(l.conta_bancaria_id))+' · '+concDataBR(l.data));
+  h += '<div class="drawer-body">'+li('Histórico', esc(l.historico||'—'))+li('Valor', '<b style="color:'+(l.valor<0?'var(--neg)':'var(--pos)')+'">'+cpMoney(l.valor)+'</b>')+
+    (l.documento?li('Documento', esc(l.documento)):'')+li('Situação', '<span class="status-badge '+concStatusCls(l)+'">'+concStatusLbl(l)+'</span>')+
+    (l.observacao?li('Observação', esc(l.observacao)):'');
+  let foot = '';
+  if(l.status==='conciliado'){
+    const pg = concPgtos().filter(g=>g.extrato_id===l.id);
+    h += '<div style="font-weight:600;margin:18px 0 6px">Pagamentos vinculados</div>'+
+      pg.map(g=>{ const t=concTitulo(g.titulo_id); return '<div class="cp-li"><span>'+esc(t?t.forn:'—')+(t&&t.desc&&t.desc!==t.forn?'<br><small>'+esc(t.desc)+'</small>':'')+'</span><span>'+cpMoney(g.valor_total)+'</span></div>'; }).join('');
+    if(op) foot = '<button class="btn sm ghost" onclick="concDesfazer(\''+l.id+'\')">Desfazer conciliação</button>';
+  } else if(l.status==='ignorado'){
+    if(op) foot = '<button class="btn sm ghost" onclick="concDesfazer(\''+l.id+'\')">Voltar para pendente</button>';
+  } else if(l.valor<0){
+    const c = concCandidatos(l); CONC_SEL = {};
+    h += '<div style="font-weight:600;margin:18px 0 4px">Pagamentos já registrados</div>'+
+      '<div style="font-size:12px;color:var(--text2);margin-bottom:6px">Marque um ou mais: a soma precisa fechar com '+cpMoney(c.alvo)+'.</div>';
+    h += c.pg.length ? c.pg.map(g=>{ const t=concTitulo(g.titulo_id);
+        return '<label class="cp-li" style="cursor:pointer;align-items:center"><span><input type="checkbox" '+(op?'':'disabled ')+'onchange="concMarcar(\''+g.id+'\','+Number(g.valor_total)+',this.checked,'+c.alvo+')"> '+
+          esc(t?t.forn:'—')+' <small style="color:var(--text2)">· pago em '+concDataBR(g.data_pagamento)+(g.conta_bancaria_id?'':' · sem conta')+'</small></span><span>'+cpMoney(g.valor_total)+'</span></label>'; }).join('')
+      : '<div style="font-size:12.5px;color:var(--text2)">Nenhum pagamento registrado próximo dessa data e valor.</div>';
+    h += '<div id="concSoma" style="font-size:12.5px;margin-top:6px;color:var(--text2)"></div>';
+    h += '<div style="font-weight:600;margin:18px 0 4px">Ou baixar uma despesa em aberto</div>'+
+      '<div style="font-size:12px;color:var(--text2);margin-bottom:6px">Registra o pagamento com a data, a conta e o valor do banco e já concilia.</div>';
+    h += c.tit.length ? c.tit.map(t=>'<div class="cp-li" style="align-items:center"><span>'+esc(t.forn)+' <small style="color:var(--text2)">· vence '+t.venc.toLocaleDateString('pt-BR')+' · saldo '+cpMoney(t.saldo)+'</small></span>'+
+        (op?'<button class="btn sm" onclick="concBaixar(\''+l.id+'\',\''+t.uid+'\')">Baixar e conciliar</button>':'')+'</div>').join('')
+      : '<div style="font-size:12.5px;color:var(--text2)">Nenhuma despesa em aberto com saldo compatível (vencimento até 45 dias de diferença).</div>';
+    if(op) foot = '<button class="btn sm ghost" onclick="concIgnorar(\''+l.id+'\')">Não é despesa do Contas a Pagar</button>'+
+      '<div style="flex:1"></div><button class="btn sm primary" id="concVincBtn" disabled onclick="concVincular(\''+l.id+'\')">Conciliar selecionados</button>';
+  } else {
+    h += '<div style="font-size:12.5px;color:var(--text2);margin-top:14px">Entradas não são vinculadas: o Contas a Receber continua na planilha. Marque como conferida depois de olhar.</div>';
+    if(op) foot = '<button class="btn sm primary" onclick="concConferirEntrada(\''+l.id+'\')">Marcar como conferida</button>';
+  }
+  h += '</div>'+(foot?'<div class="drawer-foot" style="display:flex;gap:8px;align-items:center">'+foot+'</div>':'');
+  openDrawer(h);
+}
+function concMarcar(gid, v, on, alvo){
+  if(on) CONC_SEL[gid]=v; else delete CONC_SEL[gid];
+  const soma = Math.round(Object.values(CONC_SEL).reduce((s,x)=>s+x,0)*100)/100, ok = Math.abs(soma-alvo)<0.005;
+  $('concSoma').innerHTML = Object.keys(CONC_SEL).length ? 'Selecionado: <b>'+cpMoney(soma)+'</b> '+(ok?'<span class="status-badge st-pago">fecha com o extrato</span>':'<span style="color:var(--neg)">falta '+cpMoney(alvo-soma)+'</span>') : '';
+  $('concVincBtn').disabled = !ok;
+}
+async function concVincular(id){
+  const ids = Object.keys(CONC_SEL); if(!ids.length) return;
+  const { error } = await sb.rpc('conc_vincular', {p_linha:id, p_pagamentos:ids});
+  if(error) return cpRpcErro(error);
+  closeDrawer(); toast('Conciliado'); await concAtualizar();
+}
+function concBaixar(id, tid){
+  const t = concTitulo(tid), l = CONC[state.empresa].linhas.find(x=>x.id===id);
+  confirmDialog({title:'Baixar e conciliar', danger:false, confirmLabel:'Baixar e conciliar',
+    msg:'Registrar o pagamento de '+cpMoney(-l.valor)+' em '+concDataBR(l.data)+' ('+concContaNome(l.conta_bancaria_id)+') para '+(t?t.forn:'')+' e conciliar com esta linha do extrato?',
+    onConfirm: async ()=>{ const { error } = await sb.rpc('conc_baixar_titulo', {p_linha:id, p_titulo:tid});
+      if(error){ cpRpcErro(error); throw error; } closeDrawer(); toast('Pagamento registrado e conciliado'); await concAtualizar(); }});
+}
+function concIgnorar(id){
+  openModal('<div class="modal-head"><div class="drawer-title">Sem vínculo com o Contas a Pagar</div></div><div class="modal-body">'+
+    '<div class="field"><label>Motivo</label><select class="select" id="concMot" style="width:100%">'+
+    ['Transferência entre contas próprias','Tarifa bancária (lançar na etapa 2)','Aplicação / resgate','Estorno / devolução','Outro'].map(m=>'<option>'+m+'</option>').join('')+'</select></div>'+
+    '<div class="field"><label>Detalhe (opcional)</label><input class="select" id="concMotTxt" style="width:100%"></div></div>'+
+    '<div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" onclick="concIgnorarOk(\''+id+'\')">Salvar</button></div>');
+}
+async function concIgnorarOk(id){
+  const m = $('concMot').value + ($('concMotTxt').value.trim() ? ' — '+$('concMotTxt').value.trim() : '');
+  const { error } = await sb.rpc('conc_ignorar', {p_linha:id, p_motivo:m});
+  if(error) return cpRpcErro(error);
+  closeModal(); closeDrawer(); toast('Linha marcada'); delete CONC[state.empresa]; render();
+}
+async function concConferirEntrada(id){
+  const { error } = await sb.rpc('conc_ignorar', {p_linha:id, p_motivo:'Entrada conferida'});
+  if(error) return cpRpcErro(error);
+  closeDrawer(); toast('Entrada conferida'); delete CONC[state.empresa]; render();
+}
+function concDesfazer(id){
+  confirmDialog({title:'Desfazer', msg:'A linha volta para pendente. Os pagamentos continuam registrados (com a data e a conta do banco).', confirmLabel:'Desfazer',
+    onConfirm: async ()=>{ const { error } = await sb.rpc('conc_desvincular', {p_linha:id});
+      if(error){ cpRpcErro(error); throw error; } closeDrawer(); toast('Conciliação desfeita'); await concAtualizar(); }});
 }
 
 /* =========================== FILTROS =========================== */
@@ -7985,7 +8271,7 @@ function render(){
   }
   const views={rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
     indicadores:renderIndicadores, pagar:()=>renderTitulos('pagar'),
-    receber:()=>renderTitulos('receber'), bordero:renderBordero, dividas:renderDividas, admin:renderAdmin};
+    receber:()=>renderTitulos('receber'), bordero:renderBordero, conciliacao:renderConciliacao, dividas:renderDividas, admin:renderAdmin};
   (views[state.view]||renderDashboard)();
 }
 </script>

@@ -35,6 +35,21 @@ Ao confirmar no borderô o pagamento de um título do novo controle, é registra
 (`pagar_registrar_pagamento`, com `bordero_item_id` e a conta do borderô). O valor não pode passar do
 saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcialmente pagos podem entrar em borderô.
 
+## Conciliação bancária (etapa 1)
+Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e só funciona para a Agibens.
+- **Importar extrato (OFX):** o arquivo é lido no navegador e só os lançamentos são enviados a `conc_importar`. Lançamentos antes de 01/12/2026 são ignorados. Uma linha repetida não entra de novo (chave = FITID + data + valor). Na 1ª importação, o número da conta que vem no OFX fica guardado (`contas_bancarias.ofx_acctid`): nas seguintes, a conta é reconhecida sozinha, e um arquivo de outra conta gera aviso.
+- **Casamento automático** (`conc_casar_auto`): saída do extrato ↔ pagamento ainda não conciliado com o mesmo valor total. Vale para pagamento na mesma conta (até ±3 dias) ou sem conta (até ±5 dias). Só vincula quando o par é único dos dois lados.
+- **Ao conciliar**, a data e a conta do pagamento passam a ser as do banco (regime de caixa). A observação guarda a data anterior e a auditoria guarda o antes e o depois. É assim que os 21 pagamentos da carga (data estimada, sem conta) ficam corretos.
+- **Manual:** marcar um ou mais pagamentos cuja soma feche com a saída (`conc_vincular`). Ou **"Baixar e conciliar"** uma despesa em aberto: registra o pagamento com a data, a conta e o valor do banco (`conc_baixar_titulo`).
+- **Sem vínculo:** transferência, tarifa, aplicação etc. (`conc_ignorar` com motivo). Entradas são só marcadas como conferidas, porque o Contas a Receber segue na planilha.
+- **Desfazer** (`conc_desvincular`): a linha volta para pendente e os pagamentos continuam registrados.
+- **Próximas etapas:**
+  - lançar tarifas e outras saídas direto do extrato;
+  - transferências entre contas reconhecidas sozinhas;
+  - regras aprendidas por histórico;
+  - resumo do mês;
+  - ligação com os documentos do Drive.
+
 ## Banco de dados (migrations em `supabase/migrations`)
 
 | Arquivo | Conteúdo |
@@ -44,15 +59,15 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 | `20261206_02_pagar_regras_funcoes.sql` | Escrita em `titulos_pagar` só para admin. Proteção dos campos derivados. Funções `pagar_salvar`, `pagar_registrar_pagamento`, `pagar_estornar_pagamento`, `pagar_cancelar` e `pagar_recalcular`. |
 | `20261206_03_sync_fluxo_v10_corte.sql` | `sync_fluxo_v10` só mexe no Contas a Pagar legado com vencimento **antes de 01/12/2026**. Receber e saldos não mudam. |
 | `20261206_04_carga_agenda_planilha_v10.sql` | Carga da Agenda de Pagamentos com vencimento ≥ 01/12/2026: 109 títulos, R$ 370.255,85. 21 vieram marcados como pagos (R$ 49.260,87). As 84 linhas espelho antigas da sincronização foram copiadas para `backup.titulos_pagar_sync_espelho_20261206` e removidas. |
+| `20261206_05_conciliacao_estrutura.sql` | Tabela `extrato_lancamentos` (linhas do OFX, só admin lê). Vínculo `pagar_pagamentos.extrato_id`. Colunas de extrato em `importacoes` e `contas_bancarias.ofx_acctid`. Funções `conc_importar`, `conc_casar_auto`, `conc_vincular`, `conc_baixar_titulo`, `conc_desvincular` e `conc_ignorar`. |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
 
 ## Pendências e limitações conhecidas
-- **Publicação**: o front-end está na branch `claude/contas-a-pagar-controle`. O push foi recusado porque o app do Claude no GitHub não está instalado na organização *nexagestao*.
 - **21 pagamentos da carga**: a planilha não informa a data real nem a conta. Foram gravados com **data = vencimento** e **sem conta bancária**, com observação "conferir". Ajuste: estorne e registre de novo com a data e a conta corretas.
 - **3 títulos sem fornecedor** na planilha (linhas 75–77, Indenização de R$ 16.600 cada) foram gravados como "(SEM FORNECEDOR NA PLANILHA)".
 - **Placas como fornecedor**: linhas cujo fornecedor na planilha é só a placa (ex.: QBP4C45) mantêm a placa como fornecedor.
 - **Possível duplicidade com a base antiga**: 2 títulos legados (CAP-166 ITAU Tarifas R$ 143,47, venc. 01/12, e CAP-170 CLARO R$ 107,48, venc. 05/12, ambos "Pago") coincidem com as linhas 36 e 38 da Agenda importada. Eles não foram alterados (fora do escopo da carga) e precisam ser conferidos.
-- **Ainda não feito**: conciliação OFX, geração automática de títulos a partir de Dívidas, calendário de feriados (tabela criada, sem dados) e fluxo diário. Pendentes por decisão: Reserva, Jornada/Sinistro e aba Desconto.
+- **Ainda não feito**: etapas 2 e 3 da conciliação, geração automática de títulos a partir de Dívidas, calendário de feriados (tabela criada, sem dados) e fluxo diário. Pendentes por decisão: Reserva, Jornada/Sinistro e aba Desconto.
 - **Parcial em outras telas**: a previsão diária de caixa já usa o saldo; listas do report diário e do dashboard ainda mostram o valor cheio do título parcialmente pago.
 - **Segurança (painel Supabase)**: ativar *Leaked password protection* em Authentication › Settings.
