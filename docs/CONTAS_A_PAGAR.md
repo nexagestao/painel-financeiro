@@ -35,6 +35,13 @@ Ao confirmar no borderô o pagamento de um título do novo controle, é registra
 (`pagar_registrar_pagamento`, com `bordero_item_id` e a conta do borderô). O valor não pode passar do
 saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcialmente pagos podem entrar em borderô.
 
+## Conta de pagamento, boleto e dados do fornecedor
+- **Conta de pagamento** no cadastro da despesa (`titulos_pagar.conta_bancaria_id`): de onde sai o dinheiro. Vem marcada na baixa e, com isso, o pagamento já entra na conta certa para a conciliação. Em despesas repetidas, ao alterar "esta e as próximas", a conta vale para todas. A lista do Contas a Pagar tem filtro por conta (inclusive "Sem conta definida").
+- **Linha digitável / código de barras** do boleto (`titulos_pagar.linha_digitavel`), só no título em que foi informada.
+- **Fornecedor › Recebe por** (`fornecedores.recebe_por`): PIX exige a chave; Transferência exige banco, agência e conta; **Boleto não exige dados bancários**. Ao escolher um fornecedor que recebe por boleto, a forma de pagamento vem como Boleto.
+- **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
+- **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
+
 ## Conciliação bancária (etapa 1)
 Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e só funciona para a Agibens.
 - **Sem depender de OFX** (aba "Pagamentos do CAP", a que abre por padrão): cada pagamento do Contas a Pagar aparece como *A conciliar*, *Conciliado* (marcado à mão) ou *Conciliado (extrato)*. Na baixa, a opção "Já conferi no banco" vem marcada e concilia na hora. Na tela, dá para conciliar um a um (informando conta e data, se faltarem) ou vários de uma vez, e também desfazer. Função `conc_marcar_pagamento`; colunas `pagar_pagamentos.conciliado_manual*`.
@@ -62,6 +69,7 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_04_carga_agenda_planilha_v10.sql` | Carga da Agenda de Pagamentos com vencimento ≥ 01/12/2026: 109 títulos, R$ 370.255,85. 21 vieram marcados como pagos (R$ 49.260,87). As 84 linhas espelho antigas da sincronização foram copiadas para `backup.titulos_pagar_sync_espelho_20261206` e removidas. |
 | `20261206_05_conciliacao_estrutura.sql` | Tabela `extrato_lancamentos` (linhas do OFX, só admin lê). Vínculo `pagar_pagamentos.extrato_id`. Colunas de extrato em `importacoes` e `contas_bancarias.ofx_acctid`. Funções `conc_importar`, `conc_casar_auto`, `conc_vincular`, `conc_baixar_titulo`, `conc_desvincular` e `conc_ignorar`. |
 | `20261206_06_conciliacao_manual.sql` | Conciliação manual sem OFX: colunas `conciliado_manual`, `conciliado_manual_em` e `conciliado_manual_por` em `pagar_pagamentos` e função `conc_marcar_pagamento`. |
+| `20261206_07_cap_conta_boleto_fornecedor.sql` | `titulos_pagar.conta_bancaria_id` e `linha_digitavel`; `fornecedores.recebe_por` e `hinova_cadastrado`; `pagar_salvar` grava a conta (valida a empresa) e a linha digitável. |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
 
