@@ -513,7 +513,8 @@ const ICON_PATHS = {
   eye:'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
   swap:'M7 4v13M3.5 7.5 7 4l3.5 3.5M17 20V7M13.5 16.5 17 20l3.5-3.5',
   save:'M5 4h11l4 4v12H5zM8 4v5h7V4M8 20v-6h8v6',
-  copy:'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'
+  copy:'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+  repeat:'M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4'
 };
 function icon(name, size){
   size = size || 17;
@@ -3376,6 +3377,7 @@ function cpDetalhe(uid){
   h += '</div><div class="drawer-foot">';
   if(op){
     if(!t.pagamentos.some(g=>!g.estornado)) h+='<button class="btn" onclick="cpCancelar(\''+t.uid+'\')">Cancelar despesa</button>';
+    if(!x.serie_id) h+='<button class="btn" onclick="cpSerieForm(\''+t.uid+'\')">'+icon('repeat',14)+' Criar repetição</button>';
     h+='<button class="btn" onclick="cpForm(\''+t.uid+'\')">Editar</button>';
     if(t.saldo>0) h+='<button class="btn primary" onclick="cpBaixa(\''+t.uid+'\')">Registrar pagamento</button>';
   } else h+='<button class="btn" onclick="closeDrawer()">Fechar</button>';
@@ -3622,6 +3624,62 @@ async function cpCadAtivo(tabela, id, ativo, aba){
   const { error } = await sb.from(tabela).update({[campo]:ativo}).eq('id', id);
   if(error){ cpRpcErro(error); return; }
   cpCadastros(aba);
+}
+/* ---------- transformar lançamento solto em repetição ---------- */
+let CP_SERIE_PLANO = null;
+function cpSerieForm(uid){
+  const t = cpByUid(uid); if(!t) return;
+  const opt=(v,l)=>'<option value="'+v+'">'+l+'</option>';
+  let h = drawerHead('Criar repetição', esc(t.forn));
+  h += '<div class="drawer-body">';
+  h += '<div class="cp-sub" style="margin-bottom:12px;line-height:1.5">Este lançamento ('+fdate(t.venc)+', '+cpMoney(t.vprev)+') vira a <b>1ª parcela</b>. '+
+       'Para as próximas datas, se já existir um lançamento solto de '+esc(t.forn)+' perto da data (até 10 dias), ele é <b>aproveitado</b> em vez de criar outro. Os que faltarem são criados com os mesmos dados.</div>';
+  h += '<div class="field"><label>Repete</label><select id="csPer" onchange="$(\'csIntBox\').style.display=this.value===\'personalizada\'?\'\':\'none\';cpSerieLimpar()">'+
+       opt('mensal','Todo mês')+opt('semanal','Toda semana')+opt('quinzenal','A cada 15 dias')+opt('anual','Todo ano')+opt('personalizada','Intervalo personalizado')+'</select></div>';
+  h += '<div id="csIntBox" style="display:none">'+fld('csInt','A cada quantos dias','','number')+'</div>';
+  h += '<div class="cp-row">'+fld('csQtd','Quantidade de lançamentos (com este)','12','number')+fld('csFim','Ou até a data','','date')+'</div>';
+  h += '<div class="cp-inline" style="margin-bottom:12px"><button class="btn sm" onclick="cpSeriePrevia(\''+uid+'\')">Ver prévia</button></div>';
+  h += '<div id="csPrevia"></div>';
+  h += '</div><div class="drawer-foot"><button class="btn" onclick="cpDetalhe(\''+uid+'\')">Voltar</button>'+
+       '<button class="btn primary" id="csBtn" disabled onclick="cpSerieConfirmar(\''+uid+'\')">Criar repetição</button></div>';
+  openDrawer(h);
+  ['csQtd','csFim','csInt'].forEach(k=>$(k)&&$(k).addEventListener('input', cpSerieLimpar));
+  CP_SERIE_PLANO = null;
+}
+function cpSerieLimpar(){ CP_SERIE_PLANO=null; if($('csPrevia')) $('csPrevia').innerHTML=''; if($('csBtn')) $('csBtn').disabled=true; }
+function cpSerieArgs(uid, simular, naoVinc){
+  const v=k=>($(k)&&$(k).value||'').trim();
+  return {p_titulo:uid, p_periodicidade:v('csPer'), p_intervalo:v('csInt')?parseInt(v('csInt'),10):null,
+    p_quantidade:v('csFim')?null:(v('csQtd')?parseInt(v('csQtd'),10):null), p_data_fim:v('csFim')||null, p_simular:simular, p_nao_vincular:naoVinc||[]};
+}
+async function cpSeriePrevia(uid){
+  const { data, error } = await sb.rpc('pagar_criar_serie', cpSerieArgs(uid, true));
+  if(error){ cpRpcErro(error); return; }
+  CP_SERIE_PLANO = data.plano||[];
+  const nV = CP_SERIE_PLANO.filter(p=>p.acao==='vincular').length, nC = CP_SERIE_PLANO.filter(p=>p.acao==='criar').length;
+  let h = '<div class="cp-sec">Prévia: '+CP_SERIE_PLANO.length+' parcela(s) — '+nV+' aproveitada(s), '+nC+' nova(s)</div>';
+  h += '<table class="tbl cp-pg"><thead><tr><th>#</th><th>Vencimento</th><th class="num">Valor</th><th>O que acontece</th></tr></thead><tbody>';
+  CP_SERIE_PLANO.forEach((p,i)=>{
+    const acao = p.acao==='origem' ? 'Este lançamento' :
+      p.acao==='vincular' ? '<label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked data-vinc="'+p.id+'"> Aproveitar o que já existe'+(p.status&&p.status!=='Em aberto'?' ('+esc(p.status)+')':'')+'</label>'+
+        '<div class="cp-sub">Desmarque se não for a mesma despesa: ele fica solto e a parcela de '+fdate(parseYMD(p.data_prevista))+' é criada.</div>' :
+      'Novo lançamento';
+    h += '<tr><td>'+p.parcela+'</td><td>'+fdate(parseYMD(p.vencimento))+'</td><td class="num">'+cpMoney(p.valor)+'</td><td>'+acao+'</td></tr>';
+  });
+  h += '</tbody></table>';
+  $('csPrevia').innerHTML = h; $('csBtn').disabled = false;
+}
+async function cpSerieConfirmar(uid){
+  if(!CP_SERIE_PLANO){ toast('Veja a prévia antes'); return; }
+  const naoVinc = [...document.querySelectorAll('#csPrevia input[data-vinc]')].filter(i=>!i.checked).map(i=>i.dataset.vinc);
+  const btn=$('csBtn'); btn.disabled=true; btn.textContent='Criando…';
+  const { data, error } = await sb.rpc('pagar_criar_serie', cpSerieArgs(uid, false, naoVinc));
+  btn.disabled=false; btn.textContent='Criar repetição';
+  if(error){ cpRpcErro(error); return; }
+  const pl = data.plano||[];
+  closeDrawer();
+  toast('Repetição criada: '+pl.length+' parcela(s), '+pl.filter(p=>p.acao==='vincular').length+' aproveitada(s)');
+  await recarregarBaseReal(state.empresa);
 }
 function cpRepToggle(){
   const v = $('cpRep').value;

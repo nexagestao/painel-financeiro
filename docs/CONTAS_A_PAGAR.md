@@ -42,6 +42,13 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 - **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
 - **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
 
+## Criar repetição a partir de um lançamento solto
+No detalhe de uma despesa sem repetição aparece o botão **"Criar repetição"** (função `pagar_criar_serie`).
+- Você escolhe a periodicidade e a quantidade (ou a data final). O lançamento vira a parcela 1.
+- **Prévia** antes de gravar: para cada data seguinte, um lançamento solto do mesmo fornecedor a até 10 dias é **aproveitado** (vinculado à série, mantendo valor, vencimento, NF e pagamentos dele). Os que faltarem são **criados** copiando os dados do original: categoria, departamento, conta, placa, cooperativa, rateio etc.
+- Na prévia dá para desmarcar um aproveitamento. Nesse caso, aquele lançamento fica solto e a parcela daquela data é criada.
+- Depois disso, editar qualquer parcela pergunta se a alteração vale também para as próximas.
+
 ## Cooperativa, voluntário, associado e rateio
 - **Cadastros** (botão "Cooperativas e voluntários" no Contas a Pagar): tabelas `cooperativas` e `voluntarios`. Dá para colar uma lista inteira, um nome por linha; para voluntários, `Nome ; Cooperativa`. Itens podem ser inativados. Quando há cooperativas cadastradas, a despesa só aceita cooperativa do cadastro.
 - **Campos obrigatórios por categoria** (`pagar_campos_faltando`, mesma regra no front):
@@ -82,6 +89,7 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_07_cap_conta_boleto_fornecedor.sql` | `titulos_pagar.conta_bancaria_id` e `linha_digitavel`; `fornecedores.recebe_por` e `hinova_cadastrado`; `pagar_salvar` grava a conta (valida a empresa) e a linha digitável. |
 | `20261206_08_cap_cooperativa_rateio.sql` | Tabelas `cooperativas` e `voluntarios` (RLS admin, auditoria); `titulos_pagar.voluntario`, `associado` e `rateio`; `pagar_campos_faltando`; `pagar_salvar` valida os obrigatórios, o rateio (soma 100%) e o cadastro de cooperativas. |
 | `20261206_09_cap_centro_vira_departamento.sql` | Cada centro da planilha vira departamento e os títulos do Contas a Pagar passam a apontar para ele. |
+| `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
 
