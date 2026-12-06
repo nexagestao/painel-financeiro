@@ -43,6 +43,20 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 - **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
 - **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
 
+## Lançamentos antigos, filtros e ordenação
+- **Lançamentos antigos** (antes do controle de pagamentos, como os importados do MGF): o detalhe mostra os dados e o botão **Editar dados**.
+  - Podem ser corrigidos: fornecedor, descrição, categoria, departamento, NF, placa, cooperativa, voluntário, associado, responsável, link e observação.
+  - Datas, valores e situação não mudam. O banco recusa a mudança mesmo que alguém tente.
+  - Cada edição fica no histórico, com o antes e o depois (`pagar_editar_antigo`).
+- **Mais filtros**:
+  - por lista: categoria (inclui "Sem categoria"), departamento, cooperativa (inclui rateio), etapa, documento fiscal, conta de pagamento e origem (lançadas no sistema ou antigas);
+  - por texto, aceitando parte do valor: placa, nota fiscal e responsável;
+  - o botão mostra quantos filtros estão ativos, e **Limpar filtros** zera tudo, inclusive a busca e as datas.
+- **Ordenação**:
+  - clique no título da coluna (Vencimento/Pagamento, Fornecedor, Documento, Categoria, Centro, Valor ou Status); clicar de novo inverte a ordem;
+  - na data, crescente é do mais antigo para o mais recente;
+  - "voltar ao padrão" restaura a lista agrupada por período.
+
 ## Importar relatório MGF (meses anteriores a 01/12/2026)
 Botão **Importar relatório MGF** no Contas a Pagar (só administrador). Carrega as despesas **pagas** do relatório "MGF - Relatório / Resultado" da Hinova:
 - **Leitura**:
@@ -137,6 +151,7 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_09_cap_centro_vira_departamento.sql` | Cada centro da planilha vira departamento e os títulos do Contas a Pagar passam a apontar para ele. |
 | `20261206_11_cap_documentos_drive.sql` | Documentos do Drive: tabela `pagar_documentos_drive`, leitura do nome do arquivo, vínculo automático e manual, sincronização por chave. Também a regra das contas coletivas em `pagar_campos_faltando`. |
 | `20261206_12_cap_base_placas.sql` | Base de placas do SGA (`placas`) e importação com prévia (`placas_importar`). |
+| `20261206_16_editar_lancamento_antigo.sql` | `pagar_editar_antigo`: corrige dados de lançamentos antigos, sem tocar datas, valores e situação, com auditoria. |
 | `20261206_15_importar_relatorio_mgf.sql` | `pagar_importar_mgf` (relatório MGF com prévia, sobreposição do período e backup) e `mgf__norm`. |
 | `20261206_14_fase1_serie_escopo.sql` | `pagar_salvar` aceita o escopo `serie` (toda a série, só parcelas em aberto e sem pagamento). |
 | `20261206_13_fase0_seguranca_travas.sql` | Fase 0 da auditoria: contas bancárias, saldos e Contas a Receber só o administrador grava; borderô só Administrador e Financeiro (`pode_operar_bordero`); `sync_log` só o administrador lê; `search_path` fixo nas funções do Drive; trigger `titulos_pagar_trava_pago` (despesa paga não muda vencimento nem valor). |
