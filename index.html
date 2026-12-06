@@ -3078,7 +3078,7 @@ function renderTitulos(tipo){
   const lista = (fil==='aberto'?aberto:fil==='vencido'?vencidos:fil==='liq'?liq:base)
     .filter(t=>!busca || ((t.forn||t.cli||'')+' '+(acc(t.conta)?acc(t.conta).n:t.conta)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
 
-  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn" onclick="cpCadastros()">'+icon('users',14)+' Cooperativas e voluntários</button><button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
+  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn" onclick="cpCadastros()">'+icon('users',14)+' Cooperativas, voluntários e placas</button><button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
   if(pagar) h+=cpAlertasHtml(base);
   h+='<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">';
   h+=kpi(pagar?'A pagar':'A receber', money(soma(aberto),true), null, aberto.length+' título(s) em aberto');
@@ -3192,6 +3192,8 @@ function cpAlerta(t){
    (despesa rateada entre cooperativas: basta o rateio); 3.3.6 Viagens → cooperativa (ou rateio). */
 function cpObrigatorios(conta){
   conta = String(conta||'');
+  // coletivas (seguro RC/D&O, mensalidade de rastreamento, central de monitoramento): só cooperativa
+  if(['2.1.07','2.3.01','2.3.04'].includes(conta)) return ['cooperativa'];
   if(/^2\.(1|2|3)(\.|$)/.test(conta)) return ['placa','cooperativa','voluntario','associado'];
   if(/^3\.3\.6(\.|$)/.test(conta)) return ['cooperativa'];
   return [];
@@ -3469,9 +3471,10 @@ async function cpForm(uid){
   if($('cpRatOn')) $('cpRatOn').checked = CP_RAT.length>1;
   cpRatRender(); cpObrigUI();
   if($('cpValor')) $('cpValor').addEventListener('change', cpRatRender);
+  cpPlacaBusca(false);
 }
 /* ---------- cooperativa, voluntário, associado e rateio ---------- */
-const COOPS = {}, VOLS = {};
+const COOPS = {}, VOLS = {}, PLACAS = {};
 let CP_RAT = [];
 async function cpCarregarCoops(emp, forcar){
   if(COOPS[emp] && !forcar) return;
@@ -3480,6 +3483,62 @@ async function cpCarregarCoops(emp, forcar){
     sb.from('voluntarios').select('id,nome,cooperativa_id,ativo').eq('empresa_id', EMPRESA_IDS[emp]).order('nome')]);
   if(a.error) console.error(a.error); if(b.error) console.error(b.error);
   COOPS[emp] = (a.data)||[]; VOLS[emp] = (b.data)||[];
+  await cpCarregarPlacas(emp, forcar);
+}
+/* Base de placas (relatório do SGA): busca EXATA pela placa normalizada. Só o administrador lê. */
+function cpNormPlaca(p){ return String(p||'').toUpperCase().replace(/[^A-Z0-9]/g,''); }
+async function cpCarregarPlacas(emp, forcar){
+  if(PLACAS[emp] && !forcar) return;
+  const mapa = new Map(); let de = 0; const LOTE = 1000;
+  for(;;){
+    const r = await sb.from('placas').select('placa,matricula,associado,voluntario,cooperativa,ativa')
+      .eq('empresa_id', EMPRESA_IDS[emp]).order('placa').range(de, de+LOTE-1);
+    if(r.error){ console.error(r.error); break; }
+    (r.data||[]).forEach(p=>mapa.set(p.placa, p));
+    if(!r.data || r.data.length < LOTE) break;
+    de += LOTE;
+  }
+  PLACAS[emp] = mapa;
+}
+/* Ao digitar a placa: preenche associado, voluntário e cooperativa pela base.
+   preencher=false só mostra a situação (ao abrir uma despesa já salva). */
+function cpPlacaBusca(preencher){
+  const info = $('cpPlacaInfo'), inp = $('cpPlaca'); if(!info || !inp) return;
+  const base = PLACAS[state.empresa];
+  const p = cpNormPlaca(inp.value);
+  if(!p){ info.innerHTML=''; return; }
+  if(!base || !base.size){ info.innerHTML = '<span class="cp-sub">Base de placas ainda não importada.</span>'; return; }
+  if(p.length < 7){ info.innerHTML=''; return; }
+  const r = base.get(p);
+  if(!r){ info.innerHTML = '<span class="status-badge st-pend">Placa não encontrada na base</span> <span class="cp-sub">Preencha associado, voluntário e cooperativa à mão.</span>'; return; }
+  if(!r.ativa){
+    info.innerHTML = '<span class="status-badge st-pend">Placa inativa na base</span> <span class="cp-sub">Não veio no último relatório do SGA: '+esc(r.associado||'—')+' · '+esc(r.cooperativa||'—')+'.</span> '+
+      '<button type="button" class="btn sm ghost" onclick="cpPlacaAplicar(\''+p+'\')">Usar mesmo assim</button>';
+    return;
+  }
+  if(preencher){ cpPlacaAplicar(p); return; }
+  const coop=$('cpCoop'), vol=$('cpVol'), ass=$('cpAssoc'), up=v=>String(v||'').trim().replace(/\s+/g,' ').toUpperCase();
+  const difere = (coop && up(coop.value)!==up(r.cooperativa)) || (vol && up(vol.value)!==up(r.voluntario)) || (ass && up(ass.value)!==up(r.associado));
+  info.innerHTML = difere
+    ? '<span class="status-badge st-pend">Diferente da base</span> <span class="cp-sub">Base: '+esc(r.associado||'—')+' · '+esc(r.voluntario||'—')+' · '+esc(r.cooperativa||'—')+'.</span> <button type="button" class="btn sm ghost" onclick="cpPlacaAplicar(\''+p+'\')">Usar os dados da base</button>'
+    : '<span class="status-badge st-pago">Confere com a base de placas</span>';
+}
+function cpPlacaAplicar(p){
+  const r = PLACAS[state.empresa] && PLACAS[state.empresa].get(p); if(!r) return;
+  const coop=$('cpCoop'), vol=$('cpVol'), ass=$('cpAssoc');
+  if(coop && r.cooperativa){
+    if(coop.tagName==='SELECT' && ![...coop.options].some(o=>o.value.toUpperCase()===r.cooperativa.toUpperCase())){
+      const o=document.createElement('option'); o.value=r.cooperativa; o.textContent=r.cooperativa+' (fora do cadastro)'; coop.appendChild(o);
+    }
+    if(coop.tagName==='SELECT'){ const o=[...coop.options].find(o=>o.value.toUpperCase()===r.cooperativa.toUpperCase()); coop.value=o.value; }
+    else coop.value = r.cooperativa;
+    cpVolSug();
+  }
+  if(vol && r.voluntario) vol.value = r.voluntario;
+  if(ass && r.associado) ass.value = r.associado;
+  if($('cpPlaca')) $('cpPlaca').value = p;
+  $('cpPlacaInfo').innerHTML = '<span class="status-badge st-pago">Preenchido pela base de placas</span> <span class="cp-sub">Matrícula '+esc(r.matricula||'—')+'. Pode corrigir à mão se precisar.</span>';
+  cpObrigUI();
 }
 function cpCoopsAtivas(cur){ return (COOPS[state.empresa]||[]).filter(c=>c.ativa || (cur && c.nome.toUpperCase()===String(cur).toUpperCase())); }
 function cpCoopSelect(id, cur, extra){
@@ -3493,11 +3552,12 @@ function cpCamposCoopHtml(t, x){
   const vols = (VOLS[state.empresa]||[]).filter(v=>v.ativo);
   const f2 = (a,b)=>'<div class="cp-row">'+a+b+'</div>';
   let h = '<div class="cp-sec">Placa, cooperativa e associado <span id="cpObrigNota" class="cp-sub" style="font-weight:400"></span></div>';
-  h += f2(fld('cpPlaca','<span data-ob="placa">Placa</span>', x.placa||''), '<div class="field" id="cpCoopBox"><label><span data-ob="cooperativa">Cooperativa</span></label>'+cpCoopSelect('cpCoop', t?t.coop:'', 'onchange="cpVolSug()"')+'</div>');
+  h += f2(fld('cpPlaca','<span data-ob="placa">Placa</span>', x.placa||'').replace('id="cpPlaca"','id="cpPlaca" autocomplete="off" oninput="cpPlacaBusca(true)"'), '<div class="field" id="cpCoopBox"><label><span data-ob="cooperativa">Cooperativa</span></label>'+cpCoopSelect('cpCoop', t?t.coop:'', 'onchange="cpVolSug()"')+'</div>');
   h += f2('<div class="field"><label><span data-ob="voluntario">Voluntário</span></label><input type="text" id="cpVol" list="cpVolDL" autocomplete="off" value="'+esc(x.voluntario||'').replace(/"/g,'&quot;')+'"></div>',
           fld('cpAssoc','<span data-ob="associado">Associado</span>', x.associado||''));
+  h += '<div id="cpPlacaInfo" style="margin:-4px 0 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"></div>';
   h += '<datalist id="cpVolDL">'+vols.map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
-  if(!(COOPS[state.empresa]||[]).length) h += '<div class="cp-sub" style="margin:-4px 0 10px">Nenhuma cooperativa cadastrada ainda: o campo fica livre. Cadastre em "Cooperativas e voluntários" para padronizar.</div>';
+  if(!(COOPS[state.empresa]||[]).length) h += '<div class="cp-sub" style="margin:-4px 0 10px">Nenhuma cooperativa cadastrada ainda: o campo fica livre. Cadastre em "Cooperativas, voluntários e placas" para padronizar.</div>';
   h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0 8px;cursor:pointer"><input type="checkbox" id="cpRatOn" onchange="cpRatToggle()"> Ratear o valor entre cooperativas (despesa paga cheia para várias)</label>';
   h += '<div id="cpRatBox" style="display:none"></div>';
   return h;
@@ -3574,10 +3634,13 @@ async function cpCadastros(aba){
   aba = aba || 'coop';
   const coops = COOPS[emp]||[], vols = VOLS[emp]||[];
   const nomeCoop = id => { const c=coops.find(k=>k.id===id); return c?c.nome:''; };
-  let h = drawerHead('Cooperativas e voluntários', EMPRESAS[emp].curto);
+  let h = drawerHead('Cooperativas, voluntários e placas', EMPRESAS[emp].curto);
   h += '<div class="drawer-body"><div class="seg" style="margin-bottom:12px"><button class="'+(aba==='coop'?'on':'')+'" onclick="cpCadastros(\'coop\')">Cooperativas <span class="tit-n">'+coops.length+'</span></button>'+
-       '<button class="'+(aba==='vol'?'on':'')+'" onclick="cpCadastros(\'vol\')">Voluntários <span class="tit-n">'+vols.length+'</span></button></div>';
-  if(aba==='coop'){
+       '<button class="'+(aba==='vol'?'on':'')+'" onclick="cpCadastros(\'vol\')">Voluntários <span class="tit-n">'+vols.length+'</span></button>'+
+       '<button class="'+(aba==='placa'?'on':'')+'" onclick="cpCadastros(\'placa\')">Placas <span class="tit-n">'+((PLACAS[emp]&&PLACAS[emp].size)||0)+'</span></button></div>';
+  if(aba==='placa'){
+    h += await cpPlacasAbaHtml(emp);
+  } else if(aba==='coop'){
     h += '<div class="field"><label>Adicionar (uma por linha; pode colar a lista inteira)</label><textarea id="cadLista" rows="4" placeholder="COOPERATIVA A&#10;COOPERATIVA B"></textarea></div>';
     h += '<div class="cp-inline" style="margin-bottom:14px"><button class="btn sm primary" onclick="cpCadAdicionar(\'coop\')">'+icon('plus',12)+' Adicionar</button></div>';
     h += !coops.length ? '<div class="cp-vazio">Nenhuma cooperativa cadastrada.</div>' :
@@ -3592,6 +3655,93 @@ async function cpCadastros(aba){
   }
   h += '</div><div class="drawer-foot"><button class="btn" onclick="closeDrawer()">Fechar</button></div>';
   openDrawer(h);
+}
+/* ---------- aba Placas: consulta exata e importação do relatório do SGA ---------- */
+let CP_PLACAS_IMP = null;
+async function cpPlacasAbaHtml(emp){
+  const base = PLACAS[emp] || new Map();
+  const ativas = [...base.values()].filter(p=>p.ativa).length;
+  const ult = await sb.from('importacoes').select('arquivo,created_at,novos,atualizados,rejeitados')
+    .eq('empresa_id', EMPRESA_IDS[emp]).eq('abas','Base de placas (SGA)').order('created_at',{ascending:false}).limit(1);
+  const u = ult.data && ult.data[0];
+  let h = '<div class="cp-sub" style="margin-bottom:10px;line-height:1.5">Ao digitar a placa na despesa, o sistema preenche <b>associado, voluntário e cooperativa</b> por esta base (busca exata). '+
+          ativas+' placa(s) ativa(s)'+(base.size>ativas?' e '+(base.size-ativas)+' inativa(s)':'')+'.'+
+          (u?' Última importação: '+esc(u.arquivo)+' em '+new Date(u.created_at).toLocaleString('pt-BR')+'.':' Nenhuma importação ainda.')+'</div>';
+  h += '<div class="field"><label>Consultar placa</label><input type="text" id="cadPlacaBusca" placeholder="ABC1D23" autocomplete="off" oninput="cpPlacaConsulta()"></div><div id="cadPlacaRes" style="margin:-4px 0 14px"></div>';
+  h += '<div class="cp-sec">Importar / atualizar a base</div>';
+  h += '<div class="cp-sub" style="margin-bottom:8px">Relatório do SGA com as colunas Nome, Matrícula Associado, Placa, Voluntário e Cooperativa (.xls, .xlsx ou .csv). Antes de gravar aparece uma prévia. Cooperativas e voluntários novos entram no cadastro.</div>';
+  h += '<input type="file" id="cadPlacaArq" accept=".xls,.xlsx,.csv,.htm,.html" onchange="cpPlacasLer(this.files[0])">';
+  h += '<div id="cadPlacaPrev" style="margin-top:12px"></div>';
+  return h;
+}
+function cpPlacaConsulta(){
+  const p = cpNormPlaca($('cadPlacaBusca').value), box=$('cadPlacaRes');
+  if(p.length<7){ box.innerHTML=''; return; }
+  const r = PLACAS[state.empresa] && PLACAS[state.empresa].get(p);
+  box.innerHTML = !r ? '<span class="status-badge st-pend">Placa não encontrada</span>' :
+    '<div class="cp-li"><span>Associado</span><span>'+esc(r.associado||'—')+' (matr. '+esc(r.matricula||'—')+')</span></div>'+
+    '<div class="cp-li"><span>Voluntário</span><span>'+esc(r.voluntario||'—')+'</span></div>'+
+    '<div class="cp-li"><span>Cooperativa</span><span>'+esc(r.cooperativa||'—')+'</span></div>'+
+    (r.ativa?'':'<span class="status-badge st-pend">Inativa (não veio no último relatório)</span>');
+}
+/* Lê o relatório: o .xls do SGA é uma tabela HTML (Latin-1); .xlsx/.csv vão pela biblioteca XLSX. */
+async function cpPlacasLer(arq){
+  const prev = $('cadPlacaPrev'); CP_PLACAS_IMP = null;
+  if(!arq){ prev.innerHTML=''; return; }
+  prev.innerHTML = '<div class="cp-sub">Lendo '+esc(arq.name)+'…</div>';
+  try{
+    const buf = await arq.arrayBuffer();
+    let txt; try{ txt = new TextDecoder('utf-8',{fatal:true}).decode(buf); }catch(e){ txt = new TextDecoder('iso-8859-1').decode(buf); }
+    let linhas;
+    if(/^\s*</.test(txt)){
+      const doc = new DOMParser().parseFromString(txt,'text/html');
+      linhas = [...doc.querySelectorAll('tr')].map(tr=>[...tr.querySelectorAll('th,td')].map(c=>c.textContent.trim()));
+    } else {
+      const wb = XLSX.read(buf, {type:'array'});
+      linhas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:false, defval:''}).map(r=>r.map(c=>String(c).trim()));
+    }
+    const sem = v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
+    const hi = linhas.findIndex(r=>r.some(c=>sem(c)==='PLACA') && r.some(c=>sem(c)==='COOPERATIVA'));
+    if(hi<0) throw new Error('Não achei o cabeçalho com as colunas "Placa" e "Cooperativa".');
+    const cab = linhas[hi].map(sem), col = n=>cab.findIndex(c=>c===n || c.startsWith(n));
+    const ix = {placa:col('PLACA'), cooperativa:col('COOPERATIVA'), voluntario:col('VOLUNTARIO'), associado:col('NOME'), matricula:col('MATRICULA')};
+    const dados = linhas.slice(hi+1).filter(r=>r.length>=cab.length-1 && r.some(Boolean)).map(r=>({
+      placa:r[ix.placa]||'', cooperativa:ix.cooperativa>=0?r[ix.cooperativa]:'', voluntario:ix.voluntario>=0?r[ix.voluntario]:'',
+      associado:ix.associado>=0?r[ix.associado]:'', matricula:ix.matricula>=0?r[ix.matricula]:''}));
+    if(!dados.length) throw new Error('Nenhuma linha de dados encontrada.');
+    CP_PLACAS_IMP = {arquivo:arq.name, linhas:dados};
+    await cpPlacasPrevia();
+  }catch(e){ console.error(e); prev.innerHTML = '<div class="cp-alert">'+esc(e.message||String(e))+'</div>'; }
+}
+async function cpPlacasPrevia(){
+  const prev = $('cadPlacaPrev'), imp = CP_PLACAS_IMP; if(!imp) return;
+  const inativar = !!($('cadPlacaInat') && $('cadPlacaInat').checked);
+  const { data:r, error } = await sb.rpc('placas_importar', {p_empresa:EMPRESA_IDS[state.empresa], p_arquivo:imp.arquivo, p_linhas:imp.linhas, p_simular:true, p_inativar_ausentes:inativar});
+  if(error){ cpRpcErro(error); prev.innerHTML=''; return; }
+  const li=(k,v,cls)=>'<div class="cp-li"><span>'+k+'</span><span'+(cls?' class="'+cls+'"':'')+'>'+v+'</span></div>';
+  let h = '<div class="cp-sec">Prévia: '+esc(imp.arquivo)+' ('+r.linhas+' linhas)</div>';
+  h += li('Placas novas', r.novas) + li('Placas alteradas', r.alteradas) + li('Sem mudança', r.iguais);
+  h += li('Na base, mas não no arquivo', r.ausentes);
+  h += li('Cooperativas novas no cadastro', r.cooperativas_novas) + li('Voluntários novos no cadastro', r.voluntarios_novos);
+  if(r.sem_placa) h += li('Linhas sem placa (ficam de fora)', r.sem_placa, 'neg');
+  if(r.conflitantes) h += li('Placas repetidas com dados diferentes (ficam de fora)', r.conflitantes+': '+esc(r.amostra_conflitantes.join(', ')), 'neg');
+  if(r.formato_estranho) h += li('Placas fora do padrão (entram, confira)', esc(r.amostra_formato.join(', ')));
+  if(r.amostra_alteradas.length) h += '<div class="cp-sub" style="margin:8px 0 4px">Exemplos de alteração:</div>'+r.amostra_alteradas.slice(0,8).map(a=>
+    '<div class="cp-sub">'+esc(a.placa)+': '+esc([a.antes.associado,a.antes.voluntario,a.antes.cooperativa].join(' · '))+' → '+esc([a.depois.associado,a.depois.voluntario,a.depois.cooperativa].join(' · '))+'</div>').join('');
+  if(r.ausentes) h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:10px 0 0;cursor:pointer"><input type="checkbox" id="cadPlacaInat" '+(inativar?'checked ':'')+'onchange="cpPlacasPrevia()"> Inativar as '+r.ausentes+' placa(s) que não vieram neste relatório</label>';
+  h += '<div class="cp-inline" style="margin-top:12px"><button class="btn primary" id="cadPlacaOk" onclick="cpPlacasConfirmar()">'+icon('check',13)+' Confirmar importação</button></div>';
+  prev.innerHTML = h;
+}
+async function cpPlacasConfirmar(){
+  const imp = CP_PLACAS_IMP; if(!imp) return;
+  const btn = $('cadPlacaOk'); if(btn){ btn.disabled=true; btn.textContent='Importando…'; }
+  const inativar = !!($('cadPlacaInat') && $('cadPlacaInat').checked);
+  const { data:r, error } = await sb.rpc('placas_importar', {p_empresa:EMPRESA_IDS[state.empresa], p_arquivo:imp.arquivo, p_linhas:imp.linhas, p_simular:false, p_inativar_ausentes:inativar});
+  if(error){ cpRpcErro(error); if(btn){ btn.disabled=false; btn.textContent='Confirmar importação'; } return; }
+  CP_PLACAS_IMP = null;
+  toast('Base de placas atualizada: '+r.novas+' nova(s), '+r.alteradas+' alterada(s)');
+  await cpCarregarCoops(state.empresa, true);
+  cpCadastros('placa');
 }
 async function cpCadAdicionar(aba){
   const emp = state.empresa, eid = EMPRESA_IDS[emp];
