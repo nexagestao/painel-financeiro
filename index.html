@@ -6377,9 +6377,9 @@ function rpPrevisaoDiaria(ateDia){
     let d = rpDia(t.venc); if(d<hoje) d = hoje;                 // vencidos rolam para hoje
     const k = isoDate(d); if(!(k in idx)) return;
     const o = dias[idx[k]];
-    if(tipo==='p'){ o.sai += t.vprev; o.itensS.push(t); } else { o.ent += t.vprev; o.itensE.push(t); }
+    if(tipo==='p'){ o.sai += (t.saldo!=null ? t.saldo : t.vprev); o.itensS.push(t); } else { o.ent += t.vprev; o.itensE.push(t); }
   };
-  (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.uid && t.venc && t.venc>=rpCorte()).forEach(t=>lanc(t,'p'));
+  (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.status!=='Cancelado' && t.uid && t.venc && t.venc>=rpCorte()).forEach(t=>lanc(t,'p'));
   (RECEBER[emp]||[]).filter(t=>t.status!=='Recebido' && t.status!=='Cancelado' && t.venc && t.venc>=rpCorte()).forEach(t=>lanc(t,'r'));
   let s = ini;
   dias.forEach(o=>{ o.ini=s; s += o.ent - o.sai; o.fim=s; });
@@ -6393,7 +6393,7 @@ function rpDadosDia(){
   const bancos = rpSaldosBancos(emp);
   const pagosHoje = (PAGAR[emp]||[]).filter(t=>t.status==='Pago' && rpMesmoDia(t.pgto,hoje));
   const recHoje = (RECEBER[emp]||[]).filter(t=>t.status==='Recebido' && rpMesmoDia(t.rec,hoje));
-  const abertos = (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.uid && t.venc && t.venc>=rpCorte());
+  const abertos = (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.status!=='Cancelado' && t.uid && t.venc && t.venc>=rpCorte());
   const vencidos = abertos.filter(t=>t.venc && t.venc<hoje);
   const hojeVence = abertos.filter(t=>rpMesmoDia(t.venc,hoje));
   const prox7 = abertos.filter(t=>t.venc && t.venc>hoje && t.venc<=fim7).sort((a,b)=>a.venc-b.venc);
