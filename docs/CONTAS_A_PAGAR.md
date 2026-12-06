@@ -13,6 +13,7 @@ A DRE segue em **regime de caixa**.
 | Título do novo controle | `titulos_pagar.controle_pagamentos = true`. Status, valor pago, data de pagamento, juros, multa e desconto são **derivados** de `pagar_pagamentos` e não podem ser editados diretamente (trigger `titulo_pagar_protege`). |
 | Status | `Em aberto` → `Parcialmente pago` → `Pago`; ou `Cancelado`. "Vencido" é calculado na tela (vencimento < hoje e saldo > 0). |
 | Pagamento | Um título pode ter vários pagamentos (parciais). `valor_principal` é a parte da despesa quitada (inclui o desconto obtido). `valor_total` = principal + juros + multa − desconto = saída de caixa. |
+| Despesa paga | Vencimento e valor previsto ficam **travados** (no banco e na tela). Os dados cadastrais (descrição, fornecedor, categoria, departamento, placa, cooperativa, documentação, observação) continuam editáveis, inclusive de meses anteriores. |
 | Correção | Pagamento nunca é apagado: correção por **estorno** com motivo. Título nunca é apagado: **cancelamento** com motivo, só sem pagamentos ativos e fora de borderô. |
 | Duplicidade | Mesmo fornecedor + vencimento + valor gera aviso, e o lançamento só segue com confirmação. Pagamento repetido (duplo clique, rede) é bloqueado pela chave de idempotência. |
 | NF | "Aguardando NF" ou documento "Pendente" **pode ser pago**, mas fica sinalizado (alerta na lista, no detalhe e na baixa). |
@@ -41,6 +42,12 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 - **Fornecedor › Recebe por** (`fornecedores.recebe_por`): PIX exige a chave; Transferência exige banco, agência e conta; **Boleto não exige dados bancários**. Ao escolher um fornecedor que recebe por boleto, a forma de pagamento vem como Boleto.
 - **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
 - **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
+
+## Resumo da repetição e parcelas
+No detalhe de qualquer parcela de uma repetição aparece o bloco **Repetição · parcela N de M**:
+- **totais**: previsto, pago e em aberto; e as quantidades de parcelas pagas, pendentes e vencidas;
+- **lista de todas as parcelas** (número, vencimento, valor e situação), com filtro Todas / Pagas / Pendentes / Vencidas / Parciais e busca por número ou vencimento. Clicar numa parcela abre o detalhe dela, e o resumo e o filtro continuam lá.
+- **Ao salvar a edição**, você escolhe o alcance: **só nesta**, **nesta e nas próximas** (não pagas) ou **toda a série**. Toda a série inclui as parcelas anteriores e as próximas não pagas, e pede uma confirmação que mostra a lista das parcelas afetadas. Parcelas pagas, parciais ou canceladas nunca mudam em lote (`pagar_salvar`, escopo `serie`).
 
 ## Criar repetição a partir de um lançamento solto
 No detalhe de uma despesa sem repetição aparece o botão **"Criar repetição"** (função `pagar_criar_serie`).
@@ -111,6 +118,8 @@ Tela **Financeiro › Conciliação Bancária**, que só o administrador vê e s
 | `20261206_09_cap_centro_vira_departamento.sql` | Cada centro da planilha vira departamento e os títulos do Contas a Pagar passam a apontar para ele. |
 | `20261206_11_cap_documentos_drive.sql` | Documentos do Drive: tabela `pagar_documentos_drive`, leitura do nome do arquivo, vínculo automático e manual, sincronização por chave. Também a regra das contas coletivas em `pagar_campos_faltando`. |
 | `20261206_12_cap_base_placas.sql` | Base de placas do SGA (`placas`) e importação com prévia (`placas_importar`). |
+| `20261206_14_fase1_serie_escopo.sql` | `pagar_salvar` aceita o escopo `serie` (toda a série, só parcelas em aberto e sem pagamento). |
+| `20261206_13_fase0_seguranca_travas.sql` | Fase 0 da auditoria: contas bancárias, saldos e Contas a Receber só o administrador grava; borderô só Administrador e Financeiro (`pode_operar_bordero`); `sync_log` só o administrador lê; `search_path` fixo nas funções do Drive; trigger `titulos_pagar_trava_pago` (despesa paga não muda vencimento nem valor). |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.

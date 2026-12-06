@@ -3297,7 +3297,8 @@ function cpDadosPagamentoHtml(t){
   h += cpLiCopiar('Favorecido', t.forn);
   if(f) h += cpLiCopiar('CPF / CNPJ', f.documento);
   if(f && f.recebe_por) h += '<div class="cp-li"><span>Recebe por</span><span>'+esc(f.recebe_por)+(f.recebe_por!=='Boleto'?(f.hinova_cadastrado?' · <span class="status-badge st-pago">cadastrado na Hinova</span>':' · <span class="status-badge st-aberto">não cadastrado na Hinova</span>'):'')+'</span></div>';
-  if(f) h += cpLiCopiar('Chave PIX'+(f.pix_tipo?' ('+esc(f.pix_tipo)+')':''), f.pix_chave);
+  if(f && f.pix_chave) h += cpLiCopiar('Chave PIX'+(f.pix_tipo?' ('+esc(f.pix_tipo)+')':''), f.pix_chave);
+  else if(!f || f.recebe_por!=='Boleto') h += '<div class="cp-li"><span>Chave PIX</span><span><span class="status-badge st-pend">não cadastrada</span> <span class="cp-sub">complete no cadastro do fornecedor (Editar)</span></span></div>';
   if(f && f.banco) h += cpLiCopiar('Banco', f.banco);
   if(f && f.agencia) h += cpLiCopiar('Agência', f.agencia);
   if(f && f.conta) h += cpLiCopiar('Conta', f.conta);
@@ -3351,7 +3352,7 @@ function cpDetalhe(uid){
       x.rateio.map(z=>'<tr><td>'+esc(z.cooperativa)+'</td><td class="num">'+fmtPct(z.pct)+'</td><td class="num">'+cpMoney(t.vprev*Number(z.pct)/100)+'</td></tr>').join('')+'</tbody></table>';
   }
   if(x.responsavel) h+=li('Responsável', esc(x.responsavel));
-  if(x.parcela_num) h+=li('Parcela', x.parcela_num+(x.parcela_total?'/'+x.parcela_total:'')+(x.serie_id?' (recorrente)':''));
+  if(x.parcela_num && !x.serie_id) h+=li('Parcela', x.parcela_num+(x.parcela_total?'/'+x.parcela_total:''));
   if(t.banco) h+=li('Forma prevista', esc(t.banco));
   h += li('Valor da despesa', cpMoney(t.vprev));
   h += li('Quitado', cpMoney(t.principal)) + li('Saldo em aberto', '<b>'+cpMoney(t.saldo)+'</b>');
@@ -3378,6 +3379,7 @@ function cpDetalhe(uid){
     });
     h+='</tbody></table>';
   }
+  if(x.serie_id) h += cpSerieResumoHtml(t);
   h += '<div class="cp-sec">Histórico</div><div id="cpHist" class="cp-vazio"><button class="btn sm ghost" onclick="cpHistorico(\''+t.uid+'\')">Ver alterações</button></div>';
   h += '</div><div class="drawer-foot">';
   if(op){
@@ -3388,6 +3390,59 @@ function cpDetalhe(uid){
   } else h+='<button class="btn" onclick="closeDrawer()">Fechar</button>';
   h += '</div>';
   openDrawer(h);
+}
+/* ---------- Resumo da repetição: totais + todas as parcelas, clicáveis ---------- */
+const CP_SER_FIL = {f:'todas', q:''};
+function cpParcelasDaSerie(serieId){
+  return (PAGAR[state.empresa]||[]).filter(o=>o.ctrl && o.x.serie_id===serieId)
+    .sort((a,b)=>(a.x.parcela_num||0)-(b.x.parcela_num||0) || a.venc-b.venc);
+}
+function cpSitParcela(o){
+  const st = titStatus(o,true);
+  return st==='Parcial' ? (o.venc && o.venc<rpDia(hojeReal()) ? 'Vencido' : 'Parcial') : st;
+}
+function cpSerieResumoHtml(t){
+  const ps = cpParcelasDaSerie(t.x.serie_id), vivas = ps.filter(o=>o.status!=='Cancelado');
+  const sit = ps.map(cpSitParcela);
+  const n = k=>sit.filter(s=>s===k).length;
+  const soma = f=>vivas.reduce((a,o)=>a+(Number(f(o))||0),0);
+  const pagoTot = soma(o=>o.principal), abertoTot = soma(o=>o.saldo);
+  const card=(k,v,cls)=>'<div style="flex:1;min-width:110px;padding:8px 10px;border:1px solid var(--border);border-radius:9px"><div class="cp-sub">'+k+'</div><div style="font-weight:650;font-size:14px" class="'+(cls||'')+'">'+v+'</div></div>';
+  let h = '<div class="cp-sec">Repetição · parcela '+(t.x.parcela_num||'?')+' de '+ps.length+'</div>';
+  h += '<div class="cp-sub" style="margin-bottom:8px">'+esc(t.forn)+(t.desc&&t.desc!==t.forn?' · '+esc(t.desc):'')+'</div>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">'+
+       card('Total previsto', cpMoney(soma(o=>o.vprev)))+card('Pago', cpMoney(pagoTot), 'pos')+card('Em aberto', cpMoney(abertoTot))+'</div>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">'+
+       card('Parcelas', ps.length)+card('Pagas', n('Pago'))+card('Pendentes', n('Em aberto')+n('Parcial'))+card('Vencidas', n('Vencido'), n('Vencido')?'neg':'')+'</div>';
+  const fil=[['todas','Todas'],['Pago','Pagas'],['pend','Pendentes'],['Vencido','Vencidas'],['Parcial','Parciais']];
+  h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><div class="seg" id="cpSerFil">'+fil.map(([k,l])=>
+       '<button type="button" class="'+(CP_SER_FIL.f===k?'on':'')+'" onclick="CP_SER_FIL.f=\''+k+'\';cpSerieLista(\''+t.uid+'\')">'+l+'</button>').join('')+'</div>'+
+       '<input type="text" id="cpSerBusca" placeholder="Nº ou vencimento (ex.: 5 ou 10/03)" value="'+esc(CP_SER_FIL.q).replace(/"/g,'&quot;')+'" oninput="CP_SER_FIL.q=this.value;cpSerieLista(\''+t.uid+'\')" style="flex:1;min-width:150px;padding:5px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:inherit;font:inherit;font-size:12.5px"></div>';
+  h += '<div id="cpSerieLista">'+cpSerieListaHtml(t)+'</div>';
+  h += '<div class="cp-sub" style="margin-top:4px">Clique numa parcela para abrir. Ao editar, você escolhe: só ela, ela e as próximas, ou toda a série (parcelas pagas nunca mudam em lote).</div>';
+  return h;
+}
+function cpSerieListaHtml(t){
+  const ps = cpParcelasDaSerie(t.x.serie_id), q = CP_SER_FIL.q.trim(), f = CP_SER_FIL.f;
+  const lin = ps.filter(o=>{
+    const s = cpSitParcela(o);
+    if(f==='pend' && !(s==='Em aberto'||s==='Parcial')) return false;
+    if(f!=='todas' && f!=='pend' && s!==f) return false;
+    if(q){ const dt=o.venc?o.venc.toLocaleDateString('pt-BR'):''; if(!(String(o.x.parcela_num||'')===q.replace(/\D/g,'') && /^\d+$/.test(q)) && !dt.includes(q)) return false; }
+    return true;
+  });
+  if(!lin.length) return '<div class="cp-vazio">Nenhuma parcela com esse filtro.</div>';
+  return '<table class="tbl cp-pg"><thead><tr><th>Parcela</th><th>Vencimento</th><th class="num">Valor</th><th>Situação</th></tr></thead><tbody>'+lin.map(o=>{
+    const s = cpSitParcela(o), eu = o.uid===t.uid;
+    return '<tr class="hoverable"'+(eu?' style="background:var(--accent-soft)"':' onclick="cpDetalhe(\''+o.uid+'\')" style="cursor:pointer"')+'><td>'+(o.x.parcela_num||'?')+'/'+ps.length+(eu?' <span class="cp-sub">(esta)</span>':'')+'</td>'+
+      '<td>'+fdate(o.venc)+'</td><td class="num">'+cpMoney(o.vprev)+(s==='Parcial'?'<div class="cp-sub">falta '+cpMoney(o.saldo)+'</div>':'')+'</td>'+
+      '<td><span class="status-badge '+stClass(s)+'">'+s+'</span></td></tr>';
+  }).join('')+'</tbody></table>';
+}
+function cpSerieLista(uid){
+  const t = cpByUid(uid), el = $('cpSerieLista'); if(!t || !el) return;
+  el.innerHTML = cpSerieListaHtml(t);
+  document.querySelectorAll('#cpSerFil button').forEach((b,i)=>b.classList.toggle('on', ['todas','Pago','pend','Vencido','Parcial'][i]===CP_SER_FIL.f));
 }
 async function cpHistorico(uid){
   const el = $('cpHist'); if(!el) return;
@@ -3437,7 +3492,11 @@ async function cpForm(uid){
   h += '<div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(d=>opt(d.id,d.nome,x.departamento_id||'')).join('')+'</select>'+
        '<button class="btn sm ghost" type="button" onclick="cpNovoDepto()">'+icon('plus',12)+' Novo</button></div></div>';
   h += f2(fld('cpComp','Competência', comp, 'month'), fld('cpEmis','Emissão', x.emissao||'', 'date'));
-  h += f2(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date'), fld('cpValor','Valor (R$) *', t?String(t.vprev.toFixed(2)).replace('.',','):''));
+  // despesa paga: vencimento e valor travados (o banco também bloqueia). Correção: estorno + novo pagamento.
+  const travaPago = !!(t && t.status==='Pago');
+  const trv = html=>travaPago ? html.replace('<input ','<input disabled title="Despesa paga: para corrigir, estorne o pagamento" ') : html;
+  h += f2(trv(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date')), trv(fld('cpValor','Valor (R$) *', t?String(t.vprev.toFixed(2)).replace('.',','):'')));
+  if(travaPago) h += '<div class="cp-sub" style="margin:-4px 0 10px">Despesa paga: vencimento e valor ficam travados. Os demais dados podem ser corrigidos. Para mudar valor ou data, estorne o pagamento e registre de novo.</div>';
   if(t && t.principal>0) h+='<div class="cp-sub" style="margin:-6px 0 12px">Já quitado: '+cpMoney(t.principal)+' — o valor não pode ficar abaixo disso.</div>';
   h += f2(fld('cpNF','Nota fiscal', x.nota_fiscal||''), '<div class="field"><label>Documento fiscal</label><select id="cpDocSit">'+CP_DOCSIT.map(o=>opt(o,o,x.doc_situacao||'Pendente')).join('')+'</select></div>');
   h += f2('<div class="field"><label>Etapa</label><select id="cpEtapa"><option value="">—</option>'+CP_ETAPAS.map(o=>opt(o,o,x.etapa||'')).join('')+'</select></div>',
@@ -3935,16 +3994,39 @@ function cpProximasDaSerie(t){
   return (PAGAR[state.empresa]||[]).filter(o=>o.ctrl && o.x.serie_id===t.x.serie_id && (o.x.parcela_num||0)>(t.x.parcela_num||0) &&
     o.status==='Em aberto' && !(o.pagamentos||[]).some(g=>!g.estornado));
 }
+/* Todas as outras parcelas da série que podem ser alteradas em lote (em aberto e sem pagamento). */
+function cpEditaveisDaSerie(t){
+  if(!t || !t.ctrl || !t.x.serie_id) return [];
+  return cpParcelasDaSerie(t.x.serie_id).filter(o=>o.uid!==t.uid && o.status==='Em aberto' && !(o.pagamentos||[]).some(g=>!g.estornado));
+}
 function cpPerguntarEscopo(t, n){
+  const todas = cpEditaveisDaSerie(t), total = cpParcelasDaSerie(t.x.serie_id).length;
+  const fora = total - 1 - todas.length;
   return new Promise(resolve=>{
-    openModal('<div class="modal-head"><div class="drawer-title">Despesa recorrente</div></div><div class="modal-body">'+
-      '<p style="font-size:13px;color:var(--text2);line-height:1.5">Esta despesa se repete. Quer aplicar a alteração também nas <b>'+n+'</b> próxima(s) parcela(s) de '+esc(t.forn)+' ainda não paga(s)?</p>'+
-      '<p class="cp-sub" style="margin-top:8px">Nas próximas, o vencimento anda o mesmo número de dias; NF, documento e anexo de cada parcela não mudam.</p></div>'+
+    openModal('<div class="modal-head"><div class="drawer-title">Parcela '+(t.x.parcela_num||'?')+' de '+total+' · onde aplicar?</div></div><div class="modal-body">'+
+      '<p style="font-size:13px;color:var(--text2);line-height:1.5">Esta despesa se repete. Escolha o alcance da alteração:</p>'+
+      '<ul style="font-size:13px;line-height:1.7;margin:6px 0 0 18px"><li><b>Só nesta</b>: altera apenas a parcela '+(t.x.parcela_num||'?')+'.</li>'+
+      (n?'<li><b>Nesta e nas próximas</b>: mais '+n+' parcela(s) seguinte(s) ainda não paga(s).</li>':'')+
+      (todas.length?'<li><b>Toda a série</b>: esta e mais '+todas.length+' parcela(s) não paga(s), anteriores e próximas.</li>':'')+'</ul>'+
+      (fora?'<p class="cp-sub" style="margin-top:8px">'+fora+' parcela(s) paga(s), parcial(is) ou cancelada(s) nunca mudam em lote.</p>':'')+
+      '<p class="cp-sub" style="margin-top:6px">Nas outras parcelas, o vencimento anda o mesmo número de dias; NF, documento e anexo de cada uma não mudam.</p></div>'+
       '<div class="modal-foot" style="flex-wrap:wrap"><button class="btn sm ghost" id="cpEscX">Cancelar</button><div style="flex:1"></div>'+
-      '<button class="btn sm" id="cpEscEsta">Só nesta</button><button class="btn sm primary" id="cpEscSeg">Nesta e nas próximas</button></div>');
+      '<button class="btn sm" id="cpEscEsta">Só nesta</button>'+(n?'<button class="btn sm" id="cpEscSeg">Nesta e nas próximas</button>':'')+
+      (todas.length?'<button class="btn sm primary" id="cpEscSerie">Toda a série</button>':'')+'</div>');
     $('cpEscX').onclick=()=>{ closeModal(); resolve(null); };
     $('cpEscEsta').onclick=()=>{ closeModal(); resolve('esta'); };
-    $('cpEscSeg').onclick=()=>{ closeModal(); resolve('seguintes'); };
+    if($('cpEscSeg')) $('cpEscSeg').onclick=()=>{ closeModal(); resolve('seguintes'); };
+    if($('cpEscSerie')) $('cpEscSerie').onclick=()=>{
+      // confirmação explícita, com a lista do que será alterado
+      const lista = [t].concat(todas).sort((a,b)=>(a.x.parcela_num||0)-(b.x.parcela_num||0));
+      openModal('<div class="modal-head"><div class="drawer-title">Alterar toda a série?</div></div><div class="modal-body">'+
+        '<p style="font-size:13px;line-height:1.5">Serão alteradas <b>'+lista.length+'</b> parcela(s):</p>'+
+        '<div style="max-height:220px;overflow:auto;margin:6px 0"><table class="tbl cp-pg"><tbody>'+lista.map(o=>'<tr><td>'+(o.x.parcela_num||'?')+'/'+total+'</td><td>'+fdate(o.venc)+'</td><td class="num">'+cpMoney(o.vprev)+'</td></tr>').join('')+'</tbody></table></div>'+
+        (fora?'<p class="cp-sub">Ficam de fora '+fora+' parcela(s) paga(s), parcial(is) ou cancelada(s).</p>':'')+'</div>'+
+        '<div class="modal-foot"><button class="btn sm ghost" id="cpEscX2">Voltar</button><div style="flex:1"></div><button class="btn sm primary" id="cpEscOk">Confirmar: toda a série</button></div>');
+      $('cpEscX2').onclick=()=>{ closeModal(); resolve(null); };
+      $('cpEscOk').onclick=()=>{ closeModal(); resolve('serie'); };
+    };
   });
 }
 async function cpSalvar(uid, confirmarDup, escopoEscolhido){
@@ -3972,7 +4054,7 @@ async function cpSalvar(uid, confirmarDup, escopoEscolhido){
     rateio:rat, anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
   if(uid && !escopoEscolhido){
     const t0 = cpByUid(uid), prox = cpProximasDaSerie(t0);
-    if(prox.length){
+    if(prox.length || cpEditaveisDaSerie(t0).length){
       const esc0 = await cpPerguntarEscopo(t0, prox.length);
       if(!esc0) return;
       return cpSalvar(uid, confirmarDup, esc0);
