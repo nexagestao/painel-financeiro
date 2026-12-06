@@ -1338,7 +1338,7 @@ function go(view){
    Itaú/Asaas). Entradas são só conferidas
    (o Contas a Receber continua na planilha). */
 const CONC = {};          // CONC[emp] = {linhas:[], imps:[]}
-state.conc = state.conc || {modo:'pagamentos', status:'pendente', conta:'', busca:''};
+state.conc = state.conc || {modo:'pagamentos', status:'pendente', conta:'', busca:'', filtro:'resolver'};
 async function concCarregar(emp){
   const id = EMPRESA_IDS[emp];
   const [l, i] = await Promise.all([
@@ -1527,7 +1527,7 @@ async function extLerArquivo(file){
 
 
 /* ---------- vínculos com despesas antigas, transferências, estornos e aplicações (grupos) ---------- */
-const CONC_VINC_LBL = {pagamento:'Despesa antiga', transferencia:'Transferência entre contas', estorno:'Envio devolvido (estorno)', aplicacao:'Aplicação / resgate'};
+const CONC_VINC_LBL = {pagamento:'Despesa antiga', transferencia:'Transferência entre contas', estorno:'Envio devolvido (estorno)', aplicacao:'Aplicação / resgate', recebimento:'Entradas do dia (soma)'};
 const CONC_PROPRIA = /AGIBENS|42\.?037\.?228/i;
 function concLegados(){   // despesas antigas pagas (ex.: relatório MGF) ainda sem vínculo com o extrato
   return (PAGAR[state.empresa]||[]).filter(t=>t.lx && t.status==='Pago' && !t.lx.conc_grupo && t.pgto && Number(t.vpago)>0);
@@ -1845,6 +1845,46 @@ function concVinculoTxt(l){
   const pg = concPgtos().filter(g=>g.extrato_id===l.id);
   return pg.map(g=>{ const t=concTitulo(g.titulo_id); return esc(t?t.forn:'—'); }).join(', ');
 }
+/* Conciliação (tela simplificada): escolhe a conta e o mês; a lista vem agrupada por dia.
+   Em cada dia: entradas somadas (um clique confere o dia — vínculo "recebimento"), sugestões
+   prontas (tarifas somadas, despesas, transferências, estornos) e as saídas que sobram, uma a uma.
+   O banco valida cada vínculo (conc_vincular_grupos); nada muda data ou valor das despesas. */
+const CONC_FILTROS = [['resolver','A resolver'],['resolvidos','Resolvidos'],['ignorados','Sem vínculo / conferidos'],['todos','Tudo'],['pagamentos','Pagamentos do CAP sem extrato']];
+function concPeriodoIso(){ const ms = MSEL().slice().sort((a,b)=>a-b); return {ini:concIso(new Date(ANO, ms[0], 1)), fim:concIso(new Date(ANO, ms[ms.length-1]+1, 0)), ms}; }
+function concMgfRecDia(iso){ return (RECEBER[state.empresa]||[]).filter(t=>t.origem==='mgf' && t.status!=='Cancelado' && t.rec && concIso(t.rec)===iso).reduce((s,t)=>s+(Number(t.vrec)||0),0); }
+function concPlano(conta){   // sugestões do período para a conta escolhida, por dia
+  const C = CONC[state.empresa], P = concPeriodoIso();
+  const noPer = l=>l.data>=P.ini && l.data<=P.fim;
+  const byId = {}; C.linhas.forEach(l=>byId[l.id]=l);
+  const sug = concSugerir().filter(g=>g.linhas.some(id=>byId[id] && byId[id].conta_bancaria_id===conta && noPer(byId[id])));
+  const usadas = new Set(sug.flatMap(g=>g.linhas));
+  const ent = {};   // entradas pendentes que sobram, por dia
+  C.linhas.filter(l=>l.conta_bancaria_id===conta && noPer(l) && l.status==='pendente' && !l.grupo && l.valor>0 && !usadas.has(l.id))
+    .forEach(l=>{ (ent[l.data]=ent[l.data]||[]).push(l); });
+  const receb = Object.entries(ent).map(([d,ls])=>({vinculo:'recebimento', linhas:ls.map(l=>l.id), titulos:[], valor:ls.reduce((s,l)=>s+Number(l.valor),0), dia:d}));
+  return {sug, receb, byId, usadas};
+}
+function concAceitar(grupos, rotulo){
+  if(!grupos.length) return toast('Nada a aceitar');
+  const n = grupos.reduce((s,g)=>s+g.linhas.length,0);
+  confirmDialog({title:rotulo||'Aceitar sugestões', danger:false, confirmLabel:'Aceitar',
+    msg:grupos.length+' vínculo(s), '+n+' linha(s) do extrato. O banco confere cada um antes de gravar; datas e valores das despesas não mudam.',
+    onConfirm: async ()=>{
+      const { data, error } = await sb.rpc('conc_vincular_grupos', {p_empresa:EMPRESA_IDS[state.empresa], p_grupos:grupos.map(g=>({vinculo:g.vinculo, linhas:g.linhas, titulos:g.titulos||[]})), p_auto:true});
+      if(error){ cpRpcErro(error); throw error; }
+      toast(data.criados+' vínculo(s) gravado(s)'+(data.recusados.length?' · '+data.recusados.length+' recusado(s): '+data.recusados[0].motivo:''));
+      await concAtualizar(); }});
+}
+function concAceitarDia(dia){ const P = concPlano(state.conc.contaF); concAceitar(P.sug.filter(g=>g.linhas.some(id=>P.byId[id].data===dia && P.byId[id].conta_bancaria_id===state.conc.contaF)).concat(P.receb.filter(g=>g.dia===dia)), 'Aceitar o dia '+concDataBR(dia)); }
+function concAceitarTudo(){ const P = concPlano(state.conc.contaF); concAceitar(P.sug.concat(P.receb), 'Aceitar todas as sugestões'); }
+function concAceitarGrupo(i){ const P = concPlano(state.conc.contaF); const g = P.sug[i]; if(g) concAceitar([g], 'Aceitar sugestão'); }
+function concAceitarEntradas(dia){ const P = concPlano(state.conc.contaF); concAceitar(P.receb.filter(g=>g.dia===dia), 'Conferir entradas de '+concDataBR(dia)); }
+function concSugTxt(g, byId){
+  if(g.vinculo==='pagamento'){ const ts = (g.titulos||[]).map(concTitulo).filter(Boolean);
+    const tar = g.linhas.length>1; return (tar?g.linhas.length+' tarifas somadas → ':'')+(ts.map(t=>esc(t.forn)).join(' + ')||'despesa')+(ts.length===1&&ts[0].pgto?' <small>(pago em '+ts[0].pgto.toLocaleDateString('pt-BR')+')</small>':''); }
+  if(g.vinculo==='transferencia'){ const o = g.linhas.map(id=>byId[id]).find(l=>l && l.conta_bancaria_id!==state.conc.contaF); return 'Transferência '+(o?(o.valor>0?'para ':'de ')+esc(concContaNome(o.conta_bancaria_id)):'entre contas'); }
+  return CONC_VINC_LBL[g.vinculo]||g.vinculo;
+}
 function renderConciliacao(){
   const emp = state.empresa;
   if(emp!=='AGIBENS' || !EMPRESA_IDS[emp]){
@@ -1856,43 +1896,92 @@ function renderConciliacao(){
       $('content').innerHTML = pageHead('Conciliação bancária','')+'<div class="card"><div class="empty"><div class="t1">Falha ao carregar a conciliação</div><div class="t2">'+esc(err.message||err)+'</div></div></div>'; });
     return;
   }
-  const C = CONC[emp], f = state.conc, ms = MSEL();
-  const doPeriodo = C.linhas.filter(l=>{ const d=parseYMD(l.data); return d && d.getFullYear()===2026 && ms.includes(d.getMonth()) && (!f.conta || l.conta_bancaria_id===f.conta); });
-  const pend = doPeriodo.filter(l=>l.status==='pendente'), pendS = pend.filter(l=>l.valor<0);
-  const conc = doPeriodo.filter(l=>l.status==='conciliado');
-  const linhas = concFiltrar(C.linhas);
-  let h = pageHead('Conciliação bancária', 'Pagamentos do Contas a Pagar conferidos com o banco',
-    cpPodeOperar() ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '');
-  const tab=(m,l)=>'<button class="btn sm'+(f.modo===m?' primary':'')+'" onclick="state.conc.modo=\''+m+'\';CONC_PSEL={};render()">'+l+'</button>';
-  h += '<div style="display:flex;gap:6px;margin-bottom:14px">'+tab('pagamentos','Pagamentos do CAP')+tab('extrato','Extrato importado')+tab('fechamento','Fechamento diário')+'</div>';
-  if(f.modo==='pagamentos'){ $('content').innerHTML = h + concPagamentosHtml(); return; }
-  if(f.modo==='fechamento'){ $('content').innerHTML = h + concFechamentoHtml(); return; }
-  h += '<div class="kpi-grid">'+
-    kpi('Lançamentos no período', String(doPeriodo.length), null, esc(state.periodoLabel))+
-    kpi('Conciliados', String(conc.length), null, doPeriodo.length ? Math.round(conc.length*100/doPeriodo.length)+'% do extrato' : '—', 'pos')+
-    kpi('Saídas pendentes', String(pendS.length), null, cpMoney(-pendS.reduce((s,l)=>s+Number(l.valor),0)), pendS.length?'neg':'')+
-    kpi('Entradas a conferir', String(pend.filter(l=>l.valor>0).length), null, 'Contas a Receber segue na planilha')+'</div>';
-  // última importação por conta
-  const ult = {}; C.imps.forEach(i=>{ if(!ult[i.conta_bancaria_id]) ult[i.conta_bancaria_id]=i; });
-  h += '<div class="card" style="margin-bottom:14px"><div class="card-body" style="display:flex;flex-wrap:wrap;gap:8px 22px;font-size:12.5px;color:var(--text2)">'+
-    concContas().map(c=>{ const i=ult[c.id]; return '<span><b style="color:var(--text)">'+esc(concContaNome(c.id))+'</b>: '+
-      (i ? 'importado em '+new Date(i.created_at).toLocaleDateString('pt-BR')+(i.saldo_final!=null?' · saldo do extrato '+cpMoney(i.saldo_final)+(i.data_saldo?' em '+concDataBR(i.data_saldo):''):'') : 'nenhum extrato importado')+'</span>'; }).join('')+
-    '</div></div>';
-  const opt=(v,l,cur)=>'<option value="'+v+'"'+(cur===v?' selected':'')+'>'+l+'</option>';
-  h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">'+
-    '<select class="select" onchange="state.conc.status=this.value;render()">'+opt('pendente','Pendentes',f.status)+opt('saidas','Só saídas',f.status)+opt('conciliado','Conciliados',f.status)+opt('ignorado','Sem vínculo / conferidos',f.status)+opt('todos','Todos',f.status)+'</select>'+
-    '<select class="select" onchange="state.conc.conta=this.value;render()">'+opt('','Todas as contas',f.conta)+concContas().map(c=>opt(c.id,esc(concContaNome(c.id)),f.conta)).join('')+'</select>'+
-    '<input class="select" style="min-width:200px" placeholder="Buscar histórico ou valor…" value="'+esc(f.busca||'')+'" onchange="state.conc.busca=this.value;render()">'+
-    '<div style="flex:1"></div>'+(cpPodeOperar()&&pend.length?'<button class="btn sm" onclick="concAuto()">Casar automaticamente</button>':'')+'<span style="font-size:12px;color:var(--text2)">'+linhas.length+' linha(s)</span></div>';
-  if(!C.linhas.length){
-    h += '<div class="card"><div class="empty"><div class="t1">Nenhum extrato importado ainda</div><div class="t2">Use "Importar extrato" com o OFX, o Excel da Hinova Pay ou o PDF do Itaú/Asaas.</div></div></div>';
-  } else {
-    h += tbl([['Data'],['Conta'],['Histórico'],['Valor',1],['Situação'],['Vínculo']],
-      linhas.map(l=>'<tr class="hoverable" onclick="concDetalhe(\''+l.id+'\')"><td>'+concDataBR(l.data)+'</td><td style="white-space:nowrap">'+esc(concContaNome(l.conta_bancaria_id))+'</td>'+
-        '<td style="white-space:normal">'+esc(l.historico||'')+'</td><td class="num" style="color:'+(l.valor<0?'var(--neg)':'var(--pos)')+'">'+cpMoney(l.valor)+'</td>'+
-        '<td><span class="status-badge '+concStatusCls(l)+'">'+concStatusLbl(l)+'</span></td><td style="color:var(--text2);font-size:12.5px">'+concVinculoTxt(l)+'</td></tr>').join('') ||
-        '<tr><td colspan="6" style="text-align:center;color:var(--text2);padding:24px">Nada neste filtro.</td></tr>');
+  const C = CONC[emp], f = state.conc, P0 = concPeriodoIso(), op = cpPodeOperar();
+  if(!f.filtro) f.filtro = 'resolver';
+  const contas = concContas();
+  if(!f.contaF || !contas.some(c=>c.id===f.contaF)){
+    const comPend = contas.find(c=>C.linhas.some(l=>l.conta_bancaria_id===c.id && l.status==='pendente' && l.data>=P0.ini && l.data<=P0.fim));
+    f.contaF = (comPend||contas[0]||{}).id;
   }
+  let h = pageHead('Conciliação bancária', 'Extrato do banco conferido com o painel, dia a dia',
+    op ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '');
+  // 1. faixa das contas
+  const mesNome = m=>['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][m];
+  h += '<div class="conc-contas">'+contas.map(c=>{
+    const ls = C.linhas.filter(l=>l.conta_bancaria_id===c.id && l.data>=P0.ini && l.data<=P0.fim);
+    const pend = ls.filter(l=>l.status==='pendente').length, pct = ls.length ? Math.round((ls.length-pend)*100/ls.length) : 0;
+    const ultima = C.linhas.filter(l=>l.conta_bancaria_id===c.id).reduce((m,l)=>l.data>m?l.data:m,'');
+    const falta = P0.ms.filter(m=>new Date(ANO,m,1) <= hojeReal() && !C.linhas.some(l=>l.conta_bancaria_id===c.id && parseYMD(l.data).getMonth()===m && parseYMD(l.data).getFullYear()===ANO) && concIso(new Date(ANO,m,1))>='2026-08-01');
+    return '<button class="conc-conta'+(c.id===f.contaF?' on':'')+'" onclick="state.conc.contaF=\''+c.id+'\';CONC_DIAS=null;render()">'+
+      '<div class="cc-nome">'+esc(concContaNome(c.id))+'</div>'+
+      '<div class="cc-bar"><i style="width:'+pct+'%"></i></div>'+
+      '<div class="cc-info">'+(ls.length ? pct+'% resolvido · <b>'+pend+'</b> a resolver' : 'sem lançamentos no período')+'</div>'+
+      '<div class="cc-info">'+(ultima ? 'extrato até '+concDataBR(ultima) : 'nenhum extrato importado')+'</div>'+
+      (falta.length ? '<div class="cc-falta">'+icon('alert',12)+' falta extrato: '+falta.map(mesNome).join(', ')+'</div>' : '')+'</button>'; }).join('')+'</div>';
+  if(!f.contaF){ $('content').innerHTML = h + '<div class="card"><div class="empty"><div class="t1">Cadastre uma conta bancária</div></div></div>'; return; }
+  // 2. barra de filtros
+  const P = concPlano(f.contaF);
+  const nSug = P.sug.length + P.receb.length;
+  h += '<div class="tit-bar" style="margin-top:4px"><div class="seg">'+CONC_FILTROS.map(x=>'<button class="'+(f.filtro===x[0]?'on':'')+'" onclick="state.conc.filtro=\''+x[0]+'\';render()">'+x[1]+'</button>').join('')+'</div>'+
+    '<input class="tit-busca" placeholder="Buscar histórico ou valor…" value="'+esc(f.busca||'')+'" onchange="state.conc.busca=this.value;render()">'+
+    '<div style="margin-left:auto;display:flex;gap:8px">'+(op && nSug && f.filtro==='resolver' ? '<button class="btn sm primary" onclick="concAceitarTudo()">'+icon('check',13)+' Aceitar todas as sugestões ('+nSug+')</button>' : '')+'</div></div>';
+  if(f.filtro==='pagamentos'){ const contaAnt = f.conta; f.conta = f.contaF; const x = concPagamentosHtml(); f.conta = contaAnt; $('content').innerHTML = h + x; return; }
+  // 3. fechamento: situação de cada dia (conc_dias)
+  const kDias = f.contaF+'|'+P0.ini+'|'+P0.fim;
+  if((!CONC_DIAS || CONC_DIAS.conta!==f.contaF || CONC_DIAS.ini!==P0.ini || CONC_DIAS.fim!==P0.fim) && window._concDiasK!==kDias){ window._concDiasK = kDias; concDiasCarregar().finally(()=>{ window._concDiasK = null; }); }
+  const diasInfo = {}; ((CONC_DIAS && CONC_DIAS.conta===f.contaF && Array.isArray(CONC_DIAS.dias)) ? CONC_DIAS.dias : []).forEach(d=>diasInfo[d.data]=d);
+  const D = Object.values(diasInfo), fech = D.filter(d=>d.fechado).length, dif = D.filter(d=>d.diferenca!=null && Math.abs(d.diferenca)>0.005);
+  if(D.length) h += '<div class="conc-fech">'+icon('calendar',14)+' <b>'+fech+'</b> de '+D.length+' dia(s) fechado(s)'+
+    (dif.length ? ' · <span style="color:var(--neg)">'+dif.length+' com diferença (primeiro: '+concDataBR(dif[0].data)+')</span>' : ' · saldo bate com o banco')+
+    (op && fech<D.length ? ' <button class="btn sm" style="margin-left:8px" onclick="concFecharAte()">Fechar dias sem diferença</button>' : '')+'</div>';
+  // 4. dias
+  const b = (f.busca||'').trim().toLowerCase();
+  const casa = l=>!b || (l.historico||'').toLowerCase().includes(b) || String(Math.abs(l.valor)).includes(b.replace(',','.'));
+  const linhas = C.linhas.filter(l=>l.conta_bancaria_id===f.contaF && l.data>=P0.ini && l.data<=P0.fim && casa(l));
+  const porDia = {}; linhas.forEach(l=>{ (porDia[l.data]=porDia[l.data]||[]).push(l); });
+  const dias = Object.keys(porDia).sort();
+  const sugIdx = new Map(P.sug.map((g,i)=>[g,i]));
+  let algum = false;
+  dias.forEach(dia=>{
+    const ls = porDia[dia];
+    const pend = ls.filter(l=>l.status==='pendente');
+    const mostra = f.filtro==='resolver' ? pend : f.filtro==='resolvidos' ? ls.filter(l=>l.status==='conciliado') : f.filtro==='ignorados' ? ls.filter(l=>l.status==='ignorado') : ls;
+    if(!mostra.length) return;
+    algum = true;
+    const di = diasInfo[dia], ent = ls.filter(l=>l.valor>0).reduce((s,l)=>s+Number(l.valor),0), sai = ls.filter(l=>l.valor<0).reduce((s,l)=>s+Number(l.valor),0);
+    const temDif = di && di.diferenca!=null && Math.abs(di.diferenca)>0.005;
+    const badge = !di ? '' : di.fechado ? '<span class="status-badge st-pago">Dia fechado</span>' : temDif ? '<span class="status-badge st-vencido">Diferença '+cpMoney(di.diferenca)+'</span>' : pend.length ? '<span class="status-badge st-aberto">'+pend.length+' a resolver</span>' : '<span class="status-badge st-aberto">Pronto para fechar</span>';
+    h += '<div class="card conc-dia"><div class="conc-dia-head"><b>'+concDataBR(dia)+'</b><span class="cp-sub">entradas '+cpMoney(ent)+' · saídas '+cpMoney(sai)+(di&&di.saldo_extrato!=null?' · saldo do banco '+cpMoney(di.saldo_extrato):'')+'</span>'+
+      '<span style="margin-left:auto;display:flex;gap:8px;align-items:center">'+badge+
+      (op && f.filtro==='resolver' && (P.sug.some(g=>g.linhas.some(id=>P.byId[id].data===dia && P.byId[id].conta_bancaria_id===f.contaF)) || P.receb.some(g=>g.dia===dia)) ? '<button class="btn sm" onclick="concAceitarDia(\''+dia+'\')">'+icon('check',12)+' Aceitar o dia</button>' : '')+
+      (op && temDif && !di.fechado ? '<button class="btn sm ghost" onclick="concFecharJust(\''+dia+'\')">Justificar</button>' : '')+
+      (op && di && di.fechado ? '<button class="btn sm ghost" onclick="concReabrir(\''+dia+'\')">Reabrir</button>' : '')+'</span></div>';
+    h += '<div class="conc-dia-body">';
+    if(f.filtro==='resolver'){
+      const rg = P.receb.find(g=>g.dia===dia);
+      if(rg){ const mgf = concMgfRecDia(dia);
+        h += '<div class="conc-item"><span class="conc-tag in">Entradas</span><span class="conc-desc"><b>'+rg.linhas.length+' crédito(s) somados</b>'+
+          '<details><summary class="cp-sub">ver créditos</summary>'+rg.linhas.map(id=>{ const l=P.byId[id]; return '<div class="cp-sub">'+esc(l.historico||'')+' · '+cpMoney(l.valor)+'</div>'; }).join('')+'</details>'+
+          '<span class="cp-sub">Receitas do MGF neste dia: '+cpMoney(mgf)+(mgf?' (diferença '+cpMoney(rg.valor-mgf)+')':'')+'</span></span>'+
+          '<span class="num conc-v" style="color:var(--pos)">'+cpMoney(rg.valor)+'</span>'+(op?'<button class="btn sm primary" onclick="concAceitarEntradas(\''+dia+'\')">'+icon('check',12)+' Conferir</button>':'')+'</div>';
+      }
+      const doDia = P.sug.filter(g=>g.linhas.some(id=>P.byId[id].data===dia && P.byId[id].conta_bancaria_id===f.contaF));
+      doDia.forEach(g=>{ const meu = g.linhas.map(id=>P.byId[id]).filter(l=>l.conta_bancaria_id===f.contaF), v = meu.reduce((s,l)=>s+Number(l.valor),0);
+        h += '<div class="conc-item"><span class="conc-tag sug">Sugestão</span><span class="conc-desc">'+(meu.length===1?esc(meu[0].historico||''):'')+
+          '<div class="cp-sub">→ '+concSugTxt(g, P.byId)+'</div></span><span class="num conc-v" style="color:'+(v<0?'var(--neg)':'var(--pos)')+'">'+cpMoney(v)+'</span>'+
+          (op?'<button class="btn sm" onclick="concAceitarGrupo('+sugIdx.get(g)+')">'+icon('check',12)+' Aceitar</button>':'')+'</div>'; });
+      pend.filter(l=>!P.usadas.has(l.id) && !(rg && rg.linhas.includes(l.id))).forEach(l=>{
+        h += '<div class="conc-item"><span class="conc-tag '+(l.valor<0?'out':'in')+'">'+(l.valor<0?'Saída':'Entrada')+'</span><span class="conc-desc">'+esc(l.historico||'')+'<div class="cp-sub">sem sugestão: escolha a despesa ou marque sem vínculo</div></span>'+
+          '<span class="num conc-v" style="color:'+(l.valor<0?'var(--neg)':'var(--pos)')+'">'+cpMoney(l.valor)+'</span>'+
+          (op?'<button class="btn sm" onclick="concDetalhe(\''+l.id+'\')">Resolver</button><button class="btn sm ghost" onclick="concIgnorar(\''+l.id+'\')">Sem vínculo</button>':'')+'</div>'; });
+    } else {
+      mostra.forEach(l=>{ h += '<div class="conc-item hoverable" onclick="concDetalhe(\''+l.id+'\')"><span class="conc-tag '+(l.status==='conciliado'?'ok':l.valor<0?'out':'in')+'">'+concStatusLbl(l)+'</span>'+
+        '<span class="conc-desc">'+esc(l.historico||'')+'<div class="cp-sub">'+(concVinculoTxt(l)||'')+'</div></span><span class="num conc-v" style="color:'+(l.valor<0?'var(--neg)':'var(--pos)')+'">'+cpMoney(l.valor)+'</span></div>'; });
+    }
+    h += '</div></div>';
+  });
+  if(!C.linhas.some(l=>l.conta_bancaria_id===f.contaF)) h += '<div class="card"><div class="empty"><div class="t1">Nenhum extrato importado nesta conta</div><div class="t2">Use "Importar extrato" com o Excel da Hinova Pay ou o PDF do Itaú/Asaas.</div></div></div>';
+  else if(!algum) h += '<div class="card"><div class="empty"><div class="t1">'+(f.filtro==='resolver'?'Tudo resolvido neste período ✓':'Nada neste filtro')+'</div><div class="t2">'+(f.filtro==='resolver'?'Confira o fechamento dos dias acima.':'Troque o filtro ou o período.')+'</div></div></div>';
   $('content').innerHTML = h;
 }
 
@@ -7217,6 +7306,20 @@ tr.cp-sel td{background:var(--accent-soft)}
 .cp-lote-acoes{display:flex;gap:8px}
 .cp-lote-campo{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:center;margin-bottom:8px}
 .cp-lote-campo input[type=text],.cp-lote-campo select{width:100%}
+.conc-contas{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:14px}
+.conc-conta{text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:12px 14px;cursor:pointer;font:inherit;color:var(--text);box-shadow:var(--shadow)}
+.conc-conta.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.cc-nome{font-weight:600;font-size:13.5px;margin-bottom:8px}
+.cc-bar{height:6px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:6px}.cc-bar i{display:block;height:100%;background:var(--pos)}
+.cc-info{font-size:12px;color:var(--text2)}.cc-falta{font-size:12px;color:var(--warn);margin-top:4px;display:flex;gap:4px;align-items:center}
+.conc-fech{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--text2);margin:4px 0 12px}
+.conc-dia{margin-bottom:10px}.conc-dia-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--border);font-size:13px}
+.conc-dia-body{padding:2px 14px}
+.conc-item{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px dashed var(--border);font-size:13px}.conc-item:last-child{border-bottom:0}
+.conc-desc{flex:1;min-width:0;overflow-wrap:anywhere}.conc-v{min-width:110px;text-align:right;font-weight:600}
+.conc-tag{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;border-radius:6px;padding:2px 7px;white-space:nowrap}
+.conc-tag.in{background:var(--pos-soft);color:var(--pos)}.conc-tag.out{background:var(--neg-soft);color:var(--neg)}.conc-tag.sug{background:var(--accent-soft);color:var(--accent)}.conc-tag.ok{background:var(--pos-soft);color:var(--pos)}
+@media (max-width:640px){.conc-item{flex-wrap:wrap}.conc-v{min-width:0}}
 .cp-lote-res{margin-top:12px;border-top:1px solid var(--border);padding-top:8px}
 @media (max-width:640px){.cp-lote-campo{grid-template-columns:1fr}.cp-lote-bar{bottom:8px}}
 .cp-li>span:first-child{color:var(--text2)}
