@@ -46,12 +46,12 @@ begin
     from jsonb_array_elements(p_linhas) j
    where (j->>'pgto')::date between p_ini and p_fim and (j->>'valor_pago')::numeric > 0;
   alter table _mgf add column fora boolean, add column conta text, add column dep uuid;
-  update _mgf set fora = (dn like '%TRANSFER%' or dn like '%APLICACAO%' or dn like '%RESGATE%');
+  update _mgf set fora = (dn like '%TRANSFER%' or dn like '%APLICACAO%' or dn like '%RESGATE%') where true;
   update _mgf m set conta = coalesce(apelidos->>m.dn,
       (select p.codigo from plano_contas p where (p.empresa_id = p_empresa or p.empresa_id is null)
           and mgf__norm(p.nome) = m.dn and p.codigo ~ '^[0-9]+\.[0-9]+' order by length(p.codigo) desc limit 1))
    where not fora;
-  update _mgf m set dep = (select d.id from departamentos d where d.empresa_id = p_empresa and mgf__norm(d.nome) = mgf__norm(m.depto) limit 1);
+  update _mgf m set dep = (select d.id from departamentos d where d.empresa_id = p_empresa and mgf__norm(d.nome) = mgf__norm(m.depto) limit 1) where true;
 
   -- o que será sobreposto no período
   create temp table _alvo on commit drop as
