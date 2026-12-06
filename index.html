@@ -1529,6 +1529,8 @@ async function extLerArquivo(file){
 /* ---------- vínculos com despesas antigas, transferências, estornos e aplicações (grupos) ---------- */
 const CONC_VINC_LBL = {pagamento:'Despesa antiga', transferencia:'Transferência entre contas', estorno:'Envio devolvido (estorno)', aplicacao:'Aplicação / resgate', recebimento:'Entradas do dia (soma)'};
 const CONC_PROPRIA = /AGIBENS|42\.?037\.?228/i;
+// movimento entre contas da própria Agibens (PIX para/da Agibens): nunca é despesa nem receita
+const CONC_TRANSF = /ENVIO PIX\s*-\s*AGIBENS|RECEBIDO AGIBENS|AGIBENS BENEF|42\.?037\.?228/i;
 function concLegados(){   // despesas antigas pagas (ex.: relatório MGF) ainda sem vínculo com o extrato
   return (PAGAR[state.empresa]||[]).filter(t=>t.lx && t.status==='Pago' && !t.lx.conc_grupo && t.pgto && Number(t.vpago)>0);
 }
@@ -1571,7 +1573,7 @@ function concSugerir(){
   const tits = concLegados().map(t=>({id:t.uid, v:Number(t.vpago), d:concIso(t.pgto), conta:t.lx.conta_bancaria_id||null}));
   const livresT = ()=>tits.filter(t=>!usadoT.has(t.id));
   const cabe = (t,l)=>!t.conta || t.conta===l.conta_bancaria_id;
-  const naoTar = deb.filter(l=>!TARIFA.test(l.historico||''));
+  const naoTar = deb.filter(l=>!TARIFA.test(l.historico||'') && !CONC_TRANSF.test(l.historico||''));   // transferência própria não paga despesa
   const umPraUm = (lista, tol)=>lista.forEach(l=>{
     if(usadoL.has(l.id)) return;
     const op = livresT().filter(t=>cabe(t,l) && igual(t.v,-l.valor) && Math.abs(concDias(t.d,l.data))<=tol)
@@ -1859,7 +1861,7 @@ function concPlano(conta){   // sugestões do período para a conta escolhida, p
   const sug = concSugerir().filter(g=>g.linhas.some(id=>byId[id] && byId[id].conta_bancaria_id===conta && noPer(byId[id])));
   const usadas = new Set(sug.flatMap(g=>g.linhas));
   const ent = {};   // entradas pendentes que sobram, por dia
-  C.linhas.filter(l=>l.conta_bancaria_id===conta && noPer(l) && l.status==='pendente' && !l.grupo && l.valor>0 && !usadas.has(l.id))
+  C.linhas.filter(l=>l.conta_bancaria_id===conta && noPer(l) && l.status==='pendente' && !l.grupo && l.valor>0 && !usadas.has(l.id) && !CONC_TRANSF.test(l.historico||''))
     .forEach(l=>{ (ent[l.data]=ent[l.data]||[]).push(l); });
   const receb = Object.entries(ent).map(([d,ls])=>({vinculo:'recebimento', linhas:ls.map(l=>l.id), titulos:[], valor:ls.reduce((s,l)=>s+Number(l.valor),0), dia:d}));
   return {sug, receb, byId, usadas};
