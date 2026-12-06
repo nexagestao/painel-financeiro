@@ -166,6 +166,21 @@ Na lista do Contas a Pagar (modo Lista), o administrador marca as despesas pela 
 
 Toda ação abre uma **prévia** (`pagar_lote`, `p_simular = true`). Ela aplica cada despesa num subbloco que é desfeito e lista as aceitas e as recusadas, com o motivo dado pelas mesmas funções da operação unitária. A gravação recebe só as aceitas e é **tudo ou nada**: se uma falhar, nada é gravado e a mensagem diz qual. Uma chave de idempotência impede gravar o mesmo lote duas vezes (duplo clique). Cada lote fica em `pagar_lotes`, e as linhas de `auditoria` gravadas durante o lote levam o `lote_id`.
 
+## Conciliação bancária (tela simplificada)
+
+A tela tem três partes:
+
+1. **Contas:** um cartão por conta (Itaú, Hinova, Asaas) mostra, no período do topo, o percentual resolvido, quantas linhas faltam, até que dia o extrato foi importado e os meses sem extrato ("falta extrato: …"). Clicar escolhe a conta.
+2. **Filtros:** A resolver · Resolvidos · Sem vínculo / conferidos · Tudo · Pagamentos do CAP sem extrato. O último é a antiga aba "Pagamentos do CAP", para pagamentos de dezembro em diante.
+3. **Lista por dia** da conta escolhida. Cada dia mostra entradas, saídas, o saldo do banco e a situação do fechamento (fechado, diferença, a resolver ou pronto para fechar). No filtro "A resolver", o dia traz:
+   - **Entradas somadas:** todos os créditos pendentes do dia viram uma linha só. **Conferir** grava o vínculo `recebimento`, que não cria título nem mexe no Contas a Receber. Ao lado aparece, para comparação, o total de receitas do MGF no mesmo dia.
+   - **Sugestões** de `concSugerir`: tarifas somadas casadas com a tarifa do MGF, despesa antiga de mesmo valor, PIX que paga várias despesas, transferências entre contas próprias, envios devolvidos e aplicações. Cada uma tem **Aceitar**.
+   - **Saídas sem sugestão:** **Resolver** abre o detalhe da linha (escolher despesa, baixar despesa em aberto) e **Sem vínculo** marca a linha com um motivo.
+
+Os botões **Aceitar o dia** e **Aceitar todas as sugestões** gravam tudo de uma vez por `conc_vincular_grupos`. O banco confere cada grupo e recusa o que não fechar. O fechamento dos dias (`conc_dias` / `conc_fechar_dias`) aparece no topo da lista e em cada dia, com Justificar e Reabrir.
+
+Extratos importados em 06/12/2026: Itaú de agosto a novembro, Hinova e Asaas de agosto a outubro. Novembro de Hinova e Asaas já estava no banco. Todos fecham com o saldo final do banco.
+
 ## Banco de dados (migrations em `supabase/migrations`)
 
 | Arquivo | Conteúdo |
@@ -190,6 +205,7 @@ Toda ação abre uma **prévia** (`pagar_lote`, `p_simular = true`). Ela aplica 
 | `20261206_18_conciliacao_ago_nov_fechamento.sql` | Conciliação desde 01/08: saldo inicial e período em `importacoes`; saldo, ordem, grupo e vínculo em `extrato_lancamentos`; `titulos_pagar.conc_grupo`; tabela `conc_fechamentos`; `conc_importar` (confere o fechamento do arquivo e grava os saldos de fim de mês), `conc_vincular_grupos`, `conc_desfazer_grupo`, `conc_dias`, `conc_fechar_dias` e `conc_reabrir_dia`. |
 | `20261206_19_pagar_lote.sql` | Fase 3: tabela `pagar_lotes`, `auditoria.lote_id` e `pagar_lote` (prévia e gravação tudo-ou-nada de baixa, edição e cancelamento em lote, reaproveitando as funções unitárias). |
 | `20261206_20_pagar_lote_obrigatorios.sql` | No lote, `pagar_salvar` só cobra os campos obrigatórios da categoria quando o lote muda categoria, placa ou cooperativa. |
+| `20261206_21_conc_recebimento_dia.sql` | Conciliação: vínculo `recebimento` (entradas de um dia, de uma conta, conferidas pela soma) em `conc__grupo` e na restrição de `extrato_lancamentos.vinculo`. |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
