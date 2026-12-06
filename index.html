@@ -759,7 +759,8 @@ function abertoMes(contas, m, tipo){
     if(!set.has(x.conta)) return;
     if(!x.venc || x.venc.getFullYear()!==ANO || x.venc.getMonth()!==m) return;
     if(tipo==='pagar' ? x.status==='Pago' : x.status==='Recebido') return;
-    t += x.vprev;
+    if(x.status==='Cancelado') return;
+    t += (x.saldo!=null ? x.saldo : x.vprev);  // parcialmente pago: só o saldo
   });
   return t;
 }
@@ -2612,6 +2613,7 @@ function coopDrill(chave, alvo){
 function detTitulo(id, tipo){
   const lista = tipo==='pagar'?PAGAR[state.empresa]:RECEBER[state.empresa];
   const t=lista.find(x=>x.id===id); if(!t)return;
+  if(tipo==='pagar' && t.ctrl) return cpDetalhe(t.uid);
   const li=(k,vv)=>'<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text2)">'+k+'</span><span style="font-weight:500;text-align:right;max-width:60%">'+vv+'</span></div>';
   let h=drawerHead((tipo==='pagar'?'Conta a pagar ':'Conta a receber ')+t.id, esc(t.forn||t.cli));
   h+='<div class="drawer-body">'+((state.empresa==='AGIBENS'||temBaseReal())?'':'<div class="demo-tag" style="margin-bottom:14px">'+icon('alert',12)+' Dado demonstrativo</div>');
@@ -2649,34 +2651,40 @@ function limparTitDataFiltro(){ state.titDataIni=''; state.titDataFim=''; render
    - Vencido usa a data real de hoje (não a data-base simulada HOJE).
    - Abre mostrando o que falta pagar/receber, ordenado por vencimento. */
 function titStatus(t, pagar){
+  if(t.status==='Cancelado') return 'Cancelado';
   const liq = pagar ? t.status==='Pago' : t.status==='Recebido';
   if(liq) return pagar?'Pago':'Recebido';
-  return (t.venc && t.venc < rpDia(hojeReal())) ? 'Vencido' : 'Em aberto';
+  if(t.venc && t.venc < rpDia(hojeReal())) return 'Vencido';
+  return (pagar && t.status==='Parcialmente pago') ? 'Parcial' : 'Em aberto';
 }
 function renderTitulos(tipo){
   if((tipo==='pagar'?state.pagarModo:state.receberModo)==='analise') return renderAnalise(tipo);
   const pagar = tipo==='pagar';
   const corte = new Date(ANO, REAL_M, 1), hoje = rpDia(hojeReal());
-  const base = titulosDataFiltro(pagar?pagarSel():receberSel())
+  // Novo Contas a Pagar: títulos com vencimento depois do ano do painel (ex.: 2027) também aparecem.
+  const fonte = pagar ? (PAGAR[state.empresa]||[]).filter(t=>tituloNoPeriodo(t) || (t.ctrl && t.venc && t.venc.getFullYear()>ANO)) : receberSel();
+  const base = cpFiltrar(titulosDataFiltro(fonte), pagar)
     .filter(t=>t.status!=='Cancelado')
     .filter(t=>(pagar?t.status==='Pago':t.status==='Recebido') || (t.venc && t.venc>=corte))
     .map(t=>Object.assign(Object.create(Object.getPrototypeOf(t)), t, {_st:titStatus(t,pagar)}));
   const modo = pagar?state.pagarModo:state.receberModo;
   const fil = state.titFiltro || 'aberto';
   const busca = (state.titBusca||'').trim().toLowerCase();
-  const aberto = base.filter(t=>t._st==='Em aberto'||t._st==='Vencido');
+  const aberto = base.filter(t=>t._st==='Em aberto'||t._st==='Vencido'||t._st==='Parcial');
   const vencidos = base.filter(t=>t._st==='Vencido');
   const liq = base.filter(t=>t._st==='Pago'||t._st==='Recebido');
-  const soma = a=>a.reduce((t,x)=>t+x.vprev,0);
+  // título em aberto conta pelo saldo (parcialmente pago: só o que falta)
+  const soma = a=>a.reduce((t,x)=>t+((x._st==='Pago'||x._st==='Recebido'||x.saldo==null)?x.vprev:x.saldo),0);
   const somaLiq = a=>a.reduce((t,x)=>t+((pagar?x.vpago:x.vrec)||x.vprev),0);
   const fim7 = new Date(hoje); fim7.setDate(fim7.getDate()+7);
   const prox7 = aberto.filter(t=>t.venc>=hoje && t.venc<=fim7);
   const dLiq = t=>pagar?t.pgto:t.rec;
   const liqMes = liq.filter(t=>dLiq(t) && dLiq(t).getMonth()===hoje.getMonth() && dLiq(t).getFullYear()===hoje.getFullYear());
   const lista = (fil==='aberto'?aberto:fil==='vencido'?vencidos:fil==='liq'?liq:base)
-    .filter(t=>!busca || ((t.forn||t.cli||'')+' '+(acc(t.conta)?acc(t.conta).n:t.conta)).toLowerCase().includes(busca));
+    .filter(t=>!busca || ((t.forn||t.cli||'')+' '+(acc(t.conta)?acc(t.conta).n:t.conta)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
 
-  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','');
+  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
+  if(pagar) h+=cpAlertasHtml(base);
   h+='<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">';
   h+=kpi(pagar?'A pagar':'A receber', money(soma(aberto),true), null, aberto.length+' título(s) em aberto');
   h+=kpi('Vencido', money(soma(vencidos),true), null, vencidos.length?vencidos.length+' título(s) em atraso':'nada em atraso', vencidos.length?'neg':'');
@@ -2705,6 +2713,7 @@ function renderTitulos(tipo){
   h+='<input class="tit-busca" type="text" placeholder="Buscar '+(pagar?'fornecedor':'cliente')+' ou categoria…" value="'+esc(state.titBusca||'')+'" oninput="state.titBusca=this.value;clearTimeout(window._tb);window._tb=setTimeout(()=>{render();const i=document.querySelector(\'.tit-busca\');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)">';
   h+='<div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+
     '<div class="seg">'+modos.map(mo=>'<button class="'+(modo===mo[0]?'on':'')+'" onclick="state.'+(pagar?'pagarModo':'receberModo')+'=\''+mo[0]+'\';render()">'+mo[1]+'</button>').join('')+'</div>'+
+    (pagar?cpFiltrosHtml():'')+
     '<input type="date" class="select" title="Vencimento de" value="'+esc(state.titDataIni)+'" onchange="setTitDataFiltro(\'titDataIni\',this.value)">'+
     '<input type="date" class="select" title="Vencimento até" value="'+esc(state.titDataFim)+'" onchange="setTitDataFiltro(\'titDataFim\',this.value)">'+
     ((state.titDataIni||state.titDataFim)?'<button class="btn sm ghost" onclick="limparTitDataFiltro()">'+icon('x',12)+' Limpar</button>':'')+
@@ -2723,10 +2732,10 @@ function renderTitulos(tipo){
         if(g!==grupoAnt){ const n=ord.filter(x=>{ const gg=x.venc<hoje?'Vencidos':rpMesmoDia(x.venc,hoje)?'Hoje':x.venc<=fim7?'Próximos 7 dias':MESES_LONG[x.venc.getMonth()]+' de '+x.venc.getFullYear(); return gg===g; });
           h+='<tr class="tit-grp"><td colspan="'+(5+(temDoc?1:0)+(temCentro?1:0))+'">'+g+'<span>'+n.length+' · '+money(soma(n),true)+'</span></td></tr>'; grupoAnt=g; }
       }
-      const st = t._st, cls = st==='Vencido'?'st-vencido':(st==='Pago'||st==='Recebido')?(pagar?'st-pago':'st-recebido'):'st-aberto';
-      h+='<tr class="hoverable" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')"><td class="tit-d">'+fdate(fil==='liq'&&dLiq(t)?dLiq(t):t.venc)+'</td><td class="tit-f">'+esc(t.forn||t.cli||'—')+'</td>'+
+      const st = t._st, cls = st==='Vencido'?'st-vencido':st==='Parcial'?'st-parcial':(st==='Pago'||st==='Recebido')?(pagar?'st-pago':'st-recebido'):'st-aberto';
+      h+='<tr class="hoverable" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')"><td class="tit-d">'+fdate(fil==='liq'&&dLiq(t)?dLiq(t):t.venc)+'</td><td class="tit-f">'+esc(t.forn||t.cli||'—')+(t.ctrl?cpMarcas(t):'')+'</td>'+
         (temDoc?'<td class="tit-s">'+esc(t.doc||'')+'</td>':'')+'<td class="tit-s">'+(acc(t.conta)?esc(acc(t.conta).n):esc(t.conta||''))+'</td>'+(temCentro?'<td class="tit-s">'+esc(t.centro||'')+'</td>':'')+
-        '<td class="num">'+money(t.vprev,true)+'</td><td><span class="status-badge '+cls+'">'+st+'</span></td></tr>';
+        '<td class="num">'+money(t.vprev,true)+(t.ctrl&&t.principal>0&&t.saldo>0?'<div class="cp-sub">saldo '+money(t.saldo,true)+'</div>':'')+'</td><td><span class="status-badge '+cls+'">'+st+'</span></td></tr>';
     });
     h+='</tbody></table></div>'+(ord.length>LIM?'<div class="tit-mais">Mostrando '+LIM+' de '+ord.length+' — use a busca ou o filtro de datas.</div>':'')+'</div>';
   } else if(modo==='calendario'){
@@ -2762,6 +2771,346 @@ function renderTitulos(tipo){
     h+='</div>';
   }
   $('content').innerHTML=h;
+}
+
+/* =========================== CONTAS A PAGAR — CONTROLE DE PAGAMENTOS ===========================
+   Títulos com controle_pagamentos = true (Agibens, vencimentos a partir de 01/12/2026 e tudo o
+   que for lançado aqui). Toda gravação passa pelas funções do banco (pagar_salvar,
+   pagar_registrar_pagamento, pagar_estornar_pagamento, pagar_cancelar), que validam permissão
+   (só administrador), saldo, duplicidade e registram auditoria — o front-end não grava direto
+   em titulos_pagar nem em pagar_pagamentos. Status, valor pago, juros, multa e desconto do
+   título são derivados dos pagamentos; correção de pagamento é sempre por estorno. */
+const CP_FORMAS = ['PIX','Boleto','TED','Transferência','Débito automático','Cartão','Dinheiro','Outro'];
+const CP_ETAPAS = ['Aguardando NF','Aguardando data','Liberado p/ pagamento'];
+const CP_DOCSIT = ['Pendente','Recebido','Não se aplica'];
+const FORNECEDORES = {};
+let CP_CHAVE = null;
+state.cpF = state.cpF || {dep:'', cat:'', etapa:'', alerta:''};
+function cpPodeOperar(){ return state.role==='Administrador' && state.empresa==='AGIBENS'; }
+function cpByUid(uid){ return (PAGAR[state.empresa]||[]).find(t=>t.uid===uid); }
+function cpAlerta(t){
+  // pago (ou em aberto) sem documento fiscal: a despesa pode ser paga, mas fica sinalizada
+  return !!(t.ctrl && t.status!=='Cancelado' && (t.etapa==='Aguardando NF' || t.docSit==='Pendente'));
+}
+function cpMarcas(t){
+  let m='';
+  if(t.placa) m+='<span class="cp-tag">'+esc(t.placa)+'</span>';
+  if(cpAlerta(t)) m+='<span class="cp-tag warn" title="'+esc(t.etapa==='Aguardando NF'?'Aguardando nota fiscal':'Documento pendente')+'">NF</span>';
+  return m;
+}
+function cpFiltrar(arr, pagar){
+  if(!pagar) return arr;
+  const f = state.cpF;
+  return arr.filter(t=>(!f.dep || t.depto===f.dep) && (!f.cat || t.conta===f.cat) &&
+    (!f.etapa || t.etapa===f.etapa) && (!f.alerta || cpAlerta(t)));
+}
+function cpSetF(k, v){ state.cpF[k]=v; render(); }
+function cpFiltrosHtml(){
+  const arr = (PAGAR[state.empresa]||[]).filter(t=>t.ctrl);
+  if(!arr.length) return '';
+  const f = state.cpF;
+  const deps = [...new Set(arr.map(t=>t.depto).filter(Boolean))].sort();
+  const cats = [...new Set(arr.map(t=>t.conta).filter(Boolean))].sort();
+  const sel = (k, lbl, opts) => '<select class="select" title="'+lbl+'" onchange="cpSetF(\''+k+'\',this.value)"><option value="">'+lbl+'</option>'+
+    opts.map(o=>'<option value="'+esc(o[0])+'"'+(f[k]===o[0]?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>';
+  return sel('cat','Categoria',cats.map(c=>[c, c+' — '+(acc(c)?acc(c).n:'')]))+
+    (deps.length?sel('dep','Departamento',deps.map(d=>[d,d])):'')+
+    sel('etapa','Etapa',CP_ETAPAS.map(e=>[e,e]));
+}
+function cpAlertasHtml(base){
+  const al = base.filter(t=>cpAlerta(t));
+  if(!al.length && !state.cpF.alerta) return '';
+  const pagos = al.filter(t=>t._st==='Pago');
+  return '<div class="cp-alert">'+icon('alert',14)+'<span><b>'+al.length+'</b> despesa(s) sem nota fiscal / documento'+
+    (pagos.length?' — <b>'+pagos.length+'</b> já paga(s)':'')+'.</span>'+
+    '<button class="btn sm ghost" onclick="cpSetF(\'alerta\','+(state.cpF.alerta?'\'\'':'\'1\'')+')">'+(state.cpF.alerta?'Mostrar todas':'Ver só essas')+'</button></div>';
+}
+async function cpCarregarFornecedores(emp){
+  const { data, error } = await sb.from('fornecedores').select('id,nome,documento,pix_tipo,pix_chave,banco,agencia,conta,ativo').eq('empresa_id', EMPRESA_IDS[emp]).order('nome');
+  if(error){ console.error(error); FORNECEDORES[emp] = []; return; }
+  FORNECEDORES[emp] = data||[];
+}
+function cpRpcErro(error){
+  toast((error && (error.message||error.details)) || 'Falha na operação'); console.error(error);
+}
+function cpMoney(v){ return money(Number(v)||0,true); }
+
+/* ---------- detalhe ---------- */
+function cpDetalhe(uid){
+  const t = cpByUid(uid); if(!t) return;
+  const x = t.x, op = cpPodeOperar() && t.status!=='Cancelado';
+  const st = titStatus(t,true);
+  const li=(k,vv)=>'<div class="cp-li"><span>'+k+'</span><span>'+vv+'</span></div>';
+  let h = drawerHead('Despesa '+t.id, esc(t.forn));
+  h += '<div class="drawer-body">';
+  if(t.status==='Cancelado') h+='<div class="cp-alert neg">'+icon('x',14)+'<span>Cancelada em '+fdate(new Date(x.cancelado_em))+' — '+esc(x.cancelamento_motivo||'')+'</span></div>';
+  if(cpAlerta(t)) h+='<div class="cp-alert">'+icon('alert',14)+'<span>'+(t.etapa==='Aguardando NF'?'Aguardando nota fiscal.':'Documento fiscal pendente.')+(t.status==='Pago'?' A despesa já foi paga — cobre o documento do fornecedor.':' Pode ser paga, mas fica sinalizada até o documento chegar.')+'</span></div>';
+  h += li('Status','<span class="status-badge '+stClass(st)+'">'+st+'</span>');
+  h += li('Etapa', esc(t.etapa||'—')) + li('Documento fiscal', esc(t.docSit||'—')+(x.nota_fiscal?' · NF '+esc(x.nota_fiscal):''));
+  h += li('Descrição', esc(t.desc||'—'));
+  h += li('Categoria', esc(t.conta+' — '+(acc(t.conta)?acc(t.conta).n:'')));
+  h += li('Departamento', esc(t.depto||'—')) + (t.centro&&t.centro!==t.depto?li('Centro (legado)', esc(t.centro)):'');
+  h += li('Competência', t.comp) + li('Emissão', fdate(parseYMD(x.emissao))) + li('Vencimento', fdate(t.venc));
+  if(x.placa) h+=li('Placa', esc(x.placa));
+  if(t.coop) h+=li('Cooperativa', esc(t.coop));
+  if(x.responsavel) h+=li('Responsável', esc(x.responsavel));
+  if(x.parcela_num) h+=li('Parcela', x.parcela_num+(x.parcela_total?'/'+x.parcela_total:'')+(x.serie_id?' (recorrente)':''));
+  if(t.banco) h+=li('Forma prevista', esc(t.banco));
+  h += li('Valor da despesa', cpMoney(t.vprev));
+  h += li('Quitado', cpMoney(t.principal)) + li('Saldo em aberto', '<b>'+cpMoney(t.saldo)+'</b>');
+  h += li('Juros / Multa / Desconto', cpMoney(x.juros)+' / '+cpMoney(x.multa)+' / '+cpMoney(x.desconto));
+  h += li('Saída de caixa total', cpMoney(t.vpago));
+  h += li('Documento (link)', x.anexo_url?'<a href="'+esc(x.anexo_url).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener">Abrir</a>':'—');
+  if(x.observacao) h+='<div class="cp-obs">'+esc(x.observacao)+'</div>';
+
+  h += '<div class="cp-sec">Pagamentos</div>';
+  if(!t.pagamentos.length) h+='<div class="cp-vazio">Nenhum pagamento registrado.</div>';
+  else {
+    h+='<table class="tbl cp-pg"><thead><tr><th>Data</th><th class="num">Quitado</th><th class="num">Saída</th><th></th></tr></thead><tbody>';
+    t.pagamentos.forEach(g=>{
+      const c = (BANCOS_REAL[state.empresa]&&BANCOS_REAL[state.empresa].contas||[]).find(k=>k.id===g.conta_bancaria_id);
+      h+='<tr'+(g.estornado?' class="cp-estornado"':'')+'><td>'+fdate(parseYMD(g.data_pagamento))+
+        '<div class="cp-sub">'+esc([g.forma_pagamento, c?c.banco+' — '+c.nome:(g.conta_bancaria_id?'':'sem conta bancária'), g.origem==='planilha_v10'?'carga da planilha':''].filter(Boolean).join(' · '))+'</div>'+
+        (g.observacao?'<div class="cp-sub">'+esc(g.observacao)+'</div>':'')+
+        (g.estornado?'<div class="cp-sub neg">Estornado em '+fdate(new Date(g.estornado_em))+': '+esc(g.estorno_motivo||'')+'</div>':'')+'</td>'+
+        '<td class="num">'+cpMoney(g.valor_principal)+'</td>'+
+        '<td class="num">'+cpMoney(g.valor_total)+((+g.juros||+g.multa||+g.desconto)?'<div class="cp-sub">'+[+g.juros?'juros '+cpMoney(g.juros):'', +g.multa?'multa '+cpMoney(g.multa):'', +g.desconto?'desc. '+cpMoney(g.desconto):''].filter(Boolean).join('<br>')+'</div>':'')+(g.comprovante_url?'<div class="cp-sub"><a href="'+esc(g.comprovante_url).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener">comprovante</a></div>':'')+'</td>'+
+        '<td>'+(op&&!g.estornado?'<button class="btn sm ghost" onclick="cpEstornar(\''+g.id+'\',\''+t.uid+'\')">Estornar</button>':'')+'</td></tr>';
+    });
+    h+='</tbody></table>';
+  }
+  h += '<div class="cp-sec">Histórico</div><div id="cpHist" class="cp-vazio"><button class="btn sm ghost" onclick="cpHistorico(\''+t.uid+'\')">Ver alterações</button></div>';
+  h += '</div><div class="drawer-foot">';
+  if(op){
+    if(!t.pagamentos.some(g=>!g.estornado)) h+='<button class="btn" onclick="cpCancelar(\''+t.uid+'\')">Cancelar despesa</button>';
+    h+='<button class="btn" onclick="cpForm(\''+t.uid+'\')">Editar</button>';
+    if(t.saldo>0) h+='<button class="btn primary" onclick="cpBaixa(\''+t.uid+'\')">Registrar pagamento</button>';
+  } else h+='<button class="btn" onclick="closeDrawer()">Fechar</button>';
+  h += '</div>';
+  openDrawer(h);
+}
+async function cpHistorico(uid){
+  const el = $('cpHist'); if(!el) return;
+  el.textContent = 'Carregando…';
+  const t = cpByUid(uid);
+  const ids = [uid].concat((t&&t.pagamentos||[]).map(g=>g.id));
+  const { data, error } = await sb.from('auditoria').select('tabela,acao,antes,depois,quando,usuario_id').in('registro_id', ids).order('quando',{ascending:false}).limit(100);
+  if(error){ el.textContent = 'Histórico disponível só para o administrador.'; return; }
+  if(!data.length){ el.textContent = 'Sem alterações registradas.'; return; }
+  const ign = new Set(['updated_at','updated_by']);
+  el.innerHTML = data.map(a=>{
+    let det='';
+    if(a.acao==='UPDATE' && a.antes && a.depois){
+      const ks = Object.keys(a.depois).filter(k=>!ign.has(k) && JSON.stringify(a.antes[k])!==JSON.stringify(a.depois[k]));
+      det = ks.map(k=>esc(k)+': '+esc(a.antes[k]==null?'—':a.antes[k])+' → '+esc(a.depois[k]==null?'—':a.depois[k])).join('<br>');
+    } else det = a.tabela==='pagar_pagamentos' ? (a.acao==='INSERT'?'Pagamento registrado: '+cpMoney(a.depois&&a.depois.valor_total):'Pagamento alterado') : (a.acao==='INSERT'?'Despesa criada':a.acao);
+    return '<div class="cp-hist"><div>'+new Date(a.quando).toLocaleString('pt-BR')+'</div><div>'+det+'</div></div>';
+  }).join('');
+}
+
+/* ---------- cadastro / edição ---------- */
+async function cpForm(uid){
+  if(!cpPodeOperar()){ toast('Somente o administrador lança despesas'); return; }
+  const emp = state.empresa;
+  if(!BANCOS_REAL[emp]) await loadBancosReal(emp);
+  await cpCarregarFornecedores(emp);
+  const t = uid ? cpByUid(uid) : null, x = t ? t.x : {};
+  const hoje = isoDate(hojeReal());
+  const cats = analiticas().filter(a=>!String(a.c).startsWith('1')).sort((a,b)=>String(a.c).localeCompare(String(b.c),undefined,{numeric:true}));
+  const deps = (DEPTOS[emp]||[]).filter(d=>d.ativo!==false || d.id===x.departamento_id);
+  const comp = x.competencia_data ? x.competencia_data.slice(0,7) : (t ? isoDate(t.venc).slice(0,7) : hoje.slice(0,7));
+  const opt = (v, l, cur)=>'<option value="'+esc(v).replace(/"/g,'&quot;')+'"'+(v===cur?' selected':'')+'>'+esc(l)+'</option>';
+  const f2 = (a,b)=>'<div class="cp-row">'+a+b+'</div>';
+  let h = drawerHead(t?'Editar despesa':'Nova despesa', EMPRESAS[emp].curto);
+  h += '<div class="drawer-body">';
+  h += '<datalist id="cpFornList">'+(FORNECEDORES[emp]||[]).filter(f=>f.ativo!==false).map(f=>'<option value="'+esc(f.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
+  h += '<div class="field"><label>Fornecedor *</label><input type="text" id="cpForn" list="cpFornList" autocomplete="off" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo()"><div id="cpFornInfo" class="cp-sub"></div></div>';
+  h += fld('cpDesc','Descrição', t?x.descricao:'');
+  h += '<div class="field"><label>Categoria (plano de contas) *</label><select id="cpConta"><option value="">Selecione…</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, t?t.conta:'')).join('')+'</select></div>';
+  h += '<div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(d=>opt(d.id,d.nome,x.departamento_id||'')).join('')+'</select>'+
+       '<button class="btn sm ghost" type="button" onclick="cpNovoDepto()">'+icon('plus',12)+' Novo</button></div></div>';
+  h += f2(fld('cpComp','Competência', comp, 'month'), fld('cpEmis','Emissão', x.emissao||'', 'date'));
+  h += f2(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date'), fld('cpValor','Valor (R$) *', t?String(t.vprev.toFixed(2)).replace('.',','):''));
+  if(t && t.principal>0) h+='<div class="cp-sub" style="margin:-6px 0 12px">Já quitado: '+cpMoney(t.principal)+' — o valor não pode ficar abaixo disso.</div>';
+  h += f2(fld('cpNF','Nota fiscal', x.nota_fiscal||''), '<div class="field"><label>Documento fiscal</label><select id="cpDocSit">'+CP_DOCSIT.map(o=>opt(o,o,x.doc_situacao||'Pendente')).join('')+'</select></div>');
+  h += f2('<div class="field"><label>Etapa</label><select id="cpEtapa"><option value="">—</option>'+CP_ETAPAS.map(o=>opt(o,o,x.etapa||'')).join('')+'</select></div>',
+          '<div class="field"><label>Forma de pagamento prevista</label><select id="cpForma"><option value="">—</option>'+CP_FORMAS.map(o=>opt(o,o,t?t.banco:'')).join('')+'</select></div>');
+  h += f2(fld('cpPlaca','Placa', x.placa||''), fld('cpCoop','Cooperativa', t?t.coop:''));
+  h += fld('cpResp','Responsável', x.responsavel||'');
+  h += fld('cpAnexo','Link do documento (Google Drive)', x.anexo_url||'', 'url');
+  h += '<div class="field"><label>Observações</label><textarea id="cpObs" rows="3">'+esc(x.observacao||'')+'</textarea></div>';
+  if(!t){
+    h += '<div class="cp-sec">Repetição</div>';
+    h += '<div class="field"><label>Esta despesa se repete?</label><select id="cpRep" onchange="cpRepToggle()">'+
+         opt('','Não, lançamento único','')+opt('mensal','Sim, todo mês','')+opt('semanal','Sim, toda semana','')+opt('quinzenal','Sim, a cada 15 dias','')+
+         opt('anual','Sim, todo ano','')+opt('personalizada','Sim, intervalo personalizado','')+'</select></div>';
+    h += '<div id="cpRepBox" style="display:none">'+
+         '<div id="cpIntBox" style="display:none">'+fld('cpInt','A cada quantos dias','', 'number')+'</div>'+
+         f2(fld('cpQtd','Quantidade de lançamentos','12','number'), fld('cpFim','Ou até a data','', 'date'))+
+         '<div class="cp-sub">Até 120 lançamentos. Cada um vira um título próprio, com a mesma categoria e valor.</div></div>';
+  } else if(x.serie_id){
+    h += '<div class="cp-sec">Despesa recorrente</div><div class="field"><label>Aplicar a alteração em</label><select id="cpEscopo">'+
+         opt('esta','Somente nesta parcela','esta')+opt('seguintes','Nesta e nas seguintes ainda não pagas','')+'</select></div>';
+  }
+  h += '</div><div class="drawer-foot"><button class="btn" onclick="'+(t?'cpDetalhe(\''+t.uid+'\')':'closeDrawer()')+'">Cancelar</button>'+
+       '<button class="btn primary" id="cpSalvarBtn" onclick="cpSalvar('+(t?'\''+t.uid+'\'':'null')+')">Salvar</button></div>';
+  openDrawer(h);
+  cpFornInfo();
+}
+function cpRepToggle(){
+  const v = $('cpRep').value;
+  $('cpRepBox').style.display = v ? '' : 'none';
+  $('cpIntBox').style.display = v==='personalizada' ? '' : 'none';
+}
+function cpFornInfo(){
+  const el = $('cpFornInfo'); if(!el) return;
+  const n = ($('cpForn').value||'').trim().toUpperCase().replace(/\s+/g,' ');
+  const f = (FORNECEDORES[state.empresa]||[]).find(k=>k.nome.toUpperCase().replace(/\s+/g,' ')===n);
+  el.innerHTML = !n ? '' : f ? (f.pix_chave?'PIX '+esc(f.pix_tipo||'')+': '+esc(f.pix_chave):(f.banco?esc([f.banco,f.agencia,f.conta].filter(Boolean).join(' · ')):'Fornecedor cadastrado'))+
+    ' · <a href="#" onclick="cpFornEditar(\''+f.id+'\');return false">dados de pagamento</a>' : 'Fornecedor novo — será cadastrado ao salvar.';
+}
+async function cpNovoDepto(){
+  const nome = (window.prompt('Nome do novo departamento (setor de origem da despesa):')||'').trim();
+  if(!nome) return;
+  const emp = state.empresa;
+  const { data, error } = await sb.from('departamentos').insert({empresa_id:EMPRESA_IDS[emp], nome}).select('id,nome,ativo').single();
+  if(error){ toast(error.code==='23505'?'Já existe um departamento com esse nome':'Falha ao criar o departamento'); console.error(error); return; }
+  DEPTOS[emp] = (DEPTOS[emp]||[]).concat(data).sort((a,b)=>a.nome.localeCompare(b.nome));
+  const s = $('cpDep'); if(s){ const o=document.createElement('option'); o.value=data.id; o.textContent=data.nome; s.appendChild(o); s.value=data.id; }
+  toast('Departamento criado');
+}
+function cpFornEditar(id){
+  const emp = state.empresa, f = (FORNECEDORES[emp]||[]).find(k=>k.id===id); if(!f) return;
+  const v = k => esc(f[k]||'').replace(/"/g,'&quot;');
+  openModal('<div class="modal-head"><div class="drawer-title">Dados de pagamento — '+esc(f.nome)+'</div></div><div class="modal-body">'+
+    fld('cfDoc','CPF/CNPJ', f.documento||'')+
+    '<div class="cp-row"><div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>'<option'+(o===(f.pix_tipo||'')?' selected':'')+'>'+o+'</option>').join('')+'</select></div>'+
+    '<div class="field"><label>Chave PIX</label><input type="text" id="cfPix" value="'+v('pix_chave')+'"></div></div>'+
+    '<div class="cp-row"><div class="field"><label>Banco</label><input type="text" id="cfBanco" value="'+v('banco')+'"></div><div class="field"><label>Agência</label><input type="text" id="cfAg" value="'+v('agencia')+'"></div></div>'+
+    fld('cfConta','Conta', f.conta||'')+
+    '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" onclick="cpFornSalvar(\''+id+'\')">Salvar</button></div>');
+}
+async function cpFornSalvar(id){
+  const emp = state.empresa, g = k => ($(k).value||'').trim() || null;
+  const patch = {documento:g('cfDoc'), pix_tipo:g('cfPixT'), pix_chave:g('cfPix'), banco:g('cfBanco'), agencia:g('cfAg'), conta:g('cfConta'),
+    updated_at:new Date().toISOString(), updated_by:currentUser?currentUser.id:null};
+  const { error } = await sb.from('fornecedores').update(patch).eq('id', id);
+  if(error){ toast('Falha ao salvar o fornecedor'); console.error(error); return; }
+  Object.assign((FORNECEDORES[emp]||[]).find(k=>k.id===id)||{}, patch);
+  closeModal(); cpFornInfo(); toast('Dados de pagamento salvos');
+}
+async function cpSalvar(uid, confirmarDup){
+  const emp = state.empresa, g = k => $(k) ? ($(k).value||'').trim() : '';
+  const valor = parseValorBR(g('cpValor'));
+  if(!g('cpForn')){ toast('Informe o fornecedor'); return; }
+  if(!g('cpConta')){ toast('Escolha a categoria'); return; }
+  if(!g('cpVenc')){ toast('Informe o vencimento'); return; }
+  if(valor===null || isNaN(valor) || valor<=0){ toast('Valor inválido'); return; }
+  const p = {empresa_id:EMPRESA_IDS[emp], id:uid||'', fornecedor:g('cpForn'), descricao:g('cpDesc'), conta_codigo:g('cpConta'),
+    departamento_id:g('cpDep'), competencia_data:g('cpComp')?g('cpComp')+'-01':'', emissao:g('cpEmis'), vencimento:g('cpVenc'),
+    valor_previsto:Math.round(valor*100)/100, nota_fiscal:g('cpNF'), doc_situacao:g('cpDocSit'), etapa:g('cpEtapa'),
+    forma_pagamento:g('cpForma'), placa:g('cpPlaca'), cooperativa:g('cpCoop'), responsavel:g('cpResp'),
+    anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:g('cpEscopo')||'esta', confirmar_duplicidade:!!confirmarDup};
+  if(!uid && g('cpRep')){
+    Object.assign(p, {repetir:true, periodicidade:g('cpRep'), intervalo_dias:g('cpInt'), quantidade:g('cpFim')?'':g('cpQtd'), data_fim:g('cpFim')});
+  }
+  const btn = $('cpSalvarBtn'); if(btn){ btn.disabled=true; btn.textContent='Salvando…'; }
+  const { data, error } = await sb.rpc('pagar_salvar', {p});
+  if(btn){ btn.disabled=false; btn.textContent='Salvar'; }
+  if(error){ cpRpcErro(error); return; }
+  if(data && data.ok===false && data.aviso==='duplicidade'){
+    const n = (data.existentes||[]).length;
+    confirmDialog({title:'Possível despesa duplicada', danger:false, confirmLabel:'Lançar mesmo assim',
+      msg:'Já existe '+n+' despesa(s) de '+p.fornecedor+' com o mesmo vencimento e valor ('+money(p.valor_previsto,true)+'). Confirme se é realmente outra despesa.',
+      onConfirm: async ()=>{ closeModal(); await cpSalvar(uid, true); }});
+    return;
+  }
+  const n = (data && data.ids || []).length;
+  closeDrawer();
+  toast(uid ? 'Despesa atualizada'+(n>1?' ('+n+' parcelas)':'') : (n>1?n+' despesas lançadas':'Despesa lançada'));
+  await recarregarBaseReal(emp);
+}
+
+/* ---------- pagamento (baixa) ---------- */
+async function cpBaixa(uid){
+  const emp = state.empresa, t = cpByUid(uid); if(!t) return;
+  if(!cpPodeOperar()){ toast('Somente o administrador registra pagamentos'); return; }
+  if(!BANCOS_REAL[emp]) await loadBancosReal(emp);
+  const contas = (BANCOS_REAL[emp].contas||[]).filter(c=>c.ativa);
+  CP_CHAVE = (crypto.randomUUID ? crypto.randomUUID() : null);
+  const hoje = isoDate(hojeReal()), br = v => String((Math.round(v*100)/100).toFixed(2)).replace('.',',');
+  const ff = (id,l,v,ty,ex)=>'<div class="field"><label>'+l+'</label><input type="'+(ty||'text')+'" id="'+id+'" value="'+v+'" '+(ex||'')+'></div>';
+  let h = drawerHead('Registrar pagamento', esc(t.forn)+' · venc. '+fdate(t.venc));
+  h += '<div class="drawer-body">';
+  if(cpAlerta(t)) h+='<div class="cp-alert">'+icon('alert',14)+'<span>Atenção: '+(t.etapa==='Aguardando NF'?'a nota fiscal ainda não chegou':'o documento fiscal está pendente')+'. O pagamento pode ser registrado e a despesa continua sinalizada até o documento ser recebido.</span></div>';
+  h += '<div class="cp-li"><span>Valor da despesa</span><span>'+cpMoney(t.vprev)+'</span></div><div class="cp-li"><span>Saldo em aberto</span><span><b>'+cpMoney(t.saldo)+'</b></span></div>';
+  h += '<div class="cp-row">'+ff('cbData','Data do pagamento *',hoje,'date','max="'+hoje+'"')+ff('cbPrinc','Valor quitado da despesa *',br(t.saldo),'text','oninput="cpBaixaTotal()"')+'</div>';
+  h += '<div class="cp-sub" style="margin:-6px 0 12px">Para pagamento parcial, informe só a parte quitada; o restante fica em aberto.</div>';
+  h += '<div class="cp-row3">'+ff('cbJuros','Juros','0,00','text','oninput="cpBaixaTotal()"')+ff('cbMulta','Multa','0,00','text','oninput="cpBaixaTotal()"')+ff('cbDesc','Desconto','0,00','text','oninput="cpBaixaTotal()"')+'</div>';
+  h += '<div class="cp-total">Saída de caixa: <b id="cbTotal">'+cpMoney(t.saldo)+'</b></div>';
+  h += '<div class="cp-row"><div class="field"><label>Conta bancária *</label><select id="cbConta"><option value="">Selecione…</option>'+contas.map(c=>'<option value="'+c.id+'">'+esc(c.banco+' — '+c.nome)+'</option>').join('')+'</select></div>'+
+       '<div class="field"><label>Forma</label><select id="cbForma">'+CP_FORMAS.map(o=>'<option'+(o===t.banco?' selected':'')+'>'+o+'</option>').join('')+'</select></div></div>';
+  h += ff('cbComp','Link do comprovante','','url');
+  h += '<div class="field"><label>Observação</label><textarea id="cbObs" rows="2"></textarea></div>';
+  h += '</div><div class="drawer-foot"><button class="btn" onclick="cpDetalhe(\''+uid+'\')">Voltar</button><button class="btn primary" id="cbBtn" onclick="cpBaixaSalvar(\''+uid+'\')">Confirmar pagamento</button></div>';
+  openDrawer(h);
+}
+function cpBaixaVals(){
+  const n = id => { const v = parseValorBR($(id).value); return v===null ? 0 : v; };
+  return {princ:n('cbPrinc'), juros:n('cbJuros'), multa:n('cbMulta'), desc:n('cbDesc')};
+}
+function cpBaixaTotal(){
+  const v = cpBaixaVals(), tot = v.princ + v.juros + v.multa - v.desc;
+  $('cbTotal').textContent = isNaN(tot) ? '—' : money(tot,true);
+}
+async function cpBaixaSalvar(uid){
+  const t = cpByUid(uid); if(!t) return;
+  const v = cpBaixaVals(), data = $('cbData').value, conta = $('cbConta').value;
+  if(!data){ toast('Informe a data do pagamento'); return; }
+  if(data > isoDate(hojeReal())){ toast('A data do pagamento não pode ser futura'); return; }
+  if([v.princ,v.juros,v.multa,v.desc].some(x=>isNaN(x)||x<0)){ toast('Valores inválidos'); return; }
+  if(v.princ<=0){ toast('Informe o valor quitado'); return; }
+  if(v.princ > t.saldo + 0.005){ toast('Valor quitado maior que o saldo em aberto ('+money(t.saldo,true)+')'); return; }
+  if(v.desc > v.princ){ toast('Desconto maior que o valor quitado'); return; }
+  if(!conta){ toast('Escolha a conta bancária'); return; }
+  const btn = $('cbBtn'); btn.disabled = true; btn.textContent = 'Registrando…';
+  const r2 = x => Math.round(x*100)/100;
+  const { error } = await sb.rpc('pagar_registrar_pagamento', {p:{titulo_id:uid, data_pagamento:data, valor_principal:r2(v.princ),
+    juros:r2(v.juros), multa:r2(v.multa), desconto:r2(v.desc), conta_bancaria_id:conta, forma_pagamento:$('cbForma').value,
+    comprovante_url:($('cbComp').value||'').trim(), observacao:($('cbObs').value||'').trim(), chave_idempotencia:CP_CHAVE||''}});
+  if(error){ btn.disabled=false; btn.textContent='Confirmar pagamento'; cpRpcErro(error); return; }
+  CP_CHAVE = null; closeDrawer(); toast('Pagamento registrado');
+  await recarregarBaseReal(state.empresa);
+}
+
+/* ---------- estorno e cancelamento (sempre com motivo) ---------- */
+function cpMotivo(title, msg, label, fn){
+  openModal('<div class="modal-head"><div class="drawer-title">'+esc(title)+'</div></div><div class="modal-body">'+
+    '<p style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:12px">'+esc(msg)+'</p>'+
+    '<div class="field"><label>Motivo *</label><textarea id="cpMotivoTxt" rows="3"></textarea></div></div>'+
+    '<div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Voltar</button>'+
+    '<button class="btn sm" id="cpMotivoBtn" style="background:var(--neg);color:#fff;border-color:var(--neg)">'+esc(label)+'</button></div>');
+  $('cpMotivoBtn').onclick = async function(){
+    const m = ($('cpMotivoTxt').value||'').trim();
+    if(!m){ toast('Informe o motivo'); return; }
+    this.disabled = true; this.textContent = 'Aguarde…';
+    const ok = await fn(m);
+    if(ok) closeModal(); else { this.disabled=false; this.textContent=label; }
+  };
+}
+function cpEstornar(pgId, uid){
+  cpMotivo('Estornar pagamento', 'O pagamento fica registrado como estornado (nada é apagado) e o saldo volta a ficar em aberto.', 'Estornar', async m=>{
+    const { error } = await sb.rpc('pagar_estornar_pagamento', {p_pagamento:pgId, p_motivo:m});
+    if(error){ cpRpcErro(error); return false; }
+    closeDrawer(); toast('Pagamento estornado'); await recarregarBaseReal(state.empresa); return true;
+  });
+}
+function cpCancelar(uid){
+  cpMotivo('Cancelar despesa', 'A despesa sai do Contas a Pagar, do Fluxo de Caixa e da DRE, mas continua registrada (com o motivo) na auditoria.', 'Cancelar despesa', async m=>{
+    const { error } = await sb.rpc('pagar_cancelar', {p_titulo:uid, p_motivo:m});
+    if(error){ cpRpcErro(error); return false; }
+    closeDrawer(); toast('Despesa cancelada'); await recarregarBaseReal(state.empresa); return true;
+  });
 }
 
 /* =========================== BORDERÔ DE PAGAMENTOS ===========================
@@ -3041,7 +3390,7 @@ function bdDetalhe(itemId){
     h += '<div class="card-title" style="margin:20px 0 8px">Confirmar pagamento</div>'+
       '<div style="font-size:12px;color:var(--text2);margin-bottom:10px">Dá baixa no título em Contas a Pagar (status Pago). Reflete na DRE realizada e no Fluxo de Caixa.</div>'+
       fld('bdPgData','Data do pagamento', isoDate(hojeReal()), 'date')+
-      '<div class="field"><label>Valor pago</label><input type="text" inputmode="decimal" id="bdPgValor" value="'+r.valor.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'"></div>';
+      '<div class="field"><label>Valor pago</label><input type="text" inputmode="decimal" id="bdPgValor" value="'+(r.t.ctrl?r.t.saldo:r.valor).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'"></div>';
   }
   h += '</div><div class="drawer-foot" style="flex-wrap:wrap">';
   if(bdPodeEditar() && r.status!=='Pago'){
@@ -3059,6 +3408,17 @@ async function bdConfirmarPagamento(itemId){
   const data = $('bdPgData').value, v = parseValorBR($('bdPgValor').value);
   if(!data){ toast('Informe a data do pagamento'); return; }
   if(v===null || isNaN(v) || v<=0){ toast('Valor pago inválido'); return; }
+  if(r.t.ctrl){
+    // Novo Contas a Pagar: a baixa vira um pagamento (pagar_pagamentos) ligado ao item do borderô.
+    if(v > r.t.saldo + 0.005){ toast('Valor maior que o saldo ('+money(r.t.saldo,true)+'). Para juros/multa, registre pelo Contas a Pagar.'); return; }
+    const { error } = await sb.rpc('pagar_registrar_pagamento', {p:{titulo_id:r.it.titulo_pagar_id, data_pagamento:data,
+      valor_principal:Math.round(v*100)/100, conta_bancaria_id:r.contaId||'', bordero_item_id:r.it.id, origem:'bordero',
+      chave_idempotencia:(crypto.randomUUID?crypto.randomUUID():'')}});
+    if(error){ cpRpcErro(error); return; }
+    await bdLog('Borderô — pagamento confirmado', 'Borderô '+r.numero+': '+r.forn+' — '+money(v,true)+' em '+data);
+    closeDrawer(); toast('Pagamento confirmado — atualizando a base');
+    await recarregarBaseReal(emp); return;
+  }
   const c = (BANCOS_REAL[emp].contas||[]).find(x=>x.id===r.contaId);
   const patch = {status:'Pago', pagamento:data, valor_pago:Math.round(v*100)/100};
   if(c && !r.t.banco) patch.banco = c.banco+' — '+c.nome;
@@ -3113,7 +3473,7 @@ function bdAbrirPicker(bid){
 function bdDisponiveis(){
   const emp = state.empresa, usados = new Set(BORDERO[emp].itens.map(i=>i.titulo_pagar_id));
   const P = BD_PICK, ini = P.vIni?new Date(P.vIni+'T00:00:00'):null, fim = P.vFim?new Date(P.vFim+'T23:59:59'):null, q = P.busca.trim().toLowerCase();
-  return (PAGAR[emp]||[]).filter(t=>t.uid && t.status!=='Pago' && !t.pgto && !usados.has(t.uid) &&
+  return (PAGAR[emp]||[]).filter(t=>t.uid && (t.ctrl ? (t.status!=='Pago' && t.status!=='Cancelado') : (t.status!=='Pago' && !t.pgto)) && !usados.has(t.uid) &&
     (!ini || (t.venc && t.venc>=ini)) && (!fim || (t.venc && t.venc<=fim)) && (!q || (t.forn||'').toLowerCase().includes(q)))
     .sort((a,b)=>(a.venc||0)-(b.venc||0));
 }
@@ -4979,6 +5339,32 @@ body.dark .card{border-color:var(--border)}
 .rec-calc>div.off{color:var(--text3)}
 .rec-calc>div.tot{background:var(--accent-soft);font-weight:600;font-size:13.5px;border-bottom:none}
 .rec-calc>div.tot b{font-weight:700}
+
+/* Contas a Pagar — controle de pagamentos */
+.cp-tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;font-size:10.5px;font-weight:600;color:var(--text2);background:var(--surface2,rgba(0,0,0,.05));vertical-align:middle}
+.cp-tag.warn{color:var(--warn);background:var(--warn-soft)}
+.cp-sub{font-size:11px;color:var(--text2);margin-top:2px}
+.cp-sub.neg{color:var(--neg)}
+.cp-alert{display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:14px;border-radius:10px;font-size:12.5px;color:var(--warn);background:var(--warn-soft);border:1px solid rgba(217,119,6,.25)}
+.cp-alert span{flex:1;color:var(--text)}
+.cp-alert.neg{color:var(--neg);background:var(--neg-soft);border-color:rgba(220,38,38,.25)}
+.cp-li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px}
+.cp-li>span:first-child{color:var(--text2)}
+.cp-li>span:last-child{font-weight:500;text-align:right;max-width:62%}
+.cp-sec{margin:18px 0 8px;font-size:11.5px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--text2)}
+.cp-vazio{font-size:12.5px;color:var(--text2);padding:4px 0}
+.cp-obs{margin-top:10px;padding:10px 12px;border-radius:9px;background:var(--surface2,rgba(0,0,0,.04));font-size:12.5px;white-space:pre-wrap}
+.cp-pg{width:100%;min-width:0!important}
+.cp-pg th,.cp-pg td{padding:8px 6px!important;vertical-align:top;font-size:12.5px;white-space:normal}
+.cp-pg td:last-child{width:1%;white-space:nowrap}
+.cp-estornado td{opacity:.6}
+.cp-estornado td.num{text-decoration:line-through}
+.cp-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cp-row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+.cp-inline{display:flex;gap:8px}.cp-inline select{flex:1}
+.cp-total{margin:-2px 0 14px;font-size:13px;color:var(--text2)}.cp-total b{color:var(--text);font-size:14px}
+.cp-hist{display:grid;grid-template-columns:130px 1fr;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--text2)}
+.cp-hist>div:last-child{color:var(--text);word-break:break-word}
 </style>
 <script>
 /* =========================== IDENTIDADE POR EMPRESA =========================== */
@@ -5991,9 +6377,9 @@ function rpPrevisaoDiaria(ateDia){
     let d = rpDia(t.venc); if(d<hoje) d = hoje;                 // vencidos rolam para hoje
     const k = isoDate(d); if(!(k in idx)) return;
     const o = dias[idx[k]];
-    if(tipo==='p'){ o.sai += t.vprev; o.itensS.push(t); } else { o.ent += t.vprev; o.itensE.push(t); }
+    if(tipo==='p'){ o.sai += (t.saldo!=null ? t.saldo : t.vprev); o.itensS.push(t); } else { o.ent += t.vprev; o.itensE.push(t); }
   };
-  (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.uid && t.venc && t.venc>=rpCorte()).forEach(t=>lanc(t,'p'));
+  (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.status!=='Cancelado' && t.uid && t.venc && t.venc>=rpCorte()).forEach(t=>lanc(t,'p'));
   (RECEBER[emp]||[]).filter(t=>t.status!=='Recebido' && t.status!=='Cancelado' && t.venc && t.venc>=rpCorte()).forEach(t=>lanc(t,'r'));
   let s = ini;
   dias.forEach(o=>{ o.ini=s; s += o.ent - o.sai; o.fim=s; });
@@ -6007,7 +6393,7 @@ function rpDadosDia(){
   const bancos = rpSaldosBancos(emp);
   const pagosHoje = (PAGAR[emp]||[]).filter(t=>t.status==='Pago' && rpMesmoDia(t.pgto,hoje));
   const recHoje = (RECEBER[emp]||[]).filter(t=>t.status==='Recebido' && rpMesmoDia(t.rec,hoje));
-  const abertos = (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.uid && t.venc && t.venc>=rpCorte());
+  const abertos = (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.status!=='Cancelado' && t.uid && t.venc && t.venc>=rpCorte());
   const vencidos = abertos.filter(t=>t.venc && t.venc<hoje);
   const hojeVence = abertos.filter(t=>rpMesmoDia(t.venc,hoje));
   const prox7 = abertos.filter(t=>t.venc && t.venc>hoje && t.venc<=fim7).sort((a,b)=>a.venc-b.venc);
@@ -7668,16 +8054,28 @@ async function hydrateEmpresaReal(emp){
   finally{ delete CARREGANDO[emp]; }
 }
 const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio';
+// Colunas do novo Contas a Pagar (títulos com controle_pagamentos = true) — lidas
+// só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
+const COLS_PAGAR_CTRL = 'id,origem,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
+const CP_PGTOS = {}, DEPTOS = {};
 const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio';
 async function carregarEmpresaReal(emp){
   const EMP_ID = EMPRESA_IDS[emp];
   if(!EMP_ID) return;
-  const [pagarRows, receberRowsAll, contasRes, saldosRes] = await Promise.all([
+  const [pagarRows, receberRowsAll, contasRes, saldosRes, ctrlRows, pgtoRows, deptRes] = await Promise.all([
     fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR, o).eq('empresa_id', EMP_ID).order('id')),
     fetchAllRows(o=>sb.from('titulos_receber').select(COLS_RECEBER, o).eq('empresa_id', EMP_ID).order('id')),
     sb.from('contas_bancarias').select('*').eq('empresa_id', EMP_ID).eq('ativa', true),
-    sb.from('saldos_bancarios').select('*').eq('empresa_id', EMP_ID).order('data',{ascending:false})
+    sb.from('saldos_bancarios').select('*').eq('empresa_id', EMP_ID).order('data',{ascending:false}),
+    fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL, o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')).catch(e=>{ console.error(e); return []; }),
+    fetchAllRows(o=>sb.from('pagar_pagamentos').select('*', o).eq('empresa_id', EMP_ID).order('id')).catch(e=>{ console.error(e); return []; }),
+    sb.from('departamentos').select('id,nome,ativo').eq('empresa_id', EMP_ID).order('nome')
   ]);
+  DEPTOS[emp] = (deptRes && deptRes.data) || [];
+  const ctrlMap = {}; ctrlRows.forEach(c=>ctrlMap[c.id]=c);
+  const pgtoMap = {}; pgtoRows.forEach(g=>{ (pgtoMap[g.titulo_id]=pgtoMap[g.titulo_id]||[]).push(g); });
+  Object.values(pgtoMap).forEach(a=>a.sort((x,y)=>x.data_pagamento<y.data_pagamento?-1:x.data_pagamento>y.data_pagamento?1:(x.created_at<y.created_at?-1:1)));
+  CP_PGTOS[emp] = pgtoMap;
 
   // Empresa sem nenhum título importado continua com a base demonstrativa.
   if(emp!=='AGIBENS' && !pagarRows.length && !receberRowsAll.length) return;
@@ -7694,13 +8092,27 @@ async function carregarEmpresaReal(emp){
 
   PAGAR[emp] = pagarRows.map(r=>{
     const venc = parseYMD(r.vencimento), pgto = parseYMD(r.pagamento);
+    const c = ctrlMap[r.id];
     let status = r.status;
-    if(status==='Em aberto' && venc && venc < HOJE) status='Vencido';
-    return {id:'CP-'+r.id.slice(0,8), uid:r.id, forn:r.fornecedor, doc:'', desc:r.fornecedor,
+    if(!c && status==='Em aberto' && venc && venc < HOJE) status='Vencido';
+    const t = {id:'CP-'+r.id.slice(0,8), uid:r.id, forn:r.fornecedor, doc:'', desc:r.fornecedor,
       conta:r.conta_codigo, centro:r.centro||'', banco:r.banco||'',
       comp:compStr(venc), emissao:venc, venc, pgto,
       vprev:Number(r.valor_previsto), vpago:Number(r.valor_pago||0), status,
       coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null};
+    if(c){
+      // Novo Contas a Pagar: status/valor pago/datas vêm dos pagamentos (pagar_pagamentos).
+      const pgs = pgtoMap[r.id] || [];
+      const principal = pgs.filter(g=>!g.estornado).reduce((s,g)=>s+Number(g.valor_principal),0);
+      const dep = DEPTOS[emp].find(d=>d.id===c.departamento_id);
+      Object.assign(t, {ctrl:true, x:c, pagamentos:pgs, principal,
+        saldo: status==='Cancelado' ? 0 : Math.max(0, Math.round((t.vprev-principal)*100)/100),
+        doc:c.nota_fiscal||'', desc:c.descricao||r.fornecedor, emissao:parseYMD(c.emissao)||venc,
+        comp:c.competencia_data ? compStr(parseYMD(c.competencia_data)) : compStr(venc),
+        depto:dep?dep.nome:'', centro:(dep?dep.nome:'')||r.centro||'', placa:c.placa||'',
+        etapa:c.etapa||'', docSit:c.doc_situacao||''});
+    }
+    return t;
   });
 
   RECEBER[emp] = receberRows.map(r=>{
@@ -7720,6 +8132,21 @@ async function carregarEmpresaReal(emp){
   const newVal = {};
   analiticas().forEach(a=>{ newVal[a.c] = {prev:Array(12).fill(0), real:Array(12).fill(0)}; });
   PAGAR[emp].forEach(t=>{
+    if(t.ctrl){
+      // Novo Contas a Pagar — regime de caixa por pagamento (não estornado):
+      // principal − desconto na categoria; juros em 3.4.03; multa em 3.4.04.
+      if(t.status==='Cancelado') return;
+      if(t.venc && t.venc.getFullYear()===ANO && newVal[t.conta]) newVal[t.conta].prev[t.venc.getMonth()] += t.vprev;
+      t.pagamentos.filter(g=>!g.estornado).forEach(g=>{
+        const dg = parseYMD(g.data_pagamento); if(!dg || dg.getFullYear()!==ANO) return;
+        const m = dg.getMonth();
+        const add = (cod, val)=>{ const k = newVal[cod] ? cod : t.conta; if(val && newVal[k]) newVal[k].real[m] += val; };
+        add(t.conta, Number(g.valor_principal) - Number(g.desconto));
+        add('3.4.03', Number(g.juros));
+        add('3.4.04', Number(g.multa));
+      });
+      return;
+    }
     if(t.venc && t.venc.getFullYear()===ANO && newVal[t.conta]) newVal[t.conta].prev[t.venc.getMonth()] += t.vprev;
     if(t.pgto && t.pgto.getFullYear()===ANO && newVal[t.conta]) newVal[t.conta].real[t.pgto.getMonth()] += t.vpago;
   });
