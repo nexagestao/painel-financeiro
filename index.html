@@ -3297,7 +3297,8 @@ function cpDadosPagamentoHtml(t){
   h += cpLiCopiar('Favorecido', t.forn);
   if(f) h += cpLiCopiar('CPF / CNPJ', f.documento);
   if(f && f.recebe_por) h += '<div class="cp-li"><span>Recebe por</span><span>'+esc(f.recebe_por)+(f.recebe_por!=='Boleto'?(f.hinova_cadastrado?' · <span class="status-badge st-pago">cadastrado na Hinova</span>':' · <span class="status-badge st-aberto">não cadastrado na Hinova</span>'):'')+'</span></div>';
-  if(f) h += cpLiCopiar('Chave PIX'+(f.pix_tipo?' ('+esc(f.pix_tipo)+')':''), f.pix_chave);
+  if(f && f.pix_chave) h += cpLiCopiar('Chave PIX'+(f.pix_tipo?' ('+esc(f.pix_tipo)+')':''), f.pix_chave);
+  else if(!f || f.recebe_por!=='Boleto') h += '<div class="cp-li"><span>Chave PIX</span><span><span class="status-badge st-pend">não cadastrada</span> <span class="cp-sub">complete no cadastro do fornecedor (Editar)</span></span></div>';
   if(f && f.banco) h += cpLiCopiar('Banco', f.banco);
   if(f && f.agencia) h += cpLiCopiar('Agência', f.agencia);
   if(f && f.conta) h += cpLiCopiar('Conta', f.conta);
@@ -3437,7 +3438,11 @@ async function cpForm(uid){
   h += '<div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(d=>opt(d.id,d.nome,x.departamento_id||'')).join('')+'</select>'+
        '<button class="btn sm ghost" type="button" onclick="cpNovoDepto()">'+icon('plus',12)+' Novo</button></div></div>';
   h += f2(fld('cpComp','Competência', comp, 'month'), fld('cpEmis','Emissão', x.emissao||'', 'date'));
-  h += f2(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date'), fld('cpValor','Valor (R$) *', t?String(t.vprev.toFixed(2)).replace('.',','):''));
+  // despesa paga: vencimento e valor travados (o banco também bloqueia). Correção: estorno + novo pagamento.
+  const travaPago = !!(t && t.status==='Pago');
+  const trv = html=>travaPago ? html.replace('<input ','<input disabled title="Despesa paga: para corrigir, estorne o pagamento" ') : html;
+  h += f2(trv(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date')), trv(fld('cpValor','Valor (R$) *', t?String(t.vprev.toFixed(2)).replace('.',','):'')));
+  if(travaPago) h += '<div class="cp-sub" style="margin:-4px 0 10px">Despesa paga: vencimento e valor ficam travados. Os demais dados podem ser corrigidos. Para mudar valor ou data, estorne o pagamento e registre de novo.</div>';
   if(t && t.principal>0) h+='<div class="cp-sub" style="margin:-6px 0 12px">Já quitado: '+cpMoney(t.principal)+' — o valor não pode ficar abaixo disso.</div>';
   h += f2(fld('cpNF','Nota fiscal', x.nota_fiscal||''), '<div class="field"><label>Documento fiscal</label><select id="cpDocSit">'+CP_DOCSIT.map(o=>opt(o,o,x.doc_situacao||'Pendente')).join('')+'</select></div>');
   h += f2('<div class="field"><label>Etapa</label><select id="cpEtapa"><option value="">—</option>'+CP_ETAPAS.map(o=>opt(o,o,x.etapa||'')).join('')+'</select></div>',
