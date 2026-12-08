@@ -3248,7 +3248,8 @@ const COOP_SEM = 'Não identificado';
 expandState.coop = {};
 state.coopDim = 'regional';
 state.coopRegional = '';
-state.coopSel = {cooperativa:null, regional:null};   // null = todas; array = só as escolhidas
+state.volCoop = '';                                  // filtro de cooperativa na visão por voluntário
+state.coopSel = {cooperativa:null, regional:null, voluntario:null};   // null = todas; array = só as escolhidas
 state.coopCols = 'chaves';                            // 'chaves' (uma coluna por coop/regional) | 'meses'
 function coopNome(x){ const s=String(x||'').replace(/\s+/g,' ').trim(); return s ? s.toUpperCase() : COOP_SEM; }
 function coopRaiz(code){
@@ -3258,7 +3259,31 @@ function coopRaiz(code){
 function coopChave(t){ return coopNome(state.coopDim==='regional' ? t.regional : t.coop); }
 /* Chaves do título: na visão por cooperativa, um título com várias cooperativas no SGA
    (cooperativa_rateio) aparece em todas elas, com o valor dividido igualmente. */
-function coopChaves(t){ return state.coopDim==='cooperativa' && t.coopRateio && t.coopRateio.length>1 ? t.coopRateio.map(coopNome) : [coopChave(t)]; }
+function coopChaves(t){ return coopPartes(t).map(p=>p.chave); }
+/* Partes do título na dimensão atual: [{chave, peso, coop}].
+   Com rateio (titulo_rateio_partes), cada cooperativa/voluntário recebe o seu percentual;
+   sem ele, cai na cooperativa/voluntário do próprio título. */
+function coopPartes(t){
+  const dim=state.coopDim;
+  if(dim==='regional') return [{chave:coopNome(t.regional), peso:1, coop:coopNome(t.coop)}];
+  if(t.partes && t.partes.length){
+    const m={};
+    t.partes.forEach(p=>{
+      const k = coopNome(dim==='voluntario' ? p.voluntario : p.cooperativa);
+      const c = coopNome(p.cooperativa);
+      const id = dim==='voluntario' ? k+'\u0001'+c : k;
+      (m[id]=m[id]||{chave:k, peso:0, coop:c}).peso += Number(p.peso)||0;
+    });
+    return Object.values(m);
+  }
+  if(dim==='voluntario') return [{chave:coopNome(t.vol), peso:1, coop:coopNome(t.coop)}];
+  if(t.coopRateio && t.coopRateio.length>1){
+    const pesos = t.coopPesos && t.coopPesos.length===t.coopRateio.length ? t.coopPesos : null;
+    return t.coopRateio.map((n,i)=>({chave:coopNome(n), peso:pesos?pesos[i]:1/t.coopRateio.length, coop:coopNome(n)}));
+  }
+  return [{chave:coopNome(t.coop), peso:1, coop:coopNome(t.coop)}];
+}
+function coopNomeDim(pl){ return state.coopDim==='regional' ? (pl?'regionais':'regional') : state.coopDim==='voluntario' ? (pl?'voluntários':'voluntário') : (pl?'cooperativas':'cooperativa'); }
 /* Lançamentos do período selecionado, já com chave (cooperativa/regional),
    grupo da DRE simplificada e valor com sinal. */
 function coopLancamentos(){
@@ -3270,18 +3295,18 @@ function coopLancamentos(){
       const g=coopRaiz(t.conta); if(!g) return;
       if(state.coopDim==='cooperativa' && state.coopRegional && coopNome(t.regional)!==state.coopRegional) return;
       const sel=state.coopSel[state.coopDim];
-      const chaves=coopChaves(t);
-      // rateio do Contas a Pagar guarda o percentual de cada cooperativa; sem ele, divide igual
-      const pesos = chaves.length>1 && t.coopPesos && t.coopPesos.length===chaves.length ? t.coopPesos : null;
+      // na visão por voluntário, o filtro de cooperativa fica só com as partes daquela cooperativa
+      const partes=coopPartes(t).filter(p=>!(state.coopDim==='voluntario' && state.volCoop && p.coop!==state.volCoop));
+      if(!partes.length) return;
       meses.forEach(m=>{
         const info=tituloInfoMes(t,tipo,m,reg); if(!info) return;
         // receber soma, pagar subtrai; com rateio, o valor é dividido igualmente entre as cooperativas
         const base = (tipo==='receber' ? info.valor : -info.valor);
-        chaves.forEach((chave,ci)=>{
-          const val = base * (pesos ? pesos[ci] : 1/chaves.length);
+        partes.forEach(p=>{
+          const chave=p.chave, val = base * p.peso;
           if(sel && !sel.includes(chave)) return;
           out.push({t, tipo, m, g, conta:t.conta, chave, col:state.coopCols==='meses'?'M'+m:chave, valor:val,
-            rateio:chaves.length>1?chaves.length:0, data:info.data, status:info.status});
+            rateio:t.partes && t.partes.length>1 || (t.coopRateio && t.coopRateio.length>1) ? p.peso : 0, data:info.data, status:info.status});
         });
       });
     });
@@ -3289,6 +3314,7 @@ function coopLancamentos(){
   return out;
 }
 function setCoopDim(d){ state.coopDim=d; state.coopRegional=''; render(); }
+function setVolCoop(c){ state.volCoop=c; render(); }
 function setCoopRegional(r){ state.coopRegional=r; render(); }
 function setCoopCols(c){ state.coopCols=c; render(); }
 /* Modo apresentação: tela cheia do navegador + esconde menu/topo. A classe fica no body,
@@ -3315,7 +3341,7 @@ function coopMenuMarcar(on){ document.querySelectorAll('#coopMenu label[data-k]'
 function coopMenuAplicar(){
   const boxes=[...document.querySelectorAll('#coopMenu label[data-k] input')];
   const marcadas=boxes.filter(b=>b.checked).map(b=>b.closest('label').dataset.k);
-  if(!marcadas.length){ toast('Selecione ao menos uma '+(state.coopDim==='regional'?'regional':'cooperativa')); return; }
+  if(!marcadas.length){ toast('Selecione ao menos um(a) '+coopNomeDim(false)); return; }
   state.coopSel[state.coopDim] = marcadas.length===boxes.length ? null : marcadas;
   render();
 }
@@ -3325,32 +3351,38 @@ document.addEventListener('click', e=>{
 });
 let COOP_CACHE=null;
 function renderCooperativas(){
-  const dimSeg='<div class="seg">'+[['cooperativa','Cooperativa'],['regional','Regional']].map(([k,n])=>
+  const dimSeg='<div class="seg">'+[['cooperativa','Cooperativa'],['voluntario','Voluntário'],['regional','Regional']].map(([k,n])=>
     '<button class="'+(state.coopDim===k?'on':'')+'" onclick="setCoopDim(\''+k+'\')">'+n+'</button>').join('')+'</div>';
   const regionais=[...new Set([...(PAGAR[state.empresa]||[]),...(RECEBER[state.empresa]||[])].map(t=>coopNome(t.regional)))].sort();
   const regSel = state.coopDim==='cooperativa' && regionais.length>1 ?
     '<select class="btn sm" style="max-width:260px" onchange="setCoopRegional(this.value)"><option value="">Todas as regionais</option>'+
     regionais.map(r=>'<option'+(r===state.coopRegional?' selected':'')+' value="'+esc(r)+'">'+esc(r)+'</option>').join('')+'</select>' : '';
-  const nomeDim = state.coopDim==='regional' ? 'regional' : 'cooperativa', nomeDimPl = state.coopDim==='regional' ? 'regionais' : 'cooperativas';
+  let volSel='';
+  if(state.coopDim==='voluntario'){
+    const coops=[...new Set([...(PAGAR[state.empresa]||[]),...(RECEBER[state.empresa]||[])].filter(t=>t.conta && coopRaiz(t.conta)).flatMap(t=>coopPartes(t).map(p=>p.coop)))].sort();
+    volSel='<select class="btn sm" style="max-width:260px" onchange="setVolCoop(this.value)"><option value="">Todas as cooperativas</option>'+
+      coops.map(c=>'<option'+(c===state.volCoop?' selected':'')+' value="'+esc(c)+'">'+esc(c)+'</option>').join('')+'</select>';
+  }
+  const nomeDim = coopNomeDim(false), nomeDimPl = coopNomeDim(true);
   // opções do menu: todas as chaves da dimensão atual (respeitando o filtro de regional)
   const opcoes=[...new Set([...(PAGAR[state.empresa]||[]),...(RECEBER[state.empresa]||[])]
     .filter(t=>t.conta && coopRaiz(t.conta) && !(state.coopDim==='cooperativa' && state.coopRegional && coopNome(t.regional)!==state.coopRegional))
-    .flatMap(coopChaves))].sort((a,b)=>a===COOP_SEM?1:b===COOP_SEM?-1:a.localeCompare(b));
+    .flatMap(t=>coopPartes(t).filter(p=>!(state.coopDim==='voluntario' && state.volCoop && p.coop!==state.volCoop)).map(p=>p.chave)))].sort((a,b)=>a===COOP_SEM?1:b===COOP_SEM?-1:a.localeCompare(b));
   const sel=state.coopSel[state.coopDim];
   const nSel = sel ? sel.filter(k=>opcoes.includes(k)).length : opcoes.length;
-  const ddLbl = !sel ? 'Todas as '+nomeDimPl+' ('+opcoes.length+')' : nSel+' de '+opcoes.length+' '+nomeDimPl;
+  const ddLbl = !sel ? (state.coopDim==='voluntario'?'Todos os ':'Todas as ')+nomeDimPl+' ('+opcoes.length+')' : nSel+' de '+opcoes.length+' '+nomeDimPl;
   const menu='<div class="coop-dd" style="position:relative;display:inline-block">'+
     '<button class="btn sm" onclick="toggleCoopMenu(event)">'+icon('filter',14)+' '+esc(ddLbl)+' '+icon('chevD',12)+'</button>'+
     '<div id="coopMenu" style="display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:60;width:360px;max-width:80vw;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 32px rgba(16,24,40,.18);padding:10px">'+
       '<input type="text" placeholder="Buscar '+nomeDim+'..." oninput="coopMenuFiltro(this.value)" style="width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:inherit;font:inherit;font-size:13px">'+
-      '<div style="display:flex;gap:6px;margin:8px 0"><button class="btn sm ghost" onclick="coopMenuMarcar(true)">Marcar todas</button><button class="btn sm ghost" onclick="coopMenuMarcar(false)">Desmarcar todas</button></div>'+
+      '<div style="display:flex;gap:6px;margin:8px 0"><button class="btn sm ghost" onclick="coopMenuMarcar(true)">Marcar tudo</button><button class="btn sm ghost" onclick="coopMenuMarcar(false)">Desmarcar tudo</button></div>'+
       '<div style="max-height:300px;overflow:auto;border-top:1px solid var(--border);padding-top:4px">'+
       opcoes.map(k=>'<label data-k="'+esc(k)+'" style="display:flex;align-items:center;gap:8px;padding:5px 2px;font-size:12.5px;cursor:pointer"><input type="checkbox"'+(!sel||sel.includes(k)?' checked':'')+'>'+esc(k)+'</label>').join('')+
       '</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn sm primary" onclick="coopMenuAplicar()">Aplicar</button></div>'+
     '</div></div>';
   const colSeg='<div class="seg">'+[['chaves','Por '+nomeDim],['meses','Mês a mês']].map(([k,n])=>
     '<button class="'+(state.coopCols===k?'on':'')+'" onclick="setCoopCols(\''+k+'\')">'+n+'</button>').join('')+'</div>';
-  let h=pageHead('Resultado por '+(state.coopDim==='regional'?'Regional':'Cooperativa'),'',regSel+menu+colSeg+dimSeg+'<button class="btn sm ghost" onclick="toggleApresentacao()">'+icon('eye',14)+(document.body.classList.contains('modo-apres')?' Sair da tela cheia':' Tela cheia')+'</button>');
+  let h=pageHead('Resultado por '+(state.coopDim==='regional'?'Regional':state.coopDim==='voluntario'?'Voluntário':'Cooperativa'),'',regSel+volSel+menu+colSeg+dimSeg+'<button class="btn sm ghost" onclick="toggleApresentacao()">'+icon('eye',14)+(document.body.classList.contains('modo-apres')?' Sair da tela cheia':' Tela cheia')+'</button>');
 
   if(!temBaseReal()){
     h+='<div class="card"><div class="empty" style="padding:30px"><div class="t1">'+esc(EMPRESAS[state.empresa].curto)+' ainda não possui base de títulos importada.</div>'+
@@ -3390,7 +3422,7 @@ function renderCooperativas(){
     kpi('Receita no período', money(tRec), null, '', 'pos')+
     kpi('Resultado comercial', money(tRc), null, '', tRc>=0?'pos':'neg')+
     kpi('Margem comercial', Math.abs(tRec)>0.005?pct(tRc/tRec*100):'—', null, '')+
-    kpi(porMes ? 'Meses positivos / negativos' : (state.coopDim==='regional'?'Regionais':'Cooperativas')+' positivas / negativas', positivas+' / '+negativas, null, '')+
+    kpi(porMes ? 'Meses positivos / negativos' : (state.coopDim==='regional'?'Regionais positivas':state.coopDim==='voluntario'?'Voluntários positivos':'Cooperativas positivas')+' / '+(state.coopDim==='voluntario'?'negativos':'negativas'), positivas+' / '+negativas, null, '')+
     '</div>';
 
   // linhas = grupos (expansíveis até a conta analítica), colunas = cooperativas + total
@@ -3442,7 +3474,7 @@ function renderCooperativas(){
   h+='</tbody></table></div></div>';
   h+='<div style="color:var(--text2);font-size:12px;margin-top:10px">'+esc(REGIME_LBL[state.regime]||'')+' no período selecionado'+
      (porMes?', somando '+(sel?nSel+' '+nomeDimPl+' selecionada(s)':'todas as '+nomeDimPl):'')+'. '+
-     'Clique em qualquer valor para ver os lançamentos. "'+COOP_SEM+'" reúne os títulos sem '+(state.coopDim==='regional'?'regional':'cooperativa')+' informada no SGA. '+
+     'Clique em qualquer valor para ver os lançamentos. "'+COOP_SEM+'" reúne os títulos sem '+nomeDim+' informado(a) no SGA. Despesas com rateio entram em cada '+nomeDim+' pelo percentual do rateio. '+
      'Contas patrimoniais e transferências entre contas (grupo 4) não entram no resultado.</div>';
   $('content').innerHTML=h;
 }
@@ -3453,7 +3485,7 @@ function coopDrill(chave, alvo){
   const g=COOP_GRUPOS.find(x=>'@'+x.id===alvo);
   const colNome = chave==='__TOTAL__' ? 'Total' : (state.coopCols==='meses' ? MESES[+chave.slice(1)]+'/'+ANO : chave);
   const label=(g?g.nome:(acc(alvo)?alvo+' '+acc(alvo).n:alvo))+' — '+colNome;
-  DRILL_ROWS=rows.map(x=>({id:x.t.id, tipo:x.tipo, parte:(x.t.forn||x.t.cli||'')+(x.rateio?' (rateio 1/'+x.rateio+')':''), doc:x.t.doc||'', centro:x.t.centro||'',
+  DRILL_ROWS=rows.map(x=>({id:x.t.id, tipo:x.tipo, parte:(x.t.forn||x.t.cli||'')+(x.rateio?' (rateio '+fmtPct(x.rateio*100)+')':''), doc:x.t.doc||'', centro:x.t.centro||'',
     conta:x.conta, data:x.data, status:x.status, valor:x.valor}));
   DRILL_TITLE=label;
   const tot=rows.reduce((t,x)=>t+x.valor,0);
@@ -10222,19 +10254,22 @@ const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
 const COLS_PAGAR_CTRL = 'id,origem,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
 const CP_PGTOS = {}, DEPTOS = {};
-const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem';
+const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem,voluntario';
 async function carregarEmpresaReal(emp){
   const EMP_ID = EMPRESA_IDS[emp];
   if(!EMP_ID) return;
-  const [pagarRows, receberRowsAll, contasRes, saldosRes, ctrlRows, pgtoRows, deptRes] = await Promise.all([
+  const [pagarRows, receberRowsAll, contasRes, saldosRes, ctrlRows, pgtoRows, deptRes, partesRows] = await Promise.all([
     fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR, o).eq('empresa_id', EMP_ID).order('id')),
     fetchAllRows(o=>sb.from('titulos_receber').select(COLS_RECEBER, o).eq('empresa_id', EMP_ID).order('id')),
     sb.from('contas_bancarias').select('*').eq('empresa_id', EMP_ID).eq('ativa', true),
     sb.from('saldos_bancarios').select('*').eq('empresa_id', EMP_ID).order('data',{ascending:false}),
     fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL, o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')).catch(e=>{ console.error(e); return []; }),
     fetchAllRows(o=>sb.from('pagar_pagamentos').select('*', o).eq('empresa_id', EMP_ID).order('id')).catch(e=>{ console.error(e); return []; }),
-    sb.from('departamentos').select('id,nome,ativo').eq('empresa_id', EMP_ID).order('nome')
+    sb.from('departamentos').select('id,nome,ativo').eq('empresa_id', EMP_ID).order('nome'),
+    // rateio de cada despesa por cooperativa e voluntário (percentual de cada parte)
+    fetchAllRows(o=>sb.from('titulo_rateio_partes').select('titulo_id,cooperativa,voluntario,peso', o).eq('empresa_id', EMP_ID).order('titulo_id').order('cooperativa').order('voluntario')).catch(e=>{ console.error(e); return []; })
   ]);
+  const partesMap = {}; (partesRows||[]).forEach(p=>{ (partesMap[p.titulo_id]=partesMap[p.titulo_id]||[]).push(p); });
   DEPTOS[emp] = (deptRes && deptRes.data) || [];
   const ctrlMap = {}; ctrlRows.forEach(c=>ctrlMap[c.id]=c);
   const pgtoMap = {}; pgtoRows.forEach(g=>{ (pgtoMap[g.titulo_id]=pgtoMap[g.titulo_id]||[]).push(g); });
@@ -10263,7 +10298,8 @@ async function carregarEmpresaReal(emp){
       conta:r.conta_codigo, centro:r.centro||'', banco:r.banco||'',
       comp:compStr(venc), emissao:venc, venc, pgto,
       vprev:Number(r.valor_previsto), vpago:Number(r.valor_pago||0), status,
-      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||''};
+      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||'',
+      vol:r.voluntario||'', partes:partesMap[r.id]||null};
     if(!c){
       // lançamento antigo (antes do controle de pagamentos): dados cadastrais para exibir, filtrar e editar
       const dep = (DEPTOS[emp]||[]).find(d=>d.id===r.departamento_id);
@@ -10294,7 +10330,7 @@ async function carregarEmpresaReal(emp){
       desc:r.cliente, conta:r.conta_codigo, centro:'Receitas', banco:'',
       comp:compStr(venc), emissao:venc, venc, rec,
       vprev:Number(r.valor_previsto), vrec:Number(r.valor_recebido||0), status,
-      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||''};
+      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||'', vol:r.voluntario||''};
   });
 
   // DRE e Demonstrativo do Fluxo usam todos os títulos reais, de qualquer mês
