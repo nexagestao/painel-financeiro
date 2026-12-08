@@ -3732,15 +3732,18 @@ function cpObrigatorios(conta){
   return [];
 }
 const CP_CAMPO_NOME = {placa:'placa', cooperativa:'cooperativa', voluntario:'voluntário', associado:'associado'};
+// fornecedor marcado "não exige dados de veículo" (ex.: HUB, caução): placa, cooperativa, voluntário e associado ficam opcionais
+function cpFornDispensa(nome){ const n = cpNorm(nome).replace(/\s+/g,' ').trim(); return !!n && (FORNECEDORES[state.empresa]||[]).some(f=>f.dispensa_dados_veiculo && cpNorm(f.nome).replace(/\s+/g,' ').trim()===n); }
 function cpFaltando(conta, v){
   const ob = cpObrigatorios(conta); if(!ob.length) return [];
+  if(v.forn && cpFornDispensa(v.forn)) return [];
   if(v.rateio && v.rateio.length>1) return [];
   return ob.filter(k=>!String(v[k]||'').trim());
 }
 function cpPend(t){
   if(!t || !t.ctrl || t.status==='Cancelado') return [];
   const x=t.x||{};
-  return cpFaltando(t.conta, {placa:x.placa, cooperativa:t.coop, voluntario:x.voluntario, associado:x.associado, rateio:x.rateio});
+  return cpFaltando(t.conta, {placa:x.placa, cooperativa:t.coop, voluntario:x.voluntario, associado:x.associado, rateio:x.rateio, forn:t.forn});
 }
 function cpMarcas(t){
   let m='';
@@ -3823,7 +3826,7 @@ function cpAlertaNfHtml(base){
     '<button class="btn sm ghost" onclick="cpSetF(\'alerta\','+(state.cpF.alerta?'\'\'':'\'1\'')+')">'+(state.cpF.alerta?'Mostrar todas':'Ver só essas')+'</button></div>';
 }
 async function cpCarregarFornecedores(emp){
-  const { data, error } = await sb.from('fornecedores').select('id,nome,documento,pix_tipo,pix_chave,banco,agencia,conta,ativo,recebe_por,hinova_cadastrado').eq('empresa_id', EMPRESA_IDS[emp]).order('nome');
+  const { data, error } = await sb.from('fornecedores').select('id,nome,documento,pix_tipo,pix_chave,banco,agencia,conta,ativo,recebe_por,hinova_cadastrado,dispensa_dados_veiculo').eq('empresa_id', EMPRESA_IDS[emp]).order('nome');
   if(error){ console.error(error); FORNECEDORES[emp] = []; return; }
   FORNECEDORES[emp] = data||[];
 }
@@ -4094,7 +4097,7 @@ async function cpForm(uid){
        .map(g=>'<button type="button" class="btn sm ghost" onclick="cpGrupoIr(\''+g[0]+'\')">'+g[1]+'</button>').join('')+
        '<button type="button" class="btn sm ghost" style="margin-left:auto" onclick="cpGruposTodos()">Abrir/fechar todas</button></div>';
   h += grp('dados','Dados da despesa',true);
-  h += '<div class="field cp-forn-campo"><label>Fornecedor *</label><div class="cp-sug-wrap"><input type="text" id="cpForn" autocomplete="off" placeholder="Buscar por nome ou CNPJ…" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo();cpFornSug()" onfocus="cpFornSug()" onblur="setTimeout(cpFornSugFechar,200)" onkeydown="cpFornSugTecla(event)">'+
+  h += '<div class="field cp-forn-campo"><label>Fornecedor *</label><div class="cp-sug-wrap"><input type="text" id="cpForn" autocomplete="off" placeholder="Buscar por nome ou CNPJ…" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo();cpFornSug();cpObrigUI()" onfocus="cpFornSug()" onblur="setTimeout(cpFornSugFechar,200)" onkeydown="cpFornSugTecla(event)">'+
        '<div id="cpFornSug" class="cp-sug" style="display:none"></div></div><div id="cpFornInfo" class="cp-sub"></div></div>';
   h += fld('cpDesc','Descrição', t?x.descricao:'');
   // despesa paga: vencimento e valor travados (o banco também bloqueia). Correção: estorno + novo pagamento.
@@ -4302,13 +4305,14 @@ function cpRatTodas(){
   cpRatIgual();
 }
 function cpObrigUI(destacar){
-  const ob = cpObrigatorios($('cpConta')&&$('cpConta').value), rat = cpRatAtivo();
+  const disp = cpFornDispensa($('cpForn')&&$('cpForn').value);
+  const ob = disp ? [] : cpObrigatorios($('cpConta')&&$('cpConta').value), rat = cpRatAtivo();
   document.querySelectorAll('#drawer [data-ob]').forEach(el=>{
     const req = ob.includes(el.dataset.ob) && !rat;
     el.textContent = el.textContent.replace(/ \*$/,'') + (req?' *':'');
   });
   const nota = $('cpObrigNota');
-  if(nota) nota.textContent = !ob.length ? '' : rat ? '— rateada entre cooperativas' : (ob.length>1 ? '— obrigatórios nesta categoria' : '— cooperativa obrigatória nesta categoria (ou rateio)');
+  if(nota) nota.textContent = disp ? '— opcionais para este fornecedor (não exige dados de veículo)' : !ob.length ? '' : rat ? '— rateada entre cooperativas' : (ob.length>1 ? '— obrigatórios nesta categoria' : '— cooperativa obrigatória nesta categoria (ou rateio)');
   if(destacar){
     const v={placa:'cpPlaca',cooperativa:'cpCoop',voluntario:'cpVol',associado:'cpAssoc'};
     ob.forEach(k=>{ const el=$(v[k]); if(el && !rat && !String(el.value||'').trim()) el.style.borderColor='var(--neg)'; });
@@ -4715,7 +4719,7 @@ function cpFornSug(){
 function cpFornSugFechar(){ const box=$('cpFornSug'); if(box) box.style.display='none'; }
 function cpFornEscolher(i){
   const f = CP_SUG[i]; if(!f) return;
-  $('cpForn').value = f.nome; cpFornSugFechar(); cpFornInfo();
+  $('cpForn').value = f.nome; cpFornSugFechar(); cpFornInfo(); cpObrigUI();
 }
 function cpFornSugTecla(e){
   const box = $('cpFornSug'); if(!box || box.style.display==='none' || !CP_SUG.length) return;
@@ -4742,7 +4746,7 @@ async function cpFornGravar(emp, nome){
     ({ error } = await sb.from('fornecedores').update(Object.assign({}, dados, {updated_at:new Date().toISOString(), updated_by:currentUser?currentUser.id:null})).eq('id', f.id));
     if(!error) Object.assign(f, dados);
   } else {
-    let r = await sb.from('fornecedores').insert(Object.assign({empresa_id:EMPRESA_IDS[emp], nome:nome.trim()}, dados)).select('id,nome,documento,pix_tipo,pix_chave,banco,agencia,conta,ativo,recebe_por,hinova_cadastrado').single();
+    let r = await sb.from('fornecedores').insert(Object.assign({empresa_id:EMPRESA_IDS[emp], nome:nome.trim()}, dados)).select('id,nome,documento,pix_tipo,pix_chave,banco,agencia,conta,ativo,recebe_por,hinova_cadastrado,dispensa_dados_veiculo').single();
     error = r.error;
     if(!error) (FORNECEDORES[emp]=FORNECEDORES[emp]||[]).push(r.data);
   }
@@ -4817,7 +4821,7 @@ async function cpSalvar(uid, confirmarDup, escopoEscolhido){
     const sp = rat.reduce((a,r)=>a+r.pct,0);
     if(Math.abs(sp-100)>0.05){ toast('Rateio: os percentuais somam '+fmtPct(sp)+' (precisa fechar 100%)'); return; }
   }
-  const falta = cpFaltando(g('cpConta'), {placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), rateio:rat});
+  const falta = cpFaltando(g('cpConta'), {placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), rateio:rat, forn:g('cpForn')});
   if(falta.length){ toast('Para esta categoria, preencha: '+falta.map(k=>CP_CAMPO_NOME[k]).join(', ')); cpObrigUI(true); return; }
   const p = {empresa_id:EMPRESA_IDS[emp], id:uid||'', fornecedor:g('cpForn'), descricao:g('cpDesc'), conta_codigo:g('cpConta'),
     departamento_id:g('cpDep'), competencia_data:g('cpComp')?g('cpComp')+'-01':'', emissao:g('cpEmis'), vencimento:g('cpVenc'),

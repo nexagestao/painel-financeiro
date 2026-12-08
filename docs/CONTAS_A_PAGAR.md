@@ -206,6 +206,7 @@ Extratos importados em 06/12/2026: Itaú de agosto a novembro, Hinova e Asaas de
 | `20261206_19_pagar_lote.sql` | Fase 3: tabela `pagar_lotes`, `auditoria.lote_id` e `pagar_lote` (prévia e gravação tudo-ou-nada de baixa, edição e cancelamento em lote, reaproveitando as funções unitárias). |
 | `20261206_20_pagar_lote_obrigatorios.sql` | No lote, `pagar_salvar` só cobra os campos obrigatórios da categoria quando o lote muda categoria, placa ou cooperativa. |
 | `20261206_21_conc_recebimento_dia.sql` | Conciliação: vínculo `recebimento` (entradas de um dia, de uma conta, conferidas pela soma) em `conc__grupo` e na restrição de `extrato_lancamentos.vinculo`. |
+| `20261208_22_fornecedor_dispensa_dados_veiculo.sql` | `fornecedores.dispensa_dados_veiculo`: o fornecedor marcado (HUB) dispensa placa, cooperativa, voluntário e associado mesmo em sinistro, assistência e rastreador (`pagar_salvar` e a tela). |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
