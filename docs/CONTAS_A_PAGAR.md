@@ -107,6 +107,7 @@ No detalhe de uma despesa sem repetição aparece o botão **"Criar repetição"
   - Despesa rateada entre cooperativas dispensa placa, voluntário e associado.
 - **Pendências:** despesas já lançadas sem esses dados ganham a marca "Dados" na lista, um aviso com o filtro "Ver só essas" e um alerta no detalhe. A baixa não é bloqueada.
 - **Rateio** (`titulos_pagar.rateio` = `[{cooperativa, pct}]`, soma 100%): a despesa é paga cheia uma vez só. Os nomes também vão para `cooperativa_rateio`. O "Resultado por Cooperativa" usa o percentual de cada uma (antes dividia igual). Na tela há os botões "Dividir igualmente" e "Todas as ativas", e cada linha pode ser preenchida por % ou por valor.
+- **Rateio por placa** (NF com várias placas, ex.: guincho de 4 placas): no mesmo "Ratear o valor", escolha "Por placa". Cada linha tem placa e valor; cooperativa, associado e voluntário vêm da base de placas (busca exata). Placa fora da base (terceiro) aparece marcada e a cooperativa é escolhida à mão. Fica em `titulos_pagar.rateio` = `[{placa, cooperativa, associado, voluntario, valor, pct}]`; `cooperativa_rateio` guarda as cooperativas distintas (com uma só, ela vai também em `cooperativa`). Regras no banco: pelo menos duas placas, placa sem repetir, cooperativa em toda linha (pode repetir entre placas), valor > 0 e soma das placas = valor da despesa. O "Resultado por Cooperativa" soma as placas de cada cooperativa. As placas aparecem na lista e na busca/filtro de placa. Lançamentos antigos (MGF/planilha) não têm rateio.
 - **Departamento:** o antigo "Centro (legado)" da planilha virou departamento (migration 09). No detalhe aparece um campo só.
 
 ## Base de placas (relatório do SGA)
@@ -216,6 +217,7 @@ Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramen
 | `20261206_20_pagar_lote_obrigatorios.sql` | No lote, `pagar_salvar` só cobra os campos obrigatórios da categoria quando o lote muda categoria, placa ou cooperativa. |
 | `20261206_21_conc_recebimento_dia.sql` | Conciliação: vínculo `recebimento` (entradas de um dia, de uma conta, conferidas pela soma) em `conc__grupo` e na restrição de `extrato_lancamentos.vinculo`. |
 | `20261208_22_fornecedor_dispensa_dados_veiculo.sql` | `fornecedores.dispensa_dados_veiculo`: o fornecedor marcado (HUB) dispensa placa, cooperativa, voluntário e associado mesmo em sinistro, assistência e rastreador (`pagar_salvar` e a tela). |
+| `20261208_23_pagar_rateio_placa.sql` | `pagar_salvar` aceita rateio por placa (`{placa, cooperativa, valor}` por linha): valida placas distintas, cooperativa cadastrada em cada linha e soma = valor da despesa; calcula o `pct`. |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.

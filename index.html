@@ -3746,12 +3746,24 @@ function cpPend(t){
   const x=t.x||{};
   return cpFaltando(t.conta, {placa:x.placa, cooperativa:t.coop, voluntario:x.voluntario, associado:x.associado, rateio:x.rateio, forn:t.forn});
 }
+/* Rateio por placa (NF com várias placas): linhas {placa, cooperativa, associado, voluntario, valor, pct}.
+   Rateio por cooperativa: linhas {cooperativa, pct}. Os dois ficam em titulos_pagar.rateio. */
+function cpRatPorPlaca(r){ return Array.isArray(r) && r.length>1 && r.some(z=>z && z.placa); }
+/* Peso de cada cooperativa de cooperativa_rateio (na mesma ordem): soma os percentuais das linhas dela. */
+function cpPesosCoop(rat, nomes){
+  if(!Array.isArray(rat) || rat.length<2) return null;
+  if(!Array.isArray(nomes) || nomes.length<2) return cpRatPorPlaca(rat) ? null : rat.map(z=>Number(z.pct)/100);
+  const up = v=>String(v||'').replace(/\s+/g,' ').trim().toUpperCase();
+  return nomes.map(n=>rat.filter(z=>up(z.cooperativa)===up(n)).reduce((a,z)=>a+Number(z.pct||0),0)/100);
+}
 function cpMarcas(t){
   let m='';
-  if(t.placa) m+='<span class="cp-tag">'+esc(t.placa)+'</span>';
+  const rp = t.x && cpRatPorPlaca(t.x.rateio);
+  if(t.placa && !rp) m+='<span class="cp-tag">'+esc(t.placa)+'</span>';
+  if(rp) m+='<span class="cp-tag" title="'+esc(t.x.rateio.map(z=>z.placa+' '+cpMoney(Number(z.valor))+' ('+(z.cooperativa||'—')+')').join(' · '))+'">'+t.x.rateio.length+' placas</span>';
   const pd = cpPend(t);
   if(pd.length) m+='<span class="cp-tag warn" title="Falta: '+esc(pd.map(k=>CP_CAMPO_NOME[k]).join(', '))+'">Dados</span>';
-  if(t.x && Array.isArray(t.x.rateio) && t.x.rateio.length>1) m+='<span class="cp-tag" title="'+esc(t.x.rateio.map(z=>z.cooperativa+' '+fmtPct(z.pct)).join(' · '))+'">Rateio '+t.x.rateio.length+'</span>';
+  if(t.x && Array.isArray(t.x.rateio) && t.x.rateio.length>1 && !rp) m+='<span class="cp-tag" title="'+esc(t.x.rateio.map(z=>z.cooperativa+' '+fmtPct(z.pct)).join(' · '))+'">Rateio '+t.x.rateio.length+'</span>';
   if(cpAlerta(t)) m+='<span class="cp-tag warn" title="'+esc(t.etapa==='Aguardando NF'?'Aguardando nota fiscal':'Documento pendente')+'">NF</span>';
   return m;
 }
@@ -3917,7 +3929,12 @@ function cpDetalhe(uid){
   if(t.coop) h+=li('Cooperativa', esc(t.coop));
   if(x.voluntario) h+=li('Voluntário', esc(x.voluntario));
   if(x.associado) h+=li('Associado', esc(x.associado));
-  if(Array.isArray(x.rateio) && x.rateio.length>1){
+  if(cpRatPorPlaca(x.rateio)){
+    h+='<div class="cp-sec">Rateio por placa</div><table class="tbl cp-pg"><thead><tr><th>Placa</th><th>Associado</th><th>Cooperativa</th><th class="num">Valor</th></tr></thead><tbody>'+
+      x.rateio.map(z=>'<tr><td>'+esc(z.placa)+'</td><td>'+esc(z.associado||'—')+'</td><td>'+esc(z.cooperativa||'—')+'</td><td class="num">'+cpMoney(Number(z.valor))+'</td></tr>').join('')+'</tbody></table>';
+    const pc = {}; x.rateio.forEach(z=>{ const k=z.cooperativa||'—'; pc[k]=(pc[k]||0)+Number(z.valor); });
+    if(Object.keys(pc).length>1) h+='<div class="cp-sub" style="margin:-4px 0 10px">Por cooperativa: '+Object.entries(pc).map(([k,v])=>esc(k)+' '+cpMoney(v)).join(' · ')+'</div>';
+  } else if(Array.isArray(x.rateio) && x.rateio.length>1){
     h+='<div class="cp-sec">Rateio entre cooperativas</div><table class="tbl cp-pg"><thead><tr><th>Cooperativa</th><th class="num">%</th><th class="num">Valor</th></tr></thead><tbody>'+
       x.rateio.map(z=>'<tr><td>'+esc(z.cooperativa)+'</td><td class="num">'+fmtPct(z.pct)+'</td><td class="num">'+cpMoney(t.vprev*Number(z.pct)/100)+'</td></tr>').join('')+'</tbody></table>';
   }
@@ -4019,7 +4036,7 @@ const CP_HIST_ROT = {descricao:'Descrição', fornecedor:'Fornecedor', fornecedo
   competencia_data:'Competência', competencia:'Competência', emissao:'Emissão', vencimento:'Vencimento', valor_previsto:'Valor', valor_pago:'Valor pago', pagamento:'Data do pagamento',
   juros:'Juros', multa:'Multa', desconto:'Desconto', status:'Situação', nota_fiscal:'Nota fiscal', doc_situacao:'Documento fiscal', etapa:'Etapa', banco:'Forma de pagamento',
   conta_bancaria_id:'Conta de pagamento', linha_digitavel:'Linha digitável', placa:'Placa', cooperativa:'Cooperativa', voluntario:'Voluntário', associado:'Associado',
-  rateio:'Rateio entre cooperativas', cooperativa_rateio:'Rateio (cooperativas)', responsavel:'Responsável', anexo_url:'Link do documento', observacao:'Observações',
+  rateio:'Rateio (cooperativas ou placas)', cooperativa_rateio:'Rateio (cooperativas)', responsavel:'Responsável', anexo_url:'Link do documento', observacao:'Observações',
   documento:'Documento', parcela_num:'Parcela', parcela_total:'Total de parcelas', serie_id:'Repetição', cancelamento_motivo:'Motivo do cancelamento',
   data_pagamento:'Data do pagamento', valor_principal:'Valor principal', valor_total:'Valor total', forma_pagamento:'Forma de pagamento', comprovante_url:'Comprovante',
   estornado:'Estornado', estorno_motivo:'Motivo do estorno', extrato_id:'Conciliação (extrato)', conciliado_manual:'Conciliado manualmente'};
@@ -4035,6 +4052,7 @@ function cpHistValor(k, v){
   if(k==='conta_bancaria_id'){ const c=((BANCOS_REAL[state.empresa]||{}).contas||[]).find(c=>c.id===v); return c?c.banco+' — '+c.nome:'(conta)'; }
   if(k==='fornecedor_id'){ const c=(FORNECEDORES[state.empresa]||[]).find(c=>c.id===v); return c?c.nome:'(fornecedor)'; }
   if(k==='conta_codigo'){ const a=(typeof analiticas==='function'?analiticas():[]).find(a=>String(a.c)===String(v)); return a?v+' — '+a.n:v; }
+  if(k==='rateio' && cpRatPorPlaca(v)) return v.map(z=>z.placa+' '+cpMoney(Number(z.valor))+' ('+(z.cooperativa||'—')+')').join(' · ');
   if(k==='rateio' && Array.isArray(v)) return v.map(z=>z.cooperativa+' '+String(z.pct).replace('.',',')+'%').join(' · ');
   if(Array.isArray(v)) return v.join(', ');
   if(typeof v==='object') return JSON.stringify(v);
@@ -4157,8 +4175,10 @@ async function cpForm(uid){
        '<button class="btn primary" id="cpSalvarBtn" onclick="document.querySelectorAll(\'#drawer .cp-grp\').forEach(g=>g.open=true);cpSalvar('+(t?'\''+t.uid+'\'':'null')+')">Salvar</button></div>';
   openDrawer(h); $('drawer').classList.add('cp-modal');
   CP_FORN_ATUAL = undefined; cpFornInfo();
-  CP_RAT = Array.isArray(x.rateio) && x.rateio.length>1 ? x.rateio.map(z=>({cooperativa:z.cooperativa, pct:Number(z.pct)})) : [];
-  if($('cpRatOn')) $('cpRatOn').checked = CP_RAT.length>1;
+  CP_RAT_MODO = cpRatPorPlaca(x.rateio) ? 'placa' : 'coop';
+  CP_RAT = CP_RAT_MODO==='coop' && Array.isArray(x.rateio) && x.rateio.length>1 ? x.rateio.map(z=>({cooperativa:z.cooperativa, pct:Number(z.pct)})) : [];
+  CP_RATP = CP_RAT_MODO==='placa' ? x.rateio.map(z=>({placa:z.placa, cooperativa:z.cooperativa||'', associado:z.associado||'', voluntario:z.voluntario||'', valor:Number(z.valor)})) : [];
+  if($('cpRatOn')) $('cpRatOn').checked = CP_RAT.length>1 || CP_RATP.length>1;
   cpRatRender(); cpObrigUI();
   if($('cpValor')) $('cpValor').addEventListener('change', cpRatRender);
   cpPlacaBusca(false);
@@ -4167,7 +4187,7 @@ function cpGrupoIr(id){ const g=$('cpG_'+id); if(!g) return; g.open=true; g.scro
 function cpGruposTodos(){ const gs=[...document.querySelectorAll('#drawer .cp-grp')]; const abrir=gs.some(g=>!g.open); gs.forEach(g=>g.open=abrir); }
 /* ---------- cooperativa, voluntário, associado e rateio ---------- */
 const COOPS = {}, VOLS = {}, PLACAS = {};
-let CP_RAT = [];
+let CP_RAT = [], CP_RATP = [], CP_RAT_MODO = 'coop';
 async function cpCarregarCoops(emp, forcar){
   if(COOPS[emp] && !forcar) return;
   const [a,b] = await Promise.all([
@@ -4244,13 +4264,14 @@ function cpCamposCoopHtml(t, x){
   const vols = (VOLS[state.empresa]||[]).filter(v=>v.ativo);
   const f2 = (a,b)=>'<div class="cp-row">'+a+b+'</div>';
   let h = '<div class="cp-sec">Placa, cooperativa e associado <span id="cpObrigNota" class="cp-sub" style="font-weight:400"></span></div>';
+  h += '<div id="cpUnicoBox">';
   h += f2(fld('cpPlaca','<span data-ob="placa">Placa</span>', x.placa||'').replace('id="cpPlaca"','id="cpPlaca" autocomplete="off" oninput="cpPlacaBusca(true)"'), '<div class="field" id="cpCoopBox"><label><span data-ob="cooperativa">Cooperativa</span></label>'+cpCoopSelect('cpCoop', t?t.coop:'', 'onchange="cpVolSug()"')+'</div>');
   h += f2('<div class="field"><label><span data-ob="voluntario">Voluntário</span></label><input type="text" id="cpVol" list="cpVolDL" autocomplete="off" value="'+esc(x.voluntario||'').replace(/"/g,'&quot;')+'"></div>',
           fld('cpAssoc','<span data-ob="associado">Associado</span>', x.associado||''));
-  h += '<div id="cpPlacaInfo" style="margin:-4px 0 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"></div>';
+  h += '<div id="cpPlacaInfo" style="margin:-4px 0 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"></div></div>';
   h += '<datalist id="cpVolDL">'+vols.map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
   if(!(COOPS[state.empresa]||[]).length) h += '<div class="cp-sub" style="margin:-4px 0 10px">Nenhuma cooperativa cadastrada ainda: o campo fica livre. Cadastre em "Cooperativas, voluntários e placas" para padronizar.</div>';
-  h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0 8px;cursor:pointer"><input type="checkbox" id="cpRatOn" onchange="cpRatToggle()"> Ratear o valor entre cooperativas (despesa paga cheia para várias)</label>';
+  h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0 8px;cursor:pointer"><input type="checkbox" id="cpRatOn" onchange="cpRatToggle()"> Ratear o valor (entre cooperativas ou por placa — NF com várias placas)</label>';
   h += '<div id="cpRatBox" style="display:none"></div>';
   return h;
 }
@@ -4263,8 +4284,14 @@ function cpVolSug(){
     .map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('');
 }
 function cpRatAtivo(){ return !!($('cpRatOn') && $('cpRatOn').checked); }
+function cpRatModo(m){ CP_RAT_MODO = m; cpRatToggle(); }
 function cpRatToggle(){
-  if(cpRatAtivo() && CP_RAT.length<2){
+  if(cpRatAtivo() && CP_RAT_MODO==='placa' && CP_RATP.length<2){
+    const p = cpNormPlaca($('cpPlaca') && $('cpPlaca').value);
+    CP_RATP = [{placa:'',cooperativa:'',associado:'',voluntario:'',valor:0},{placa:'',cooperativa:'',associado:'',voluntario:'',valor:0}];
+    if(p) cpRatpPlaca(0, p, true);
+  }
+  if(cpRatAtivo() && CP_RAT_MODO!=='placa' && CP_RAT.length<2){
     const atual = $('cpCoop') && $('cpCoop').value;
     CP_RAT = [{cooperativa:atual||'', pct:50},{cooperativa:'', pct:50}];
   }
@@ -4273,12 +4300,17 @@ function cpRatToggle(){
 function cpRatValorTotal(){ const v=parseValorBR(($('cpValor')&&$('cpValor').value)||''); return v>0?v:0; }
 function cpRatRender(){
   const box = $('cpRatBox'); if(!box) return;
-  const on = cpRatAtivo();
+  const on = cpRatAtivo(), porPlaca = on && CP_RAT_MODO==='placa';
   box.style.display = on ? '' : 'none';
   if($('cpCoopBox')) $('cpCoopBox').style.display = on ? 'none' : '';
+  if($('cpUnicoBox')) $('cpUnicoBox').style.display = porPlaca ? 'none' : '';
   if(!on){ box.innerHTML=''; return; }
+  const modos = '<div class="cp-inline" style="gap:16px;margin:0 0 8px;font-size:13px">'+
+    '<label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="radio" name="cpRatModo" '+(porPlaca?'':'checked ')+'onchange="cpRatModo(\'coop\')"> Entre cooperativas (%)</label>'+
+    '<label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="radio" name="cpRatModo" '+(porPlaca?'checked ':'')+'onchange="cpRatModo(\'placa\')"> Por placa (valor de cada placa)</label></div>';
+  if(porPlaca){ box.innerHTML = modos + cpRatpHtml(); return; }
   const tot = cpRatValorTotal(), soma = CP_RAT.reduce((a,r)=>a+(Number(r.pct)||0),0);
-  let h = '<table class="tbl cp-pg"><thead><tr><th>Cooperativa</th><th class="num" style="width:90px">%</th><th class="num" style="width:120px">Valor (R$)</th><th></th></tr></thead><tbody>';
+  let h = modos + '<table class="tbl cp-pg"><thead><tr><th>Cooperativa</th><th class="num" style="width:90px">%</th><th class="num" style="width:120px">Valor (R$)</th><th></th></tr></thead><tbody>';
   CP_RAT.forEach((r,i)=>{
     h += '<tr><td>'+cpCoopSelect('cpRatC'+i, r.cooperativa, 'onchange="CP_RAT['+i+'].cooperativa=this.value" style="width:100%"')+'</td>'+
       '<td class="num"><input type="text" style="width:80px;text-align:right" value="'+String(Math.round((Number(r.pct)||0)*100)/100).replace('.',',')+'" onchange="cpRatPct('+i+',this.value)"></td>'+
@@ -4292,6 +4324,52 @@ function cpRatRender(){
     '<span class="cp-sub" style="margin-left:auto">Total: <b style="color:'+(Math.abs(soma-100)>0.05?'var(--neg)':'inherit')+'">'+fmtPct(soma)+'</b>'+(tot?' · '+cpMoney(tot*soma/100):'')+'</span></div>'+
     '<div class="cp-sub">O valor pago continua um só. No "Resultado por Cooperativa", cada cooperativa recebe a sua parte. Com rateio, placa, voluntário e associado não são exigidos.</div>';
   box.innerHTML = h;
+}
+/* Rateio por placa: cada linha é uma placa da NF com o valor dela. Cooperativa, associado e voluntário
+   vêm da base de placas (busca exata); placa fora da base (terceiro) → cooperativa escolhida à mão. */
+function cpRatpHtml(){
+  const tot = cpRatValorTotal(), soma = Math.round(CP_RATP.reduce((a,r)=>a+(Number(r.valor)||0),0)*100)/100;
+  const base = PLACAS[state.empresa], dif = Math.round((tot-soma)*100)/100;
+  let h = '<table class="tbl cp-pg"><thead><tr><th style="width:110px">Placa</th><th>Cooperativa</th><th>Associado</th><th class="num" style="width:120px">Valor (R$)</th><th></th></tr></thead><tbody>';
+  CP_RATP.forEach((r,i)=>{
+    const p = cpNormPlaca(r.placa), b = p && base ? base.get(p) : null;
+    const info = !p ? '' : !base || !base.size ? '<span class="cp-sub">Base de placas não importada</span>'
+      : !b ? '<span class="status-badge st-pend">Fora da base (terceiro?)</span>'
+      : !b.ativa ? '<span class="status-badge st-pend">Inativa na base</span>' : '';
+    h += '<tr><td><input type="text" style="width:100px" autocomplete="off" value="'+esc(r.placa||'').replace(/"/g,'&quot;')+'" onchange="cpRatpPlaca('+i+',this.value)" placeholder="ABC1D23"></td>'+
+      '<td>'+cpCoopSelect('cpRatpC'+i, r.cooperativa, 'onchange="CP_RATP['+i+'].cooperativa=this.value;cpRatpResumo()" style="width:100%"')+'</td>'+
+      '<td><input type="text" style="width:100%" value="'+esc(r.associado||'').replace(/"/g,'&quot;')+'" onchange="CP_RATP['+i+'].associado=this.value.trim()">'+(info?'<div style="margin-top:3px">'+info+'</div>':'')+'</td>'+
+      '<td class="num"><input type="text" style="width:110px;text-align:right" value="'+(Number(r.valor)>0?Number(r.valor).toFixed(2).replace('.',','):'')+'" onchange="cpRatpValor('+i+',this.value)"></td>'+
+      '<td><button type="button" class="btn sm ghost" title="Remover" onclick="CP_RATP.splice('+i+',1);cpRatRender()">'+icon('x',12)+'</button></td></tr>';
+  });
+  h += '</tbody></table><div class="cp-inline" style="margin:6px 0 4px;gap:8px;flex-wrap:wrap">'+
+    '<button type="button" class="btn sm ghost" onclick="CP_RATP.push({placa:\'\',cooperativa:\'\',associado:\'\',voluntario:\'\',valor:0});cpRatRender()">'+icon('plus',12)+' Placa</button>'+
+    (tot && Math.abs(dif)>0.005 && CP_RATP.length ? '<button type="button" class="btn sm ghost" onclick="cpRatpCompletar()">Completar a última com a diferença</button>' : '')+
+    '<span class="cp-sub" style="margin-left:auto">Placas: <b style="color:'+(!tot||Math.abs(dif)>0.005?'var(--neg)':'inherit')+'">'+cpMoney(soma)+'</b>'+(tot?' de '+cpMoney(tot)+(Math.abs(dif)>0.005?' (falta '+cpMoney(dif)+')':''):' — informe o valor da despesa')+'</span></div>'+
+    '<div class="cp-sub" id="cpRatpResumo"></div>'+
+    '<div class="cp-sub" style="margin-bottom:10px">A soma das placas precisa fechar o valor da despesa. O valor pago continua um só; no "Resultado por Cooperativa", cada cooperativa recebe o valor das suas placas.</div>';
+  setTimeout(cpRatpResumo, 0);
+  return h;
+}
+function cpRatpResumo(){
+  const el = $('cpRatpResumo'); if(!el) return;
+  const pc = {}; CP_RATP.forEach(r=>{ if(!(Number(r.valor)>0)) return; const k=String(r.cooperativa||'').trim()||'(sem cooperativa)'; pc[k]=(pc[k]||0)+Number(r.valor); });
+  const ks = Object.keys(pc);
+  el.innerHTML = ks.length ? 'Por cooperativa: '+ks.map(k=>'<b>'+esc(k)+'</b> '+cpMoney(pc[k])).join(' · ') : '';
+}
+function cpRatpPlaca(i, v, semRender){
+  const p = cpNormPlaca(v), r = CP_RATP[i]; if(!r) return;
+  r.placa = p;
+  const b = p && PLACAS[state.empresa] ? PLACAS[state.empresa].get(p) : null;
+  if(b){ r.cooperativa = b.cooperativa||r.cooperativa; r.associado = b.associado||''; r.voluntario = b.voluntario||''; }
+  else { r.associado = ''; r.voluntario = ''; }
+  if(!semRender) cpRatRender();
+}
+function cpRatpValor(i, v){ const n=parseValorBR(v); CP_RATP[i].valor = n>0 ? Math.round(n*100)/100 : 0; cpRatRender(); }
+function cpRatpCompletar(){
+  const tot = cpRatValorTotal(), u = CP_RATP.length-1; if(u<0) return;
+  const outros = CP_RATP.slice(0,u).reduce((a,r)=>a+(Number(r.valor)||0),0);
+  CP_RATP[u].valor = Math.max(0, Math.round((tot-outros)*100)/100); cpRatRender();
 }
 function cpRatPct(i, v){ const n=parseValorBR(v); CP_RAT[i].pct = n>0?n:0; cpRatRender(); }
 function cpRatValor(i, v){ const n=parseValorBR(v), tot=cpRatValorTotal(); if(tot>0) CP_RAT[i].pct = n>0 ? n/tot*100 : 0; cpRatRender(); }
@@ -4313,7 +4391,7 @@ function cpObrigUI(destacar){
     el.textContent = el.textContent.replace(/ \*$/,'') + (req?' *':'');
   });
   const nota = $('cpObrigNota');
-  if(nota) nota.textContent = disp ? '— opcionais para este fornecedor (não exige dados de veículo)' : !ob.length ? '' : rat ? '— rateada entre cooperativas' : (ob.length>1 ? '— obrigatórios nesta categoria' : '— cooperativa obrigatória nesta categoria (ou rateio)');
+  if(nota) nota.textContent = disp ? '— opcionais para este fornecedor (não exige dados de veículo)' : !ob.length ? '' : rat ? (CP_RAT_MODO==='placa' ? '— rateada por placa' : '— rateada entre cooperativas') : (ob.length>1 ? '— obrigatórios nesta categoria' : '— cooperativa obrigatória nesta categoria (ou rateio)');
   if(destacar){
     const v={placa:'cpPlaca',cooperativa:'cpCoop',voluntario:'cpVol',associado:'cpAssoc'};
     ob.forEach(k=>{ const el=$(v[k]); if(el && !rat && !String(el.value||'').trim()) el.style.borderColor='var(--neg)'; });
@@ -4813,8 +4891,19 @@ async function cpSalvar(uid, confirmarDup, escopoEscolhido){
   if(!g('cpConta')){ toast('Escolha a categoria'); return; }
   if(!g('cpVenc')){ toast('Informe o vencimento'); return; }
   if(valor===null || isNaN(valor) || valor<=0){ toast('Valor inválido'); return; }
-  const rat = cpRatAtivo() ? CP_RAT.map(r=>({cooperativa:r.cooperativa, pct:Math.round(Number(r.pct)*10000)/10000})) : null;
-  if(rat){
+  const porPlaca = cpRatAtivo() && CP_RAT_MODO==='placa';
+  const rat = !cpRatAtivo() ? null : porPlaca
+    ? CP_RATP.map(r=>({placa:cpNormPlaca(r.placa), cooperativa:String(r.cooperativa||'').trim(), associado:r.associado||'', voluntario:r.voluntario||'', valor:Math.round((Number(r.valor)||0)*100)/100}))
+    : CP_RAT.map(r=>({cooperativa:r.cooperativa, pct:Math.round(Number(r.pct)*10000)/10000}));
+  if(porPlaca){
+    if(rat.length<2){ toast('O rateio por placa precisa de pelo menos duas placas'); return; }
+    if(rat.some(r=>!r.placa)){ toast('Rateio por placa: informe a placa de cada linha'); return; }
+    if(new Set(rat.map(r=>r.placa)).size!==rat.length){ toast('Rateio por placa: placa repetida'); return; }
+    if(rat.some(r=>!r.cooperativa)){ toast('Rateio por placa: informe a cooperativa de cada placa'); return; }
+    if(rat.some(r=>!(r.valor>0))){ toast('Rateio por placa: informe o valor de cada placa'); return; }
+    const sv = Math.round(rat.reduce((a,r)=>a+r.valor,0)*100)/100;
+    if(Math.abs(sv-Math.round(valor*100)/100)>0.005){ toast('Rateio por placa: as placas somam '+cpMoney(sv)+' e a despesa é '+cpMoney(valor)); return; }
+  } else if(rat){
     if(rat.length<2){ toast('O rateio precisa de pelo menos duas cooperativas'); return; }
     if(rat.some(r=>!r.cooperativa)){ toast('Rateio: escolha a cooperativa de cada linha'); return; }
     if(new Set(rat.map(r=>r.cooperativa.toUpperCase())).size!==rat.length){ toast('Rateio: cooperativa repetida'); return; }
@@ -10160,8 +10249,8 @@ async function carregarEmpresaReal(emp){
         saldo: status==='Cancelado' ? 0 : Math.max(0, Math.round((t.vprev-principal)*100)/100),
         doc:c.nota_fiscal||'', desc:c.descricao||r.fornecedor, emissao:parseYMD(c.emissao)||venc,
         comp:c.competencia_data ? compStr(parseYMD(c.competencia_data)) : compStr(venc),
-        depto:dep?dep.nome:'', centro:(dep?dep.nome:'')||r.centro||'', placa:c.placa||'',
-        coopPesos: Array.isArray(c.rateio) && c.rateio.length>1 ? c.rateio.map(z=>Number(z.pct)/100) : null,
+        depto:dep?dep.nome:'', centro:(dep?dep.nome:'')||r.centro||'', placa:c.placa||(cpRatPorPlaca(c.rateio)?c.rateio.map(z=>z.placa).join(' / '):''),
+        coopPesos: cpPesosCoop(c.rateio, r.cooperativa_rateio),
         etapa:c.etapa||'', docSit:c.doc_situacao||''});
     }
     return t;
