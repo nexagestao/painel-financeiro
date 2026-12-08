@@ -3866,6 +3866,34 @@ function cpLiCopiar(k, v, mostrar){
   if(v==null || v==='') return '';
   return '<div class="cp-li"><span>'+k+'</span><span class="cp-copy-v">'+(mostrar!=null?mostrar:esc(v))+cpBtnCopiar(v)+'</span></div>';
 }
+/* Pedido de cadastro do favorecido (Hinova Pay), pronto para colar no WhatsApp.
+   PIX → nome + chave (rótulo pelo tipo); Transferência → nome, CPF/CNPJ, banco, agência e conta.
+   Volta {txt} ou {falta:[...]} — nunca monta a mensagem pela metade. */
+function cpPedidoFavorecido(nome, f){
+  f = f||{}; const v = k=>String(f[k]||'').trim(), n = String(nome||'').trim();
+  const banco = f.recebe_por==='Transferência' || (f.recebe_por!=='PIX' && !v('pix_chave') && (v('banco')||v('agencia')||v('conta')));
+  if(f.recebe_por==='Boleto') return {falta:['fornecedor recebe por boleto']};
+  const falta = [];
+  if(!n) falta.push('nome do favorecido');
+  if(banco){ [['documento','CPF/CNPJ'],['banco','banco'],['agencia','agência'],['conta','conta']].forEach(([k,r])=>{ if(!v(k)) falta.push(r); }); }
+  else if(!v('pix_chave')) falta.push('chave PIX');
+  if(falta.length) return {falta};
+  if(banco) return {txt:['*CADASTRAR FAVORECIDO*', '*Favorecido:* '+n, '*CPF/CNPJ:* '+v('documento'), '*Banco:* '+v('banco'), '*Agência:* '+v('agencia'), '*Conta:* '+v('conta')].join('\n')};
+  const ch = v('pix_chave'), dig = ch.replace(/\D/g,'');
+  const rot = f.pix_tipo==='CPF/CNPJ' ? (dig.length===14 ? 'PIX CNPJ' : dig.length===11 ? 'PIX CPF' : 'PIX CPF/CNPJ')
+    : f.pix_tipo==='Telefone' ? 'PIX Celular' : f.pix_tipo==='E-mail' ? 'PIX E-mail' : 'Chave PIX';
+  return {txt:['*CADASTRAR FAVORECIDO*', '*Favorecido:* '+n, '*'+rot+':* '+ch].join('\n')};
+}
+function cpPedidoCopiar(nome, f, btn){
+  const r = cpPedidoFavorecido(nome, f);
+  if(r.falta){ toast('Pedido de cadastro: falta '+r.falta.join(', ')+' no cadastro do fornecedor'); return; }
+  CP_COPY.push(r.txt); cpCopiar(CP_COPY.length-1, btn);
+}
+function cpPedidoDoTitulo(uid, btn){ const t = cpByUid(uid); if(t) cpPedidoCopiar(t.forn, cpFornDoTitulo(t), btn); }
+function cpPedidoDoForm(btn){
+  const f = {}; Object.entries(CP_FORN_CAMPOS).forEach(([id,k])=>{ f[k] = $(id) ? $(id).value : ''; });
+  cpPedidoCopiar($('cpForn') && $('cpForn').value, f, btn);
+}
 function cpFornDoTitulo(t){
   const L = FORNECEDORES[state.empresa]||[];
   return L.find(f=>f.id===(t.x&&t.x.fornecedor_id)) || L.find(f=>cpNormNome(f.nome)===cpNormNome(t.forn)) || null;
@@ -3879,6 +3907,7 @@ function cpDadosPagamentoHtml(t){
   h += cpLiCopiar('Favorecido', t.forn);
   if(f) h += cpLiCopiar('CPF / CNPJ', f.documento);
   if(f && f.recebe_por) h += '<div class="cp-li"><span>Recebe por</span><span>'+esc(f.recebe_por)+(f.recebe_por!=='Boleto'?(f.hinova_cadastrado?' · <span class="status-badge st-pago">cadastrado na Hinova</span>':' · <span class="status-badge st-aberto">não cadastrado na Hinova</span>'):'')+'</span></div>';
+  if(f && f.recebe_por!=='Boleto' && !f.hinova_cadastrado) h += '<div style="margin:2px 0 8px"><button type="button" class="btn sm ghost" onclick="cpPedidoDoTitulo(\''+t.uid+'\',this)">'+icon('copy',13)+' Copiar pedido de cadastro (Hinova)</button></div>';
   if(f && f.pix_chave) h += cpLiCopiar('Chave PIX'+(f.pix_tipo?' ('+esc(f.pix_tipo)+')':''), f.pix_chave);
   else if(!f || f.recebe_por!=='Boleto') h += '<div class="cp-li"><span>Chave PIX</span><span><span class="status-badge st-pend">não cadastrada</span> <span class="cp-sub">complete no cadastro do fornecedor (Editar)</span></span></div>';
   if(f && f.banco) h += cpLiCopiar('Banco', f.banco);
@@ -4150,6 +4179,7 @@ async function cpForm(uid){
        '<div id="cfPixBox">'+f2('<div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>opt(o,o||'—','')).join('')+'</select></div>', fld('cfPix','Chave PIX',''))+'</div>'+
        '<div id="cfBancoBox">'+f2(fld('cfBanco','Banco',''), fld('cfAg','Agência',''))+fld('cfConta','Conta','')+'</div>'+
        '<label id="cfHinovaBox" style="display:flex;gap:8px;align-items:center;font-size:13px;margin:2px 0 10px;cursor:pointer"><input type="checkbox" id="cfHinova"> Cadastrado na Hinova Pay como favorecido (necessário para fazer PIX por lá)</label>'+
+       '<div id="cfPedidoBox" style="margin:-4px 0 10px"><button type="button" class="btn sm ghost" onclick="cpPedidoDoForm(this)">'+icon('copy',13)+' Copiar pedido de cadastro do favorecido</button></div>'+
        '<div class="cp-sub">Ficam no cadastro do fornecedor e valem para as próximas despesas dele. Com "PIX", a chave é obrigatória; com "Transferência", banco, agência e conta. Só o administrador vê esses dados.</div></details>';
   h += fim + grp('rec','Recorrência',!t || !!x.serie_id);
   if(!t){
@@ -4775,7 +4805,7 @@ function cpFornRecebeUI(){
   const r = $('cfRecebe') ? $('cfRecebe').value : '';
   const show = (id,on)=>{ if($(id)) $(id).style.display = on?'':'none'; };
   show('cfBoletoNota', r==='Boleto'); show('cfPixBox', r!=='Boleto' && r!=='Transferência'); show('cfBancoBox', r!=='Boleto' && r!=='PIX');
-  show('cfHinovaBox', r!=='Boleto');
+  show('cfHinovaBox', r!=='Boleto'); show('cfPedidoBox', r!=='Boleto');
 }
 /* busca de fornecedor já cadastrado: por nome (sem acento) ou CPF/CNPJ */
 function cpSemAcento(x){ return String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim(); }

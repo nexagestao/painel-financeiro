@@ -43,6 +43,8 @@ saldo. Juros e multa são lançados pela tela de Contas a Pagar. Títulos parcia
 - **Cadastrado na Hinova** (`fornecedores.hinova_cadastrado`): na baixa, se a conta for Hinova e a forma for PIX com um fornecedor que não está marcado, aparece um aviso.
 - **Copiar dados:** no detalhe da despesa em aberto (e recolhido na baixa) há o bloco "Dados para pagamento". Cada campo tem um botão de copiar: favorecido, CPF/CNPJ, chave PIX, banco, agência, conta, linha digitável, valor, vencimento, NF e descrição. Há também o botão "Copiar tudo".
 
+- **Pedido de cadastro do favorecido (Hinova Pay)**: botão "Copiar pedido de cadastro" nos Dados para pagamento (quando o fornecedor não está marcado como cadastrado na Hinova) e nos Dados do fornecedor. Copia a mensagem pronta para o WhatsApp: `*CADASTRAR FAVORECIDO*`, favorecido e, para PIX, a chave com o rótulo pelo tipo (PIX CNPJ, PIX CPF, PIX Celular, PIX E-mail ou Chave PIX); para Transferência, CPF/CNPJ, banco, agência e conta. Se faltar algum dado, avisa o que falta e não copia. Fornecedor por boleto não tem o botão.
+
 ## Lançamentos antigos, filtros e ordenação
 - **Lançamentos antigos** (antes do controle de pagamentos, como os importados do MGF): o detalhe mostra os dados e o botão **Editar dados**.
   - Podem ser corrigidos: fornecedor, descrição, categoria, departamento, NF, placa, cooperativa, voluntário, associado, responsável, link e observação.
