@@ -1,0 +1,1019 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body>
+<title>Separador de Boletos</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: uma coluna de trabalho em 3 etapas (arquivo → ajustes → arquivos gerados), barra de marca no topo */
+:root{
+  /* padrão NEXA (mesmos tokens do painel; ao abrir dentro do painel, os valores vigentes são copiados de lá) */
+  --bg:#F3F6F9; --surface:#FFFFFF; --text:#102A38; --text2:#5F7181; --text3:#8A9AA8; --border:#E3E9EF;
+  --accent:#126477; --accent-2:#20A6A5; --accent-soft:#E7F3F5;
+  --pos:#178A5B; --pos-soft:#E8F6EF; --neg:#C8404A; --neg-soft:#FCEDEE; --warn:#B86E00; --warn-soft:#FFF4E2;
+  --r:14px; --r-sm:10px; --shadow:0 1px 2px rgba(16,42,56,.04),0 2px 8px -2px rgba(16,42,56,.05);
+  --font-display:'Geist',system-ui,sans-serif; --font-body:'Inter',system-ui,-apple-system,sans-serif;
+  /* nomes usados pelo separador → tokens NEXA */
+  --sunk:var(--bg); --line:var(--border); --fg:var(--text); --muted:var(--text2); --navy:var(--text);
+  --orange:var(--accent); --orange-soft:var(--accent-soft); --ok:var(--pos); --ok-soft:var(--pos-soft); --bad:var(--neg);
+  --display:var(--font-display); --body:var(--font-body);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--body);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;padding:0 0 32px}
+.wrap{display:flex;flex-direction:column;gap:16px}
+body.no-painel header.brand{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-block:22px 6px}
+body.no-painel header.brand img{height:40px;width:auto;border-radius:6px;background:#fff;padding:4px 8px}
+header.brand h1{font-family:var(--display);font-weight:800;font-size:clamp(22px,3vw,28px);letter-spacing:-.01em;margin:0;color:var(--navy);text-wrap:balance}
+header.brand p{margin:0;color:var(--muted);max-width:62ch}
+.hgroup{display:flex;flex-direction:column;gap:2px;min-width:0}
+header.brand{display:none}
+section.step{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:18px 20px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.step-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.step-h .n{font-weight:600;color:var(--accent);background:var(--accent-soft);font-size:10.5px;letter-spacing:.07em;border-radius:6px;padding:2px 8px}
+.step-h h2{font-family:var(--display);font-weight:600;font-size:15px;margin:0;letter-spacing:-.01em}
+.step-h .aside{margin-left:auto;color:var(--muted);font-size:13px}
+.drop{border:1.5px dashed var(--line);border-radius:var(--r-sm);padding:26px 18px;text-align:center;background:var(--sunk);cursor:pointer;transition:border-color .15s, background .15s}
+.drop:hover,.drop.over{border-color:var(--orange);background:var(--orange-soft)}
+.drop strong{display:block;font-family:var(--display);font-weight:600;font-size:14.5px}
+.drop span{color:var(--muted);font-size:13px}
+.drop:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+.status{display:flex;gap:10px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;background:var(--sunk);color:var(--fg)}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.bad{background:var(--orange-soft);color:var(--bad)}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+label.inline{display:flex;gap:8px;align-items:center;font-weight:500}
+input[type=text],input[type=number]{font:inherit;font-size:13px;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-width:0}
+input[type=text]:focus,input[type=number]:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+input[type=number]{width:70px;text-align:right;font-variant-numeric:tabular-nums}
+input[type=checkbox]{width:17px;height:17px;accent-color:var(--orange)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:6px 10px;cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;line-height:1.25;font-variant-numeric:tabular-nums}
+.chip b{font-weight:700}
+.chip small{color:var(--muted)}
+.chip[aria-pressed="true"]{border-color:var(--orange);background:var(--orange-soft)}
+.chip[aria-pressed="true"] small{color:var(--fg)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:11px;padding:3px;gap:2px;background:var(--bg)}
+.seg button{border:0;border-radius:8px;background:transparent;color:var(--muted);padding:5px 12px;font-weight:600;font-size:12px}
+.seg button[aria-checked="true"]{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(16,24,40,.08)}
+.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r-sm)}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--text3);background:#F8FAFC;font-weight:600;white-space:nowrap}
+body.dark th{background:var(--bg)}
+tr:last-child td{border-bottom:0}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.c,th.c{text-align:center}
+td .sub{display:block;color:var(--muted);font-size:12px}
+td input[type=text]{width:100%;min-width:120px}
+tr.total td{font-weight:700;background:var(--sunk)}
+.gain{color:var(--ok);font-weight:700}
+.fname{font-weight:600;word-break:break-word}
+.kind{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;border-radius:5px;padding:1px 6px;margin-right:6px;background:var(--sunk);color:var(--muted)}
+.kind.venc{background:var(--warn-soft);color:var(--warn)}
+button{font:inherit;cursor:pointer;border-radius:10px}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:7px 13px;font-weight:600;font-size:13px;border-radius:10px;box-shadow:0 1px 2px rgba(15,27,45,.04)}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:linear-gradient(135deg,var(--accent-2),var(--accent));border-color:transparent;color:#fff;padding:9px 16px;font-size:13.5px;box-shadow:0 4px 12px -4px rgba(14,107,126,.5)}
+.btn.primary:hover{color:#fff}
+.btn.primary:hover{filter:brightness(1.05)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.note{color:var(--muted);font-size:13px;max-width:80ch;margin:0}
+.msg{font-size:13.5px;font-weight:600}
+.msg.ok{color:var(--ok)} .msg.bad{color:var(--bad)}
+.empty{padding:26px;text-align:center;color:var(--muted);background:var(--sunk);border-radius:10px}
+.empty ol{display:inline-block;text-align:left;margin:8px 0 0;padding-left:20px}
+details summary{cursor:pointer;font-weight:600;color:var(--navy)}
+details[open] summary{margin-bottom:10px}
+@media (max-width:640px){.step-h .aside{margin-left:0;width:100%}}
+.tabs{align-self:flex-start}
+.tabs button{padding:7px 16px;font-size:13px}
+.search{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.search input[type=text]{flex:1 1 260px;font-size:16px;padding:10px 12px}
+.acard{border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.acard h3{margin:0;font-family:var(--display);font-weight:600;font-size:15px}
+.acard .meta{color:var(--muted);font-size:13px}
+.bol{border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:1fr auto;gap:8px 14px;align-items:start}
+.bol .info{display:flex;flex-direction:column;gap:4px;min-width:0}
+.bol .val{font-variant-numeric:tabular-nums;font-weight:700}
+.bol .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.bol textarea{grid-column:1/-1;width:100%;font:inherit;font-size:13px;color:var(--fg);background:var(--sunk);border:1px solid var(--line);border-radius:8px;padding:8px 10px;resize:vertical;min-height:72px}
+.st{display:inline-flex;align-self:flex-start;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+.st.av{background:var(--sunk);color:var(--navy)} .st.ok{background:var(--ok-soft);color:var(--ok)} .st.re{background:var(--orange-soft);color:var(--bad)}
+.react{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.react input{flex:1 1 260px}
+a.btn{text-decoration:none;display:inline-flex;align-items:center}
+@media (max-width:640px){.bol{grid-template-columns:1fr}.bol .acts{justify-content:flex-start}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.emp-nome{font:600 20px/1.1 var(--font-display);color:var(--text);white-space:nowrap}
+</style>
+
+<div class="wrap">
+  <header class="brand">
+    <img id="logoImg" alt="" hidden><div id="empNome" class="emp-nome" hidden></div>
+    <div class="hgroup">
+      <h1>Separador de Boletos</h1>
+      <p>Solte o relatório de boletos exportado do SGA (.xls) e baixe um PDF por consultor, já com o nome dele no início do arquivo.</p>
+    </div>
+  </header>
+
+  <div class="seg tabs" role="tablist" aria-label="Modo" id="tabs">
+    <button type="button" role="tab" data-tab="sep" aria-selected="true" aria-checked="true">Separar relatórios</button>
+    <button type="button" role="tab" data-tab="at" aria-selected="false" aria-checked="false">Atendimento</button>
+  </div>
+
+  <section class="step" aria-labelledby="s1">
+    <div class="step-h"><span class="n">ETAPA 1</span><h2 id="s1">Relatório do SGA</h2><span class="aside">Relatório de Boletos → exportar Excel</span></div>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Escolher arquivo do SGA">
+      <strong>Arraste o arquivo .xls aqui ou clique para escolher</strong>
+      <span>O arquivo é lido só no seu navegador; nada é enviado para fora.</span>
+    </div>
+    <input type="file" id="file" accept=".xls,.html,.htm" hidden>
+    <div class="status" id="status"></div>
+  </section>
+
+  <div id="sepView" style="display:contents">
+  <section class="step" aria-labelledby="s2">
+    <div class="step-h"><span class="n">ETAPA 2</span><h2 id="s2">Ajustes</h2><span class="aside">Ficam salvos neste navegador</span></div>
+    <div class="row">
+      <label class="inline" for="posDate">Data do relatório
+        <input type="text" id="posDate" placeholder="dd/mm/aaaa" style="width:120px"></label>
+      <span class="note" style="margin:0">Usada no nome dos arquivos (“Inadimplentes dd-mm-aaaa”).</span>
+    </div>
+    <div>
+      <div class="row" style="justify-content:space-between"><strong>Separar vencimentos em arquivo próprio</strong><span class="note">Clique nas datas que você quer destacar.</span></div>
+      <div class="chips" id="dates" style="margin-top:8px"><span class="note">As datas de vencimento aparecem aqui quando você carregar o arquivo.</span></div>
+      <div class="row" style="margin-top:12px">
+        <strong>Boletos das datas marcadas</strong>
+        <div class="seg" role="radiogroup" aria-label="Boletos das datas marcadas" id="modeSeg">
+          <button type="button" role="radio" data-mode="separado" aria-checked="true">Em arquivo separado</button>
+          <button type="button" role="radio" data-mode="junto" aria-checked="false">Junto, no mesmo arquivo</button>
+        </div>
+        <span class="note" id="modeNote"></span>
+      </div>
+    </div>
+    <details open>
+      <summary>Cooperativas</summary>
+      <div class="tablebox"><table>
+        <thead><tr><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th></tr></thead>
+        <tbody id="coopRows"></tbody>
+      </table></div>
+    </details>
+    <details open id="volBox">
+      <summary>Voluntários das cooperativas separadas</summary>
+      <div class="tablebox"><table>
+        <thead><tr><th>Voluntário</th><th>Cooperativa</th><th>Nome no arquivo</th><th class="num">% ganhos</th></tr></thead>
+        <tbody id="volRows"></tbody>
+      </table></div>
+    </details>
+    <p class="note">“% ganhos” coloca no topo do PDF o quadro verde “Se você receber esses valores, os seus ganhos serão de R$ …”. Deixe 0 para não mostrar. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></p>
+  </section>
+
+  <section class="step" aria-labelledby="s3">
+    <div class="step-h"><span class="n">ETAPA 3</span><h2 id="s3">Arquivos gerados</h2><span class="aside" id="outAside"></span></div>
+    <div id="out"><div class="empty">Nenhum arquivo ainda.<ol><li>Carregue o .xls do SGA na etapa 1.</li><li>Confira os ajustes.</li><li>Baixe tudo em um .zip ou cada PDF separado.</li></ol></div></div>
+    <div class="row">
+      <strong>Formato</strong>
+      <div class="seg" role="radiogroup" aria-label="Formato dos arquivos" id="fmtSeg">
+        <button type="button" role="radio" data-fmt="pdf" aria-checked="true">PDF</button>
+        <button type="button" role="radio" data-fmt="xlsx" aria-checked="false">Excel</button>
+        <button type="button" role="radio" data-fmt="both" aria-checked="false">PDF e Excel</button>
+      </div>
+    </div>
+    <div class="row">
+      <button class="btn primary" id="zipBtn" type="button" disabled>Baixar tudo (.zip)</button>
+      <button class="btn" id="bookBtn" type="button" disabled>Excel único, uma aba por consultor</button>
+      <label class="inline" for="incBol"><input type="checkbox" id="incBol"> Incluir os boletos em PDF</label>
+      <label class="inline" for="bolDias">dos vencidos há até <input type="number" id="bolDias" min="0" max="60" value="5"> dias</label>
+      <span class="msg" id="dlMsg" role="status"></span>
+    </div>
+  </section>
+  </div>
+
+  <section class="step" aria-labelledby="sa" id="atView" hidden>
+    <div class="step-h"><span class="n">RECEPTIVO</span><h2 id="sa">Buscar boleto do associado</h2><span class="aside" id="hojeTxt"></span></div>
+    <div class="search">
+      <input type="text" id="q" placeholder="Placa ou nome do associado" autocomplete="off" aria-label="Placa ou nome do associado">
+      <label class="inline" for="waTo" style="white-space:nowrap">Enviar para <input type="text" id="waTo" placeholder="nº do consultor (opcional)" style="width:190px"></label>
+    </div>
+    <p class="note">Regra: vencido há até <input type="number" id="prazoDias" min="0" max="60" style="width:56px"> dias corridos, o associado paga sem revistoria (ex.: com 5 dias, vencido em 10/11 → até 15/11). Depois disso, precisa fazer a reativação. Sem número em “Enviar para”, o WhatsApp abre no telefone do associado.</p>
+    <div id="atOut"><div class="empty">Carregue o .xls do SGA na etapa acima (com vencimentos passados e futuros) e digite a placa ou o nome.</div></div>
+  </section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+
+/* ---------- visual: segue o painel (tokens NEXA e modo escuro) ---------- */
+(() => {
+  let P = null; try { P = window.parent !== window ? window.parent.document : null; } catch (e) {}
+  if (!new URLSearchParams(location.search).get("emp")) document.body.classList.add("no-painel");   // aberto sozinho: mostra a barra de marca
+  if (!P) return;
+  // altura do quadro acompanha o conteúdo (sem rolagem dupla dentro do painel)
+  try { const fe = window.frameElement; if (fe) new ResizeObserver(() => { fe.style.height = Math.max(400, document.documentElement.scrollHeight) + "px"; }).observe(document.body); } catch (e) {}
+  const vars = ["--bg","--surface","--text","--text2","--text3","--border","--accent","--accent-2","--accent-soft","--pos","--pos-soft","--neg","--neg-soft","--warn","--warn-soft","--r","--r-sm","--shadow","--font-display"];
+  const aplicar = () => { const cs = getComputedStyle(P.body), root = document.documentElement;
+    vars.forEach(v => { const x = cs.getPropertyValue(v).trim(); if (x) root.style.setProperty(v, x); });
+    root.style.setProperty("--font-body", cs.fontFamily); document.body.classList.toggle("dark", P.body.classList.contains("dark")); };
+  aplicar(); new MutationObserver(aplicar).observe(P.body, {attributes: true, attributeFilter: ["class"]});
+})();
+/* ---------- empresa (vem do painel: ?emp=AGIBENS / DUNORTE; nome e logo do cadastro da empresa) ---------- */
+const EMP = (() => {
+  const q = new URLSearchParams(location.search);
+  const k = (q.get("emp") || "EMPRESA").toUpperCase().replace(/[^A-Z0-9_]/g, "");
+  let nome = q.get("nome") || "", logo = q.get("logo") || "";
+  try { const P = window.parent; if (P && P !== window && P.EMPRESAS && P.EMPRESAS[k]) { nome = nome || P.EMPRESAS[k].curto; logo = logo || (P.BRAND && P.BRAND[k] && P.BRAND[k].logoUrl) || ""; } } catch (e) {}
+  nome = nome || "Empresa";
+  return {k, nome, up: nome.toUpperCase(), logo};
+})();
+let LOGO = null, LOGO_FMT = "PNG", LOGO_RATIO = 360 / 133;
+(async () => {
+  document.getElementById("empNome").textContent = EMP.nome;
+  if (!EMP.logo) { document.getElementById("empNome").hidden = false; return; }
+  try {
+    const b = await (await fetch(EMP.logo)).blob();
+    const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(b); });
+    const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+    LOGO = url; LOGO_FMT = /jpe?g/i.test(b.type) ? "JPEG" : "PNG"; LOGO_RATIO = (img.naturalWidth || 360) / (img.naturalHeight || 133);
+    const el = document.getElementById("logoImg"); el.src = url; el.alt = EMP.nome; el.hidden = false;
+  } catch (e) { document.getElementById("empNome").hidden = false; }
+})();
+
+/* ---------- utilidades ---------- */
+const norm = s => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+const title = s => norm(s).toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase()).replace(/\bE\b/g, "e").replace(/\bDa\b|\bDe\b|\bDo\b|\bDos\b|\bDas\b/g, m => m.toLowerCase());
+const brl = v => "R$ " + v.toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const num2 = v => v.toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const parseDate = s => { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(s || ""); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
+const safeName = s => s.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
+const upperName = s => (s || "").toUpperCase();
+
+/* ---------- ajustes (salvos no navegador) ---------- */
+const STORE = "separador-v1-" + EMP.k;
+const SEED = {AGIBENS: {
+  coops: {
+    "MA - SAO LUIS - LUIS": {nome: "Luis", rotulo: "MA Sao Luis", porVol: false, geral: false, pct: 10},
+    "MG - GOVERNADOR VALADARES - MATRIZ": {nome: "Matriz", rotulo: "MG Gov Valadares Matriz", porVol: true, geral: false, pct: 0},
+    "MG - GOVERNADOR VALADARES - ALIS": {nome: "Alis", rotulo: "MG Gov Valadares", porVol: false, geral: false, pct: 10},
+    "MG - GOVERNADOR VALADARES - EDUARDO": {nome: "Eduardo", rotulo: "MG Gov Valadares", porVol: false, geral: false, pct: 0},
+    "MG - GOVERNADOR VALADARES - FLAVIA": {nome: "Flavia", rotulo: "MG Gov Valadares", porVol: false, geral: false, pct: 10},
+    "ES - VILA VELHA - EUDSON": {nome: "Eudson", rotulo: "ES Vila Velha", porVol: false, geral: false, pct: 10},
+    "ES - VILA VELHA - DANILA": {nome: "Danila", rotulo: "ES Vila Velha", porVol: false, geral: false, pct: 10},
+    "ES - SERRA - ELVIS": {nome: "Elvis", rotulo: "ES Serra", porVol: false, geral: false, pct: 0},
+    "BH - AGIBENS BENEFICIOS E AJUDA MUTUA": {nome: "BH Agibens", rotulo: "BH Agibens Beneficios", porVol: false, geral: false, pct: 0},
+    "PR - PARANA - MAILON": {nome: "Mailon (GERAL)", rotulo: "PR Parana Mailon", porVol: true, geral: true, pct: 0},
+    "PR - PARANA - BARBARA": {nome: "Barbara (GERAL)", rotulo: "PR Parana Barbara", porVol: true, geral: true, pct: 0},
+  },
+  vols: {
+    "NATIELLY DOS SANTOS CUNHA": {nome: "Natielly", pct: 10},
+    "RENATO SANTOS DA CUNHA": {nome: "Renato", pct: 0},
+    "LUCAS SANTOS MACIEL AGUIAR": {nome: "Lucas Maciel", pct: 0},
+    "MAURICIO CARDIAL ALMEIDA": {nome: "Mauricio", pct: 0},
+    "LUIS FELIPE OLENHIKI": {nome: "Luis Felipe", pct: 0},
+    "LUCAS TIAGO JANUARIO": {nome: "Lucas Tiago", pct: 0},
+    "LUCAS JEAN DE CAMARGO DA SILVEIRA": {nome: "Lucas Jean", pct: 0},
+    "SUZANNE NICOLE DE FREITAS": {nome: "Suzanne", pct: 0},
+    "JULIANE ANTONIW KLEMZ": {nome: "Juliane", pct: 0},
+    "ELUIDY REGINA ALVES DA CRUZ": {nome: "Eluidy", pct: 0},
+    "LAUDIR JOAO CARDOSO": {nome: "Laudir", pct: 0},
+    "FABIANO CETINO SOARES": {nome: "Fabiano", pct: 0},
+    "ADELISA PORTELA": {nome: "Adelisa", pct: 0},
+    "DIEGO FERNANDES MODESTO": {nome: "Diego", pct: 0},
+    "WAGNER BRITO": {nome: "Wagner", pct: 0},
+    "MIRIAM LUIZA MIRANDA ROLDAO": {nome: "Miriam", pct: 0},
+    "DAIANE FONSECA FREZZATO": {nome: "Daiane", pct: 0},
+    "ALINE CRISTINA MISSIAS": {nome: "Aline", pct: 0},
+    "NATHALIA TAIS DE SOUZA PEDROSO": {nome: "Nathalia", pct: 0},
+    "DYENES DE LIMA DOS SANTOS": {nome: "Dyenes", pct: 0},
+  }
+}};
+const DEFAULTS = SEED[EMP.k] || {coops: {}, vols: {}};
+let cfg = loadCfg();
+function loadCfg() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) {}
+  const base = JSON.parse(JSON.stringify(DEFAULTS));
+  if (saved && saved.coops) Object.assign(base.coops, saved.coops);
+  if (saved && saved.vols) Object.assign(base.vols, saved.vols);
+  return base;
+}
+function saveCfg() { try { localStorage.setItem(STORE, JSON.stringify(cfg)); } catch (e) {} }
+
+function coopCfg(key, raw) {
+  if (!cfg.coops[key]) {
+    const parts = raw.split(" - ").map(s => s.trim());
+    const nome = parts.length >= 3 ? title(parts[parts.length - 1]) : title(raw);
+    const mid = parts.length >= 3 ? title(parts[1]).replace("Governador", "Gov") : "";
+    cfg.coops[key] = {nome, rotulo: parts.length >= 3 ? `${parts[0]} ${mid}` : title(raw), porVol: false, geral: false, pct: 0};
+  }
+  return cfg.coops[key];
+}
+function volCfg(key, allKeys) {
+  if (!cfg.vols[key]) {
+    const words = title(key).split(" ");
+    const clash = allKeys.some(k => k !== key && norm(k).split(" ")[0] === key.split(" ")[0]);
+    cfg.vols[key] = {nome: clash ? words.slice(0, 2).join(" ") : words[0], pct: 0};
+  }
+  return cfg.vols[key];
+}
+
+/* ---------- leitura do .xls (HTML exportado pelo SGA) ---------- */
+let data = null;          // {rows, pos, user, resumo, hasVd}
+let sepDates = new Set(); // vencimentos destacados
+const MODE_KEY = "separador-modo-" + EMP.k;
+let mode = "separado";
+const FMT_KEY = "separador-formato-" + EMP.k;
+let fmt = "pdf";
+try { fmt = localStorage.getItem(FMT_KEY) || "pdf"; } catch (e) {}
+try { mode = localStorage.getItem(MODE_KEY) || "separado"; } catch (e) {}
+
+function cellLines(td) {
+  const tmp = document.createElement("div");
+  tmp.innerHTML = td.innerHTML.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(div|p|a)>/gi, "$&\n");
+  return tmp.textContent.split("\n").map(s => s.replace(/ /g, " ").trim()).filter(Boolean);
+}
+function linkOf(td) {
+  if (!td) return "";
+  const a = [...td.querySelectorAll("a[href]")].map(x => x.getAttribute("href")).find(h => /^https?:\/\//i.test(h));
+  if (a) return a;
+  const m = /https?:\/\/\S+/i.exec(td.textContent || "");
+  return m ? m[0] : "";
+}
+function money(s) { return parseFloat(String(s).replace(/R\$\s*/, "").replace(/\./g, "").replace(",", ".")) || 0; }
+
+function parseSGA(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const trs = [...doc.querySelectorAll("tr")];
+  let idx = null, ncol = 0;
+  for (const tr of trs) {
+    const cells = [...tr.children].filter(c => /^(TD|TH)$/.test(c.tagName)).map(c => norm(c.textContent));
+    if (cells.includes("NOME") && cells.includes("COOPERATIVA") && cells.some(c => c.startsWith("VOLUNT"))) {
+      const f = n => cells.findIndex(c => c === n);
+      idx = {nome: f("NOME"), tel: f("TELEFONE CELULAR"), placas: f("PLACAS"), vo: f("DATA VENCIMENTO ORIGINAL"),
+             vd: f("DATA VENCIMENTO"), valor: f("VALOR"), coop: f("COOPERATIVA"),
+             vol: cells.findIndex(c => c.startsWith("VOLUNT")), sit: f("SITUACAO"),
+             link: cells.findIndex(c => c.includes("VIA BOLETO") || c === "BOLETO" || c.includes("LINK"))};
+      ncol = cells.length; break;
+    }
+  }
+  if (!idx) throw new Error("Não encontrei a tabela de boletos. Confira se é o “Relatório de Boletos” exportado do SGA em Excel.");
+  if (idx.valor < 0) throw new Error("Este relatório não tem a coluna “Valor”. Exporte o Relatório de Boletos com a coluna Valor marcada.");
+  const rows = [];
+  for (const tr of trs) {
+    const tds = [...tr.children].filter(c => c.tagName === "TD");
+    if (tds.length !== ncol) continue;
+    const L = tds.map(cellLines);
+    const valor = (L[idx.valor] || [])[0] || "";
+    if (!/^R\$/.test(valor)) continue;
+    const coopsRaw = L[idx.coop] || [];
+    const volsRaw = L[idx.vol] || [];
+    rows.push({
+      nome: (L[idx.nome] || []).join(" "),
+      tel: idx.tel >= 0 ? (L[idx.tel] || []).join(" ") : "",
+      placas: idx.placas >= 0 ? (L[idx.placas] || []) : [],
+      vo: (L[idx.vo] || [""])[0],
+      vd: idx.vd >= 0 ? (L[idx.vd] || [""])[0] : "",
+      v: money(valor),
+      coopsRaw, coops: coopsRaw.map(norm),
+      volsRaw: volsRaw.map(upperName), vols: volsRaw.map(norm),
+      sit: norm((L[idx.sit] || [""])[0]),
+      link: idx.link >= 0 ? linkOf(tds[idx.link]) : "",
+    });
+  }
+  // resumo do SGA para conferencia
+  const resumo = {};
+  for (const tr of trs) {
+    const c = [...tr.children].map(x => x.textContent.trim());
+    if (c.length >= 4 && norm(c[0]) === "TOTAL DE BOLETOS ENCONTRADOS") { resumo.qtd = parseInt(c[1]); resumo.valor = money(c[3]); }
+    if (c.length >= 2 && norm(c[0]) === "TOTAL DE VEICULOS ENCONTRADOS") resumo.veic = parseInt(c[1]);
+    if (c.length >= 2 && norm(c[0]) === "TOTAL DE ASSOCIADOS ENCONTRADOS") resumo.assoc = parseInt(c[1]);
+  }
+  const m = /(\d{2}\/\d{2}\/\d{4}) - (\d{2}:\d{2})(?::\d{2})? - ([^<\n]+)/.exec(doc.body.textContent);
+  return {rows, resumo, pos: m ? `${m[1]} ${m[2]}` : "", posDate: m ? m[1] : "", user: m ? m[3].trim() : "", hasVd: idx.vd >= 0,
+          hasLink: rows.some(r => r.link)};
+}
+
+/* ---------- agrupamento ---------- */
+function vehicles(r) { return Math.max(r.placas.length, r.vols.length, 1); }
+function rowCoops(r) {
+  // cooperativa e voluntarios de cada veiculo
+  const n = vehicles(r);
+  const vc = r.coops.length === n ? r.coops : (r.coops.length === 1 ? Array(n).fill(r.coops[0]) : null);
+  const out = new Map();
+  if (!vc) { for (const c of new Set(r.coops)) out.set(c, r.vols); return out; }
+  vc.forEach((c, i) => { if (!out.has(c)) out.set(c, []); if (r.vols[i]) out.get(c).push(r.vols[i]); });
+  return out;
+}
+
+function buildGroups() {
+  if (!data) return [];
+  const sitOk = r => r.sit === "ABERTO";
+  const rows = data.rows.filter(sitOk);
+  const allVolKeys = [...new Set(data.rows.flatMap(r => r.vols))];
+  const coopRaw = {}; data.rows.forEach(r => r.coops.forEach((c, i) => coopRaw[c] = coopRaw[c] || r.coopsRaw[i] || r.coopsRaw[0]));
+  const dLabel = (document.getElementById("posDate").value || data.posDate || "").replace(/\//g, "-");
+  const datesSorted = [...sepDates].sort((a, b) => parseDate(a) - parseDate(b));
+  let sets;
+  if (mode === "junto") {
+    sets = [{tag: `Inadimplentes ${dLabel}`.trim(), kind: "Inadimplentes" + datesSorted.map(d => ` + Venc ${d}`).join(""), venc: false, rows, sections: datesSorted}];
+  } else {
+    sets = [{tag: `Inadimplentes ${dLabel}`.trim(), kind: "Inadimplentes", venc: false, rows: rows.filter(r => !sepDates.has(r.vo))}];
+    datesSorted.forEach(d =>
+      sets.push({tag: `Venc ${d.replace(/\//g, "-")}`, kind: `Vencimento ${d}`, venc: true, rows: rows.filter(r => r.vo === d)}));
+  }
+  const groups = [];
+  for (const S of sets) {
+    const g = new Map();
+    for (const r of S.rows) {
+      for (const [c, vols] of rowCoops(r)) {
+        const cc = coopCfg(c, coopRaw[c] || c);
+        if (cc.porVol) {
+          for (const v of new Set(vols.length ? vols : r.vols)) {
+            const k = c + "|" + v;
+            if (!g.has(k)) g.set(k, {coop: c, vol: v, rows: []});
+            g.get(k).rows.push(r);
+          }
+        }
+        if (!cc.porVol || cc.geral) {
+          const k = c + "|";
+          if (!g.has(k)) g.set(k, {coop: c, vol: null, rows: []});
+          g.get(k).rows.push(r);
+        }
+      }
+    }
+    for (const x of g.values()) {
+      const cc = cfg.coops[x.coop];
+      const vc = x.vol ? volCfg(x.vol, allVolKeys) : null;
+      const nome = x.vol ? vc.nome : cc.nome;
+      const pct = (x.vol ? vc.pct : cc.pct) || 0;
+      const total = x.rows.reduce((s, r) => s + r.v, 0);
+      groups.push({...x, set: S, coopRaw: upperName(coopRaw[x.coop] || x.coop), volRaw: x.vol ? (data.rows.find(r => r.vols.includes(x.vol)).volsRaw[data.rows.find(r => r.vols.includes(x.vol)).vols.indexOf(x.vol)]) : "",
+        nome, pct, total, file: safeName(`${nome} - ${S.tag} - ${cc.rotulo}`) + ".pdf"});
+    }
+  }
+  groups.sort((a, b) => (a.set.venc - b.set.venc) || a.file.localeCompare(b.file, "pt-BR"));
+  return groups;
+}
+
+/* ---------- PDF ---------- */
+function makePdf(G) {
+  const {jsPDF} = window.jspdf;
+  const doc = new jsPDF({orientation: "landscape", unit: "mm", format: "a4"});
+  const W = 297, M = 10;
+  if (LOGO) doc.addImage(LOGO, LOGO_FMT, M, 7, 40, Math.min(14, 40 / LOGO_RATIO)); else { doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(20); doc.text(EMP.nome, M, 14); }
+  doc.setFont("helvetica", "bold"); doc.setFontSize(12); doc.setTextColor(20);
+  doc.text("RELATÓRIO DE BOLETOS", W / 2 + 20, 13, {align: "center"});
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(70);
+  const presentSec = (G.set.sections || []).filter(d => G.rows.some(r => r.vo === d));
+  const kindTxt = G.set.sections ? (G.rows.some(r => !presentSec.includes(r.vo)) ? "Inadimplentes" : "") + presentSec.map(d => ` + Venc ${d}`).join("").replace(/^ \+ /, G.rows.some(r => !presentSec.includes(r.vo)) ? " + " : "") : G.set.kind;
+  const sub = G.coopRaw + (G.vol ? `  ·  Voluntário: ${G.volRaw}` : "") + `  ·  ${kindTxt}`;
+  doc.text(sub, W / 2 + 20, 18, {align: "center", maxWidth: 200});
+  let y = 26;
+  if (G.pct > 0) {
+    const h = 27, vw = 75, lw = W - 2 * M - vw;
+    doc.setFillColor(21, 128, 61); doc.rect(M, y, W - 2 * M, h, "F");
+    doc.setFillColor(22, 101, 52); doc.rect(M + lw, y, vw, h, "F");
+    doc.setTextColor(255); doc.setFont("helvetica", "bold"); doc.setFontSize(8.5);
+    doc.text("SEUS GANHOS COM ESTA COBRANÇA", M + 5, y + 6);
+    doc.setFontSize(14); doc.text("Se você receber esses valores, os seus ganhos serão de:", M + 5, y + 13);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(220, 252, 231);
+    const p = String(G.pct).replace(".", ",");
+    const expl = `Você recebe ${p}% sobre os boletos pagos. São ${G.rows.length} boletos em aberto, somando ${brl(G.total)}: a cada boleto que você cobrar e o associado pagar, ${p}% do valor entra nos seus ganhos.`;
+    doc.text(doc.splitTextToSize(expl, lw - 10), M + 5, y + 19);
+    doc.setTextColor(255); doc.setFont("helvetica", "bold"); doc.setFontSize(24);
+    doc.text(brl(G.total * G.pct / 100), M + lw + vw / 2, y + h / 2 + 3, {align: "center"});
+    y += h + 5;
+  }
+  const head = ["Nome", "Telefone Celular", "Placas", "Data Vencimento Original", "Valor", "Cooperativa", "Voluntário", "Situação"];
+  if (data.hasVd) head.push("Data Vencimento");
+  if (data.hasLink) head.push("Boleto");
+  const linkCol = head.indexOf("Boleto");
+  const toBody = rs => rs.map(r => {
+    const b = [r.nome, r.tel, r.placas.join("\n"), r.vo, num2(r.v), r.coopsRaw.map(upperName).filter((x, i, a) => a.indexOf(x) === i).join("\n"), r.volsRaw.join("\n"), "ABERTO"];
+    if (data.hasVd) b.push(r.vd);
+    if (data.hasLink) b.push(r.link ? "Abrir boleto" : "—");
+    return b;
+  });
+  const secDates = G.set.sections || [];
+  const sections = [{label: "Inadimplentes", rows: G.rows.filter(r => !secDates.includes(r.vo))},
+                    ...secDates.map(d => ({label: `Vencimento ${d}`, rows: G.rows.filter(r => r.vo === d)}))].filter(s => s.rows.length);
+  const many = sections.length > 1;
+  for (const sec of sections) {
+    if (many) {
+      if (y > 180) { doc.addPage(); y = 15; }
+      doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(31, 47, 92);
+      doc.text(sec.label.toUpperCase(), M, y + 4);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(90);
+      doc.text(`${sec.rows.length} boleto${sec.rows.length > 1 ? "s" : ""} · ${brl(sec.rows.reduce((s, r) => s + r.v, 0))}`, W - M, y + 4, {align: "right"});
+      y += 6;
+    }
+    doc.autoTable({
+      startY: y, head: [head], body: toBody(sec.rows), theme: "plain", margin: {left: M, right: M},
+      styles: {font: "helvetica", fontSize: 7.3, cellPadding: 1.4, valign: "middle", textColor: 20, lineColor: [205, 210, 220], lineWidth: {bottom: 0.15}},
+      headStyles: {fontStyle: "bold", lineWidth: {bottom: 0.5}, lineColor: 20},
+      columnStyles: data.hasLink ? {0: {cellWidth: 52}, 4: {halign: "right"}, 5: {cellWidth: 40}, 6: {cellWidth: 40}}
+                                 : {0: {cellWidth: 58}, 4: {halign: "right"}, 5: {cellWidth: 46}, 6: {cellWidth: 46}},
+      didParseCell: d => { if (d.section === "body" && d.column.index === linkCol && sec.rows[d.row.index].link) { d.cell.styles.textColor = [29, 78, 216]; d.cell.styles.fontStyle = "bold"; } },
+      didDrawCell: d => { if (d.section === "body" && d.column.index === linkCol) { const u = sec.rows[d.row.index].link; if (u) doc.link(d.cell.x, d.cell.y, d.cell.width, d.cell.height, {url: u}); } },
+    });
+    y = doc.lastAutoTable.finalY + 7;
+  }
+  const veic = G.rows.reduce((s, r) => s + vehicles(r), 0);
+  const assoc = new Set(G.rows.map(r => r.nome)).size;
+  const z = brl(0);
+  const res = [
+    ["BOLETO ABERTO", G.rows.length, "100%", brl(G.total), z],
+    ["TOTAL DE BOLETOS ENCONTRADOS", G.rows.length, "100%", brl(G.total), z],
+    ["TOTAL DE BOLETOS PAGOS EM DIA", 0, "", z, z],
+    ["TOTAL DE BOLETOS PAGOS EM ATRASO", 0, "", z, z],
+    ["TOTAL DE VEÍCULOS ENCONTRADOS", veic, "", "", ""],
+    ["TOTAL DE ASSOCIADOS ENCONTRADOS", assoc, "", "", ""],
+  ];
+  if (y > 175) { doc.addPage(); y = 15; }
+  doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.setTextColor(20); doc.text("Resumo", M, y); y += 2;
+  doc.autoTable({
+    startY: y, head: [["", "QTDE BOLETOS", "PORCENTAGEM SOBRE QTDE BOLETOS", "VALOR TOTAL", "VALOR TOTAL PAGO"]], body: res, theme: "grid",
+    margin: {left: M, right: M}, styles: {fontSize: 7.5, fontStyle: "bold", textColor: 20, lineColor: [205, 210, 220], cellPadding: 1.6},
+    headStyles: {fillColor: [255, 255, 255]},
+  });
+  y = doc.lastAutoTable.finalY + 5;
+  doc.setFont("helvetica", "italic"); doc.setFontSize(7.5); doc.setTextColor(90);
+  doc.text(`Separado a partir do relatório SGA${data.pos ? " de " + data.pos : ""}${data.user ? " (" + data.user + ")" : ""}.`, M, y);
+  return doc.output("blob");
+}
+
+/* ---------- salvar arquivos ---------- */
+/* ---------- Excel ---------- */
+const XFMT_BRL = '"R$" #,##0.00';
+function sectionsOf(G) {
+  const secDates = G.set.sections || [];
+  return [{label: "Inadimplentes", rows: G.rows.filter(r => !secDates.includes(r.vo))},
+          ...secDates.map(d => ({label: `Vencimento ${d}`, rows: G.rows.filter(r => r.vo === d)}))].filter(s => s.rows.length);
+}
+function kindOf(G) {
+  if (!G.set.sections) return G.set.kind;
+  const pres = G.set.sections.filter(d => G.rows.some(r => r.vo === d));
+  const parts = (G.rows.some(r => !pres.includes(r.vo)) ? ["Inadimplentes"] : []).concat(pres.map(d => `Venc ${d}`));
+  return parts.join(" + ");
+}
+const xDate = s => { const d = parseDate(s); return d ? new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) : s; };
+function fillSheet(ws, G) {
+  const head = ["Nome", "Telefone Celular", "Placas", "Data Vencimento Original", "Valor", "Cooperativa", "Voluntário", "Situação"];
+  if (data.hasVd) head.push("Data Vencimento");
+  if (data.hasLink) head.push("Boleto");
+  const ncol = head.length;
+  const widths = [40, 17, 14, 14, 13, 38, 38, 11].concat(data.hasVd ? [14] : [], data.hasLink ? [15] : []);
+  ws.columns = head.map((h, i) => ({width: widths[i] || 14}));
+  const thin = {style: "thin", color: {argb: "FFCDD2DC"}};
+  let r = 1;
+  ws.getCell(r, 1).value = "RELATÓRIO DE BOLETOS"; ws.getCell(r, 1).font = {bold: true, size: 14, color: {argb: "FF1F2F5C"}}; r++;
+  ws.getCell(r, 1).value = G.coopRaw + (G.vol ? ` · Voluntário: ${G.volRaw}` : "") + ` · ${kindOf(G)}`;
+  ws.getCell(r, 1).font = {color: {argb: "FF5D6580"}}; r += 2;
+  let gainCell = null;
+  if (G.pct > 0) {
+    const green = {type: "pattern", pattern: "solid", fgColor: {argb: "FF15803D"}};
+    for (let c = 1; c <= ncol; c++) ws.getCell(r, c).fill = green, ws.getCell(r + 1, c).fill = green;
+    ws.mergeCells(r, 1, r, 4);
+    ws.getCell(r, 1).value = "Se você receber esses valores, os seus ganhos serão de:";
+    ws.getCell(r, 1).font = {bold: true, size: 13, color: {argb: "FFFFFFFF"}};
+    ws.mergeCells(r, 5, r + 1, 6);
+    gainCell = ws.getCell(r, 5);
+    gainCell.font = {bold: true, size: 18, color: {argb: "FFFFFFFF"}};
+    gainCell.alignment = {vertical: "middle", horizontal: "center"};
+    gainCell.numFmt = XFMT_BRL;
+    ws.mergeCells(r + 1, 1, r + 1, 4);
+    const p = String(G.pct).replace(".", ",");
+    ws.getCell(r + 1, 1).value = `Você recebe ${p}% sobre os boletos pagos. São ${G.rows.length} boletos em aberto, somando ${brl(G.total)}: a cada boleto que você cobrar e o associado pagar, ${p}% do valor entra nos seus ganhos.`;
+    ws.getCell(r + 1, 1).font = {size: 9, color: {argb: "FFDCFCE7"}};
+    ws.getCell(r + 1, 1).alignment = {wrapText: true, vertical: "top"};
+    ws.getRow(r).height = 22; ws.getRow(r + 1).height = 30;
+    r += 3;
+  }
+  const secs = sectionsOf(G), many = secs.length > 1, totalCells = [];
+  for (const sec of secs) {
+    if (many) { ws.getCell(r, 1).value = sec.label.toUpperCase(); ws.getCell(r, 1).font = {bold: true, color: {argb: "FF1F2F5C"}}; r++; }
+    const hr = ws.getRow(r);
+    head.forEach((h, i) => { const c = hr.getCell(i + 1); c.value = h; c.font = {bold: true}; c.fill = {type: "pattern", pattern: "solid", fgColor: {argb: "FFEEF0F5"}}; c.border = {bottom: {style: "medium"}}; c.alignment = {vertical: "middle", wrapText: true}; });
+    const first = r + 1;
+    for (const x of sec.rows) {
+      r++;
+      const vals = [x.nome, x.tel, x.placas.join(" / "), xDate(x.vo), x.v,
+        x.coopsRaw.map(upperName).filter((y, i, a) => a.indexOf(y) === i).join(" / "),
+        [...new Set(x.volsRaw)].join(" / "), "ABERTO"];
+      if (data.hasVd) vals.push(xDate(x.vd));
+      if (data.hasLink) vals.push(x.link ? {text: "Abrir boleto", hyperlink: x.link} : "—");
+      const row = ws.getRow(r);
+      vals.forEach((v, i) => { const c = row.getCell(i + 1); c.value = v; c.border = {bottom: thin}; c.alignment = {vertical: "middle", wrapText: i === 5 || i === 6}; });
+      row.getCell(4).numFmt = "dd/mm/yyyy"; row.getCell(5).numFmt = XFMT_BRL;
+      if (data.hasVd) row.getCell(9).numFmt = "dd/mm/yyyy";
+      if (data.hasLink && x.link) row.getCell(ncol).font = {color: {argb: "FF1D4ED8"}, underline: true, bold: true};
+    }
+    r++;
+    ws.getCell(r, 4).value = "Total"; ws.getCell(r, 4).font = {bold: true};
+    const sum = sec.rows.reduce((a, x) => a + x.v, 0);
+    ws.getCell(r, 5).value = {formula: `SUM(E${first}:E${r - 1})`, result: Math.round(sum * 100) / 100};
+    ws.getCell(r, 5).numFmt = XFMT_BRL; ws.getCell(r, 5).font = {bold: true};
+    totalCells.push(`E${r}`);
+    r += 2;
+  }
+  // resumo
+  ws.getCell(r, 1).value = "Resumo"; ws.getCell(r, 1).font = {bold: true, size: 12}; r++;
+  const veic = G.rows.reduce((s, x) => s + vehicles(x), 0), assoc = new Set(G.rows.map(x => x.nome)).size;
+  const totalRef = totalCells.join("+");
+  const resumo = [["Boletos em aberto", G.rows.length], ["Valor total em aberto", {formula: totalRef, result: Math.round(G.total * 100) / 100}, XFMT_BRL],
+                  ["Veículos", veic], ["Associados", assoc]];
+  if (G.pct > 0) resumo.push([`Ganhos se tudo for recebido (${String(G.pct).replace(".", ",")}%)`, {formula: `(${totalRef})*${G.pct / 100}`, result: Math.round(G.total * G.pct) / 100}, XFMT_BRL]);
+  const totRow = r + 1;
+  for (const [k, v, f] of resumo) {
+    ws.getCell(r, 1).value = k; ws.getCell(r, 1).font = {bold: true}; ws.getCell(r, 1).border = {bottom: thin};
+    const c = ws.getCell(r, 2); c.value = v; c.border = {bottom: thin}; c.alignment = {horizontal: "right"}; if (f) c.numFmt = f;
+    r++;
+  }
+  if (gainCell) gainCell.value = {formula: `B${totRow}*${G.pct / 100}`, result: Math.round(G.total * G.pct) / 100};
+  r++;
+  ws.getCell(r, 1).value = `Separado a partir do relatório SGA${data.pos ? " de " + data.pos : ""}${data.user ? " (" + data.user + ")" : ""}.`;
+  ws.getCell(r, 1).font = {italic: true, size: 9, color: {argb: "FF5D6580"}};
+  ws.pageSetup = {orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9};
+}
+async function makeXlsx(G) {
+  const wb = new ExcelJS.Workbook(); wb.creator = "Separador de Boletos";
+  fillSheet(wb.addWorksheet("Boletos"), G);
+  return new Blob([await wb.xlsx.writeBuffer()], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+async function makeBook(list) {
+  const wb = new ExcelJS.Workbook(); wb.creator = "Separador de Boletos";
+  // aba de indice
+  const ix = wb.addWorksheet("Resumo");
+  ix.columns = [{width: 34}, {width: 34}, {width: 10}, {width: 16}, {width: 16}];
+  ["Aba", "Arquivo", "Boletos", "Valor em aberto", "Ganhos"].forEach((h, i) => { const c = ix.getCell(1, i + 1); c.value = h; c.font = {bold: true}; c.border = {bottom: {style: "medium"}}; });
+  const used = new Set(["RESUMO"]);
+  list.forEach((G, i) => {
+    let nm = (G.nome + (G.set.venc ? " " + G.set.tag.replace(/^Venc /, "V ") : "")).replace(/[\[\]:*?\/\\]/g, "-").slice(0, 31);
+    let base = nm, k = 2; while (used.has(nm.toUpperCase())) nm = (base.slice(0, 28) + " " + k++);
+    used.add(nm.toUpperCase());
+    fillSheet(wb.addWorksheet(nm), G);
+    const row = ix.getRow(i + 2);
+    row.getCell(1).value = {text: nm, hyperlink: `#'${nm}'!A1`}; row.getCell(1).font = {color: {argb: "FF1F2F5C"}, underline: true};
+    row.getCell(2).value = G.file.replace(/\.pdf$/, "");
+    row.getCell(3).value = G.rows.length;
+    row.getCell(4).value = Math.round(G.total * 100) / 100; row.getCell(4).numFmt = XFMT_BRL;
+    if (G.pct > 0) { row.getCell(5).value = Math.round(G.total * G.pct) / 100; row.getCell(5).numFmt = XFMT_BRL; }
+  });
+  return new Blob([await wb.xlsx.writeBuffer()], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+
+async function saveFile(filename, blob) {
+  const msg = document.getElementById("dlMsg");
+  msg.className = "msg"; msg.textContent = "";
+  if (window.claude && typeof window.claude.use === "function") {
+    const dl = await window.claude.use("downloads");
+    if (!dl) { msg.className = "msg bad"; msg.textContent = "Baixar arquivos não está disponível nesta visualização. Abra a página no claude.ai."; return; }
+    try {
+      await dl.save({filename, data: blob});
+      msg.className = "msg ok"; msg.textContent = `Pronto: ${filename}`;
+    } catch (e) {
+      msg.className = "msg bad";
+      msg.textContent = e && e.code === "declined" ? "Download cancelado." :
+        e && e.code === "rate_limited" ? "Já há um download aguardando confirmação. Confirme ou cancele e tente de novo." :
+        "Não foi possível baixar o arquivo aqui.";
+    }
+    return;
+  }
+  // pagina aberta direto do computador
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  msg.className = "msg ok"; msg.textContent = `Pronto: ${filename}`;
+}
+
+/* ---------- tela ---------- */
+let groups = [];
+function renderStatus() {
+  const el = document.getElementById("status");
+  if (!data) { el.innerHTML = ""; return; }
+  const all = data.rows, ab = all.filter(r => r.sit === "ABERTO");
+  const sum = all.reduce((s, r) => s + r.v, 0);
+  const R = data.resumo;
+  const okQ = R.qtd == null || R.qtd === all.length, okV = R.valor == null || Math.abs(R.valor - sum) < 0.01;
+  const others = all.length - ab.length;
+  el.innerHTML = `
+    <span class="pill">${esc(data.fileName)}</span>
+    ${data.pos ? `<span class="pill">Posição do SGA: ${esc(data.pos)}</span>` : ""}
+    <span class="pill">${ab.length} boletos em aberto · ${brl(ab.reduce((s, r) => s + r.v, 0))}</span>
+    <span class="pill ${okQ && okV ? "ok" : "bad"}">${okQ && okV ? "Confere com o resumo do SGA" : `Não confere com o resumo do SGA (${R.qtd} boletos · ${brl(R.valor || 0)})`}</span>
+    ${others ? `<span class="pill warn">${others} boletos pagos/cancelados ignorados</span>` : ""}
+    ${data.hasLink ? `<span class="pill ok">Link do boleto em ${ab.filter(r => r.link).length} de ${ab.length} boletos</span>` : `<span class="pill">Sem coluna “2ª Via Boleto”: os relatórios saem sem link</span>`}`;
+}
+function renderDates() {
+  const el = document.getElementById("dates");
+  if (!data) return;
+  const m = new Map();
+  data.rows.filter(r => r.sit === "ABERTO").forEach(r => { const x = m.get(r.vo) || {q: 0, v: 0}; x.q++; x.v += r.v; m.set(r.vo, x); });
+  const ds = [...m.keys()].sort((a, b) => parseDate(b) - parseDate(a));
+  el.innerHTML = ds.map(d => `<button type="button" class="chip" data-d="${esc(d)}" aria-pressed="${sepDates.has(d)}"><b>${esc(d)}</b><small>${m.get(d).q} boletos · ${brl(m.get(d).v)}</small></button>`).join("");
+}
+function presentCoops() {
+  if (!data) return Object.keys(cfg.coops).filter(k => k in DEFAULTS.coops);
+  return [...new Set(data.rows.flatMap(r => r.coops))];
+}
+function renderCfg() {
+  const coops = presentCoops().sort();
+  document.getElementById("coopRows").innerHTML = coops.map(k => {
+    const raw = data ? (data.rows.find(r => r.coops.includes(k)).coopsRaw[0]) : k;
+    const c = coopCfg(k, raw);
+    return `<tr data-k="${esc(k)}">
+      <td>${esc(upperName(k))}</td>
+      <td><input type="text" data-f="nome" value="${esc(c.nome)}" aria-label="Nome no arquivo"></td>
+      <td><input type="text" data-f="rotulo" value="${esc(c.rotulo)}" aria-label="Rótulo"></td>
+      <td class="c"><input type="checkbox" data-f="porVol" ${c.porVol ? "checked" : ""} aria-label="Separar por voluntário"></td>
+      <td class="c"><input type="checkbox" data-f="geral" ${c.geral ? "checked" : ""} ${c.porVol ? "" : "disabled"} aria-label="Arquivo geral"></td>
+      <td class="num"><input type="number" min="0" max="100" step="0.5" data-f="pct" value="${c.pct || 0}" aria-label="% ganhos"></td></tr>`;
+  }).join("");
+  let vrows = [];
+  if (data) {
+    const allVolKeys = [...new Set(data.rows.flatMap(r => r.vols))];
+    const seen = new Set();
+    for (const r of data.rows) for (const [c, vols] of rowCoops(r)) {
+      if (!cfg.coops[c] || !cfg.coops[c].porVol) continue;
+      for (const v of vols) { const k = c + "|" + v; if (seen.has(k)) continue; seen.add(k); vrows.push({c, v, raw: r.volsRaw[r.vols.indexOf(v)], cfg: volCfg(v, allVolKeys)}); }
+    }
+  } else {
+    vrows = Object.entries(cfg.vols).map(([v, c]) => ({c: "", v, raw: v, cfg: c}));
+  }
+  vrows.sort((a, b) => (a.c + a.raw).localeCompare(b.c + b.raw));
+  document.getElementById("volRows").innerHTML = vrows.length ? vrows.map(x => `<tr data-v="${esc(x.v)}">
+      <td>${esc(x.raw)}</td><td>${esc(x.c ? cfg.coops[x.c].rotulo : "")}</td>
+      <td><input type="text" data-f="nome" value="${esc(x.cfg.nome)}" aria-label="Nome no arquivo"></td>
+      <td class="num"><input type="number" min="0" max="100" step="0.5" data-f="pct" value="${x.cfg.pct || 0}" aria-label="% ganhos"></td></tr>`).join("")
+    : `<tr><td colspan="4" class="note">Nenhuma cooperativa marcada para separar por voluntário.</td></tr>`;
+}
+function renderOut() {
+  groups = buildGroups();
+  const out = document.getElementById("out"), zipBtn = document.getElementById("zipBtn");
+  if (!data) return;
+  if (!groups.length) { out.innerHTML = `<div class="empty">Nenhum boleto em aberto neste arquivo.</div>`; zipBtn.disabled = true; document.getElementById("bookBtn").disabled = true; return; }
+  const totIn = groups.filter(g => !(g.vol && cfg.coops[g.coop].geral) ).reduce((s, g) => s + g.total, 0);
+  document.getElementById("outAside").textContent = `${groups.length} PDFs`;
+  out.innerHTML = `<div class="tablebox"><table>
+    <thead><tr><th>Arquivo</th><th class="num">Boletos</th><th class="num">Valor em aberto</th><th class="num">Ganhos</th><th></th></tr></thead>
+    <tbody>${groups.map((g, i) => `<tr>
+      <td><span class="kind ${g.set.venc ? "venc" : ""}">${g.set.venc ? "VENC" : "INAD"}</span><span class="fname">${esc(g.file)}</span></td>
+      <td class="num">${g.rows.length}</td><td class="num">${brl(g.total)}</td>
+      <td class="num">${g.pct > 0 ? `<span class="gain">${brl(g.total * g.pct / 100)}</span><span class="sub">${String(g.pct).replace(".", ",")}%</span>` : "—"}</td>
+      <td class="num" style="white-space:nowrap"><button class="btn" type="button" data-pdf="${i}">PDF</button> <button class="btn" type="button" data-xls="${i}">Excel</button></td></tr>`).join("")}</tbody></table></div>
+    <p class="note" id="bolNote" hidden>Com “Incluir os boletos em PDF”, o zip vem com uma pasta por voluntário e a lista dos boletos. Extraia o zip em Downloads e dê dois cliques em “BAIXAR BOLETOS” (dentro da pasta extraída): cada boleto vai para a pasta do voluntário, ao lado do relatório. Só entram os boletos que ainda podem ser pagos (vencidos há até o número de dias escolhido).</p>
+    <p class="note">Arquivos “GERAL” repetem os boletos dos voluntários daquela cooperativa. Boletos com veículos de cooperativas diferentes entram no arquivo de cada uma.</p>`;
+  zipBtn.disabled = false; document.getElementById("bookBtn").disabled = false;
+  document.getElementById("incBol").disabled = !data.hasLink;
+  if (!data.hasLink) document.getElementById("incBol").checked = false;
+  document.getElementById("bolNote").hidden = !document.getElementById("incBol").checked;
+}
+function renderMode() {
+  document.querySelectorAll("#modeSeg button").forEach(b => b.setAttribute("aria-checked", b.dataset.mode === mode));
+  document.getElementById("modeNote").textContent = mode === "junto"
+    ? "Um PDF por consultor, com as datas marcadas em uma seção própria dentro dele."
+    : "As datas marcadas saem em arquivos “Venc dd-mm-aaaa”, separados dos inadimplentes.";
+}
+function renderFmt() { document.querySelectorAll("#fmtSeg button").forEach(b => b.setAttribute("aria-checked", b.dataset.fmt === fmt)); }
+/* ---------- atendimento ---------- */
+let DIAS_PRAZO = 5;
+try { const p = parseInt(localStorage.getItem("separador-prazo-" + EMP.k), 10); if (p >= 0) DIAS_PRAZO = p; } catch (e) {}
+const fmtD = d => d.toLocaleDateString("pt-BR");
+const today0 = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); };
+const plateKey = s => (s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const firstName = n => title(n.split(" ")[0] || n);
+function waNumber(t) {
+  let d = (t || "").replace(/\D/g, "");
+  if (!d) return "";
+  if (d.startsWith("55") && d.length >= 12) return d;
+  return "55" + d;
+}
+function bolStatus(r) {
+  const venc = parseDate(r.vd || r.vo); const t = today0();
+  const dias = Math.round((t - venc) / 86400000);
+  const lim = new Date(venc); lim.setDate(lim.getDate() + DIAS_PRAZO);
+  if (dias <= 0) return {k: "av", venc, lim, dias, label: dias === 0 ? "Vence hoje" : `A vencer · ${fmtD(venc)}`};
+  if (dias <= DIAS_PRAZO) return {k: "ok", venc, lim, dias, label: `Vencido há ${dias} dia${dias > 1 ? "s" : ""} · pode pagar até ${fmtD(lim)}`};
+  return {k: "re", venc, lim, dias, label: `Vencido há ${dias} dias · precisa de reativação`};
+}
+function msgFor(r, st, reactLink) {
+  const nome = firstName(r.nome), placa = r.placas.join(" / ") || "do seu veículo", val = brl(r.v), v = fmtD(st.venc);
+  if (st.k === "av") return `Olá, ${nome}! Segue o boleto da sua proteção ${EMP.nome}, placa ${placa}, no valor de ${val}, com vencimento em ${v}.\n${r.link || ""}`.trim();
+  if (st.k === "ok") return `Olá, ${nome}! Segue o boleto da placa ${placa}, no valor de ${val}, vencido em ${v}. Você ainda pode pagar sem precisar de nova vistoria até ${fmtD(st.lim)}.\n${r.link || ""}`.trim();
+  return `Olá, ${nome}! O boleto da placa ${placa}, vencido em ${v}, passou do prazo de ${DIAS_PRAZO} dias para pagamento sem vistoria. Para reativar sua proteção, é só seguir pelo link:\n${reactLink || "[link de reativação]"}`;
+}
+let atRows = [];
+function renderAt() {
+  document.getElementById("hojeTxt").textContent = "Hoje: " + fmtD(today0());
+  const out = document.getElementById("atOut");
+  if (!data) return;
+  const q = document.getElementById("q").value.trim();
+  if (q.length < 3) { out.innerHTML = `<div class="empty">Digite pelo menos 3 letras do nome ou da placa.</div>`; return; }
+  const pk = plateKey(q), words = norm(q).split(" ");
+  const rows = data.rows.filter(r => r.sit === "ABERTO" && (
+    (pk.length >= 3 && r.placas.some(p => plateKey(p).includes(pk))) || words.every(w => norm(r.nome).includes(w))));
+  const by = new Map(); rows.forEach(r => { if (!by.has(r.nome)) by.set(r.nome, []); by.get(r.nome).push(r); });
+  if (!by.size) { out.innerHTML = `<div class="empty">Nenhum boleto em aberto para “${esc(q)}” neste relatório. Confira se o .xls cobre o período do boleto.</div>`; return; }
+  atRows = [];
+  out.innerHTML = [...by.entries()].slice(0, 15).map(([nome, rs]) => {
+    rs.sort((a, b) => parseDate(a.vd || a.vo) - parseDate(b.vd || b.vo));
+    const r0 = rs[0];
+    return `<div class="acard"><div><h3>${esc(nome)}</h3>
+      <div class="meta">${esc(r0.tel || "sem telefone")} · ${esc([...new Set(r0.volsRaw)].join(" / "))} · ${esc(upperName(r0.coopsRaw[0] || ""))}</div></div>
+      ${rs.map(r => {
+        const i = atRows.push(r) - 1, st = bolStatus(r);
+        return `<div class="bol" data-i="${i}">
+          <div class="info"><span class="st ${st.k}">${esc(st.label)}</span>
+            <span><span class="val">${brl(r.v)}</span> · placa ${esc(r.placas.join(" / ") || "—")} · venc. ${fmtD(st.venc)}</span></div>
+          <div class="acts">
+            ${st.k !== "re" && r.link ? `<a class="btn" href="${esc(r.link)}" target="_blank" rel="noopener">Baixar PDF</a>` : ""}
+            <button class="btn" type="button" data-act="copy">Copiar mensagem</button>
+            <a class="btn primary" data-act="wa" href="#" target="_blank" rel="noopener" style="padding:6px 12px;font-size:13px">Abrir no WhatsApp</a>
+          </div>
+          ${st.k === "re" ? `<div class="react"><input type="text" data-act="react" placeholder="Cole aqui o link de reativação gerado no site da ${esc(EMP.nome)}" aria-label="Link de reativação"></div>` : ""}
+          <textarea aria-label="Mensagem">${esc(msgFor(r, st, ""))}</textarea>
+        </div>`; }).join("")}
+    </div>`;
+  }).join("") + (by.size > 15 ? `<p class="note">Mostrando 15 de ${by.size} associados. Refine a busca.</p>` : "");
+  out.querySelectorAll(".bol").forEach(updWa);
+}
+function updWa(el) {
+  const r = atRows[+el.dataset.i];
+  const to = waNumber(document.getElementById("waTo").value) || waNumber(r.tel);
+  const a = el.querySelector('[data-act="wa"]');
+  a.href = `https://wa.me/${to}?text=${encodeURIComponent(el.querySelector("textarea").value)}`;
+}
+
+function renderAll() { renderStatus(); renderDates(); renderCfg(); renderMode(); renderFmt(); renderOut(); renderAt(); }
+
+/* ---------- eventos ---------- */
+const drop = document.getElementById("drop"), file = document.getElementById("file");
+drop.addEventListener("click", () => file.click());
+drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } });
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+file.addEventListener("change", () => { if (file.files[0]) load(file.files[0]); file.value = ""; });
+
+function load(f) {
+  const st = document.getElementById("status");
+  if (/\.pdf$/i.test(f.name)) { st.innerHTML = `<span class="pill bad">Este é um PDF. Exporte o Relatório de Boletos do SGA em Excel (.xls) e solte aqui.</span>`; return; }
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      data = parseSGA(rd.result); data.fileName = f.name; sepDates = new Set();
+      document.getElementById("posDate").value = data.posDate || new Date().toLocaleDateString("pt-BR");
+      renderAll();
+    } catch (err) { data = null; st.innerHTML = `<span class="pill bad">${esc(err.message)}</span>`; }
+  };
+  rd.readAsText(f, "utf-8");
+}
+document.getElementById("dates").addEventListener("click", e => {
+  const b = e.target.closest(".chip"); if (!b) return;
+  const d = b.dataset.d; sepDates.has(d) ? sepDates.delete(d) : sepDates.add(d);
+  b.setAttribute("aria-pressed", sepDates.has(d)); renderOut();
+});
+document.getElementById("posDate").addEventListener("input", renderOut);
+document.getElementById("tabs").addEventListener("click", e => {
+  const b = e.target.closest("[data-tab]"); if (!b) return;
+  const at = b.dataset.tab === "at";
+  document.querySelectorAll("#tabs button").forEach(x => { const on = x === b; x.setAttribute("aria-selected", on); x.setAttribute("aria-checked", on); });
+  document.getElementById("sepView").hidden = at; document.getElementById("sepView").style.display = at ? "none" : "contents";
+  document.getElementById("atView").hidden = !at;
+  try { localStorage.setItem("separador-aba-" + EMP.k, b.dataset.tab); } catch (err) {}
+  if (at) { renderAt(); document.getElementById("q").focus(); }
+});
+document.getElementById("q").addEventListener("input", renderAt);
+document.getElementById("waTo").addEventListener("input", () => document.querySelectorAll("#atOut .bol").forEach(updWa));
+document.getElementById("atOut").addEventListener("input", e => {
+  const el = e.target.closest(".bol"); if (!el) return;
+  if (e.target.dataset.act === "react") {
+    const r = atRows[+el.dataset.i];
+    el.querySelector("textarea").value = msgFor(r, bolStatus(r), e.target.value.trim());
+  }
+  updWa(el);
+});
+document.getElementById("atOut").addEventListener("click", async e => {
+  const b = e.target.closest('[data-act="copy"]'); if (!b) return;
+  const ta = b.closest(".bol").querySelector("textarea");
+  try { await navigator.clipboard.writeText(ta.value); b.textContent = "Copiado!"; }
+  catch (err) { ta.focus(); ta.select(); b.textContent = "Selecionado: Ctrl+C"; }
+  setTimeout(() => { b.textContent = "Copiar mensagem"; }, 1800);
+});
+document.getElementById("modeSeg").addEventListener("click", e => {
+  const b = e.target.closest("[data-mode]"); if (!b) return;
+  mode = b.dataset.mode; try { localStorage.setItem(MODE_KEY, mode); } catch (err) {}
+  renderMode(); renderOut();
+});
+document.getElementById("coopRows").addEventListener("change", e => {
+  const tr = e.target.closest("tr"), f = e.target.dataset.f; if (!tr || !f) return;
+  const c = cfg.coops[tr.dataset.k];
+  c[f] = e.target.type === "checkbox" ? e.target.checked : e.target.type === "number" ? (parseFloat(e.target.value) || 0) : e.target.value.trim();
+  if (f === "porVol" && !c.porVol) c.geral = false;
+  saveCfg(); renderCfg(); renderOut();
+});
+document.getElementById("volRows").addEventListener("change", e => {
+  const tr = e.target.closest("tr"), f = e.target.dataset.f; if (!tr || !f) return;
+  const v = cfg.vols[tr.dataset.v];
+  v[f] = e.target.type === "number" ? (parseFloat(e.target.value) || 0) : e.target.value.trim();
+  saveCfg(); renderOut();
+});
+document.getElementById("resetBtn").addEventListener("click", () => {
+  cfg = JSON.parse(JSON.stringify(DEFAULTS)); saveCfg(); renderCfg(); renderOut();
+});
+document.getElementById("out").addEventListener("click", async e => {
+  const b = e.target.closest("[data-pdf],[data-xls]"); if (!b) return;
+  if (b.dataset.pdf != null) { const g = groups[+b.dataset.pdf]; await saveFile(g.file, makePdf(g)); }
+  else { const g = groups[+b.dataset.xls]; await saveFile(g.file.replace(/\.pdf$/, ".xlsx"), await makeXlsx(g)); }
+});
+document.getElementById("fmtSeg").addEventListener("click", e => {
+  const b = e.target.closest("[data-fmt]"); if (!b) return;
+  fmt = b.dataset.fmt; try { localStorage.setItem(FMT_KEY, fmt); } catch (err) {}
+  renderFmt();
+});
+const dLabelNow = () => (document.getElementById("posDate").value || "").replace(/\//g, "-");
+document.getElementById("zipBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("zipBtn"); btn.disabled = true; btn.textContent = "Gerando…";
+  const msg = document.getElementById("dlMsg");
+  try {
+    const zip = new JSZip();
+    const withBol = document.getElementById("incBol").checked && data.hasLink;
+    const dias = Math.max(0, parseInt(document.getElementById("bolDias").value, 10) || 0);
+    try { localStorage.setItem("separador-dias-" + EMP.k, String(dias)); } catch (e) {}
+    const ref = parseDate(document.getElementById("posDate").value) || new Date(new Date().toDateString());
+    const payable = r => { const d = parseDate(r.vd || r.vo); return d && (ref - d) / 86400000 <= dias + 0.01; };
+    const useFolders = withBol;
+    const list = [];
+    const ascii = t => t.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\x20-\x7E]/g, "").replace(/[%"|]/g, "").replace(/\s+/g, " ").trim();
+    for (const g of groups) {
+      const base = useFolders ? ascii(g.file.replace(/\.pdf$/, "")) : g.file.replace(/\.pdf$/, "");
+      const dir = useFolders ? base + "/" : "";
+      if (fmt !== "xlsx") zip.file((fmt === "both" && !useFolders ? "PDF/" : dir) + g.file, makePdf(g));
+      if (fmt !== "pdf") zip.file((fmt === "both" && !useFolders ? "Excel/" : dir) + base + ".xlsx", await makeXlsx(g));
+      if (useFolders) {
+        const usedN = new Set();
+        for (const r of g.rows) {
+          if (!r.link || !payable(r)) continue;
+          let nm = ascii(safeName(`BOLETO - ${r.nome} - venc ${(r.vd || r.vo).replace(/\//g, "-")}${r.placas[0] ? " - " + r.placas[0] : ""}`)).replace(/[()&^<>!]/g, "");
+          let k = 2; const nm0 = nm; while (usedN.has(nm)) nm = `${nm0} ${k++}`; usedN.add(nm);
+          list.push(`${base}\\${nm}.pdf|${r.link.replace(/"/g, "")}`);
+        }
+      }
+    }
+    if (useFolders && list.length) {
+      zip.file("boletos.txt", list.join("\r\n") + "\r\n");
+      zip.file("BAIXAR BOLETOS.bat", BAT_TXT);
+    }
+    const blob = await zip.generateAsync({type: "blob"});
+    await saveFile(`${safeName(EMP.up)} - Boletos em aberto ${dLabelNow()}.zip`, blob);
+    if (withBol) {
+      msg.className = "msg";
+      msg.textContent = list.length
+        ? `Zip pronto, com ${list.length} boletos para baixar (vencidos há até ${dias} dias). Extraia o zip em Downloads e dê dois cliques em “BAIXAR BOLETOS”, dentro da pasta extraída.`
+        : `Zip pronto só com os relatórios: nenhum boleto vencido há até ${dias} dias.`;
+    }
+  } finally { btn.disabled = false; btn.textContent = "Baixar tudo (.zip)"; }
+});
+const BAT_TXT = "@echo off\r\nsetlocal EnableExtensions\r\ntitle Baixar boletos\r\nset \"ALVO=\"\r\nif exist \"%~dp0boletos.txt\" set \"ALVO=%~dp0\"\r\nif not defined ALVO for /f \"delims=\" %%d in ('dir /b /ad /o-d \"%USERPROFILE%\\Downloads\\* - Boletos em aberto*\" 2^>nul') do if not defined ALVO if exist \"%USERPROFILE%\\Downloads\\%%d\\boletos.txt\" set \"ALVO=%USERPROFILE%\\Downloads\\%%d\\\"\r\nif not defined ALVO (\r\n  echo Nao encontrei a pasta extraida do Separador na pasta Downloads.\r\n  echo Extraia o zip \"... - Boletos em aberto ...\" em Downloads e rode de novo.\r\n  echo.\r\n  pause\r\n  exit /b\r\n)\r\ncd /d \"%ALVO%\"\r\necho Pasta: %ALVO%\r\necho.\r\nset /a OK=0, EXP=0, ERR=0, N=0\r\nif exist boletos_nao_emitidos.txt del boletos_nao_emitidos.txt\r\nfor /f \"usebackq tokens=1,2 delims=|\" %%a in (\"boletos.txt\") do call :baixa \"%%a\" \"%%b\"\r\necho.\r\necho Pronto! %OK% boletos na pasta de cada voluntario.\r\nif %EXP% gtr 0 echo %EXP% boletos o site nao emitiu (prazo expirado). Veja boletos_nao_emitidos.txt\r\nif %ERR% gtr 0 echo %ERR% boletos falharam por erro de internet. Rode de novo para tentar so esses.\r\necho.\r\npause\r\nexit /b\r\n\r\n:baixa\r\nset /a N+=1\r\necho [%N%] %~n1\r\nif exist \"%~1\" findstr /b /c:\"%%PDF\" \"%~1\" >nul && (set /a OK+=1 & exit /b)\r\ncurl -sSL --fail --retry 2 --create-dirs -o \"%~1\" \"%~2\"\r\nif errorlevel 1 (set /a ERR+=1 & if exist \"%~1\" del \"%~1\" & exit /b)\r\nfindstr /b /c:\"%%PDF\" \"%~1\" >nul\r\nif errorlevel 1 (del \"%~1\" & set /a EXP+=1 & >>boletos_nao_emitidos.txt echo %~n1) else (set /a OK+=1)\r\nexit /b\r\n";
+async function fetchBoletos(list, onProgress) {
+  const links = [...new Set(list.flatMap(g => g.rows.map(r => r.link)).filter(Boolean))];
+  const files = new Map(); let ok = 0, fail = 0, done = 0, i = 0, blocked = false;
+  async function worker() {
+    while (i < links.length && !blocked) {
+      const u = links[i++];
+      try {
+        const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 20000);
+        const res = await fetch(u, {signal: ctl.signal, redirect: "follow"}); clearTimeout(to);
+        if (!res.ok) throw new Error(res.status);
+        const b = await res.blob();
+        if (b.size < 500) throw new Error("vazio");
+        files.set(u, b); ok++;
+      } catch (e) { fail++; if (ok === 0 && fail >= 3) blocked = true; }
+      onProgress(++done, links.length);
+    }
+  }
+  await Promise.all(Array.from({length: 5}, worker));
+  if (blocked) fail = links.length - ok;
+  return {files, ok, fail};
+}
+document.getElementById("incBol").addEventListener("change", e => { document.getElementById("bolNote").hidden = !e.target.checked; });
+try { const dv = localStorage.getItem("separador-dias-" + EMP.k); if (dv) document.getElementById("bolDias").value = dv; } catch (e) {}
+document.getElementById("bookBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("bookBtn"); btn.disabled = true; const t = btn.textContent; btn.textContent = "Gerando…";
+  try { await saveFile(`${safeName(EMP.up)} - Boletos em aberto ${dLabelNow()}.xlsx`, await makeBook(groups)); }
+  finally { btn.disabled = false; btn.textContent = t; }
+});
+
+renderCfg(); renderMode(); renderFmt(); renderAt();
+try { if (localStorage.getItem("separador-aba-" + EMP.k) === "at") document.querySelector('#tabs [data-tab="at"]').click(); } catch (e) {}
+
+(() => { const el = document.getElementById("prazoDias"); if (!el) return; el.value = DIAS_PRAZO;
+  el.addEventListener("change", () => { const v = parseInt(el.value, 10); if (!(v >= 0)) { el.value = DIAS_PRAZO; return; }
+    DIAS_PRAZO = v; try { localStorage.setItem("separador-prazo-" + EMP.k, String(v)); } catch (e) {} if (typeof renderAt === "function") renderAt(); }); })();
+</script>
+</body></html>

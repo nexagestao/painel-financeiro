@@ -181,6 +181,15 @@ Os botões **Aceitar o dia** e **Aceitar todas as sugestões** gravam tudo de um
 
 Extratos importados em 06/12/2026: Itaú de agosto a novembro, Hinova e Asaas de agosto a outubro. Novembro de Hinova e Asaas já estava no banco. Todos fecham com o saldo final do banco.
 
+## Separador de Boletos (Cobrança)
+
+Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramenta que separa o "Relatório de Boletos" do SGA (.xls) em um PDF ou Excel por cooperativa e voluntário. Também tem a aba **Atendimento**, que busca o boleto pela placa ou pelo nome e monta a mensagem de WhatsApp. O arquivo fica em `ferramentas/separador-boletos.html` e roda **só no navegador**: nada é gravado no banco nem enviado para fora.
+
+- **Genérica:** o nome e o logo vêm da empresa escolhida no topo do painel, pelo cadastro da empresa. Isso vale para o cabeçalho dos PDFs, os nomes dos arquivos ("<EMPRESA> - Boletos em aberto …zip"), as mensagens de WhatsApp e o link de reativação. Sem logo cadastrado, o PDF mostra o nome da empresa.
+- **Ajustes por empresa:** nome no arquivo, separar por voluntário, arquivo geral, % de ganhos, prazo para pagar sem reativação (padrão de 5 dias) e formato. Ficam salvos no navegador, separados por empresa. A Agibens começa com os ajustes do HTML antigo; as outras empresas começam do zero, com a lista montada a partir do próprio relatório.
+- **Boletos em PDF:** marcando "Incluir os boletos em PDF", o zip traz a lista e o `BAIXAR BOLETOS.bat`, que é genérico: acha sozinho a pasta "… - Boletos em aberto" mais recente em Downloads.
+- **Visual:** segue os tokens do painel (cores, fontes, cartões, botões) e o modo escuro.
+
 ## Banco de dados (migrations em `supabase/migrations`)
 
 | Arquivo | Conteúdo |
