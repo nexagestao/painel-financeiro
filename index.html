@@ -946,13 +946,13 @@ const USUARIOS = [
 const MODULOS_PERM = ['Dashboard','Fluxo de Caixa','DRE','Indicadores','Contas a Pagar','Borderô de Pagamentos','Contas a Receber','Administração'];
 const ACOES_PERM = ['visualizar','exportar','importar','configurar','operar'];
 const PERFIS = {
-  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','conciliacao','receber','dividas','admin'], importar:true, configurar:true, exportar:true},
-  'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','receber','dividas'], importar:true, configurar:false, exportar:true},
-  'Diretoria':     {mods:['dashboard','reports','fluxo','dre','cooperativas','dividas'], importar:false, configurar:false, exportar:true},
-  'Cliente':       {mods:['dashboard','dre','cooperativas','indicadores'], importar:false, configurar:false, exportar:true},
-  'Visualização':  {mods:['dashboard'], importar:false, configurar:false, exportar:false},
-  'Recorrência':   {mods:['rec_apuracao','rec_conferencia','rec_negociacoes'], importar:false, configurar:false, exportar:true},
-  'Cobrança':      {mods:['cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp'], importar:false, configurar:false, exportar:true}
+  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','conciliacao','receber','dividas','admin','cob_separador'], importar:true, configurar:true, exportar:true},
+  'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','receber','dividas','cob_separador'], importar:true, configurar:false, exportar:true},
+  'Diretoria':     {mods:['dashboard','reports','fluxo','dre','cooperativas','dividas','cob_separador'], importar:false, configurar:false, exportar:true},
+  'Cliente':       {mods:['dashboard','dre','cooperativas','indicadores','cob_separador'], importar:false, configurar:false, exportar:true},
+  'Visualização':  {mods:['dashboard','cob_separador'], importar:false, configurar:false, exportar:false},
+  'Recorrência':   {mods:['rec_apuracao','rec_conferencia','rec_negociacoes','cob_separador'], importar:false, configurar:false, exportar:true},
+  'Cobrança':      {mods:['cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','cob_separador'], importar:false, configurar:false, exportar:true}
 };
 const LOGS = [
   {data:'31/07/2026 18:40', usuario:'Gabriela Lima', acao:'Importação concluída', detalhe:'Plano de Contas - Agibens.xlsx — 130 novos, 5 rejeitados, 4 pendências'},
@@ -1231,7 +1231,8 @@ const NAV = [
     {id:'cob_inad', n:'Inadimplentes', ic:'alert'},
     {id:'cob_carteiras', n:'Carteiras', ic:'wallet'},
     {id:'cob_coop', n:'Cooperativas', ic:'users'},
-    {id:'cob_acomp', n:'Acompanhamento', ic:'check'}]},
+    {id:'cob_acomp', n:'Acompanhamento', ic:'check'},
+    {id:'cob_separador', n:'Separador de Boletos', ic:'file'}]},
   {sec:'Pessoas', items:[{id:'rh_painel', n:'Custo com pessoal', ic:'users'}]},
   {sec:'Recorrência', items:[
     {id:'rec_apuracao', n:'Apuração', ic:'wallet'},
@@ -7322,6 +7323,7 @@ tr.cp-sel td{background:var(--accent-soft)}
 .conc-tag{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;border-radius:6px;padding:2px 7px;white-space:nowrap}
 .conc-tag.in{background:var(--pos-soft);color:var(--pos)}.conc-tag.out{background:var(--neg-soft);color:var(--neg)}.conc-tag.sug{background:var(--accent-soft);color:var(--accent)}.conc-tag.ok{background:var(--pos-soft);color:var(--pos)}
 @media (max-width:640px){.conc-item{flex-wrap:wrap}.conc-v{min-width:0}}
+.sep-frame{display:block;width:100%;height:900px;border:0;background:transparent}
 .cp-lote-res{margin-top:12px;border-top:1px solid var(--border);padding-top:8px}
 @media (max-width:640px){.cp-lote-campo{grid-template-columns:1fr}.cp-lote-bar{bottom:8px}}
 .cp-li>span:first-child{color:var(--text2)}
@@ -9919,6 +9921,15 @@ async function renderDividas(){
     (semPrazo.length?'<div style="font-size:11.5px;color:var(--text3);padding:10px 4px 2px">'+semPrazo.map(d=>esc(d.credor)+' ('+money(+d.saldo_atual||0)+')').join(', ')+': sem cronograma definido, entra só no saldo devedor.</div>':'')+'</div>';
   $('content').innerHTML = h;
 }
+/* Separador de Boletos: ferramenta que roda só no navegador (lê o .xls de boletos do SGA e gera PDF/Excel
+   por cooperativa e voluntário). Fica em ferramentas/separador-boletos.html e recebe a empresa escolhida no
+   topo (nome e logo do cadastro), então serve para qualquer empresa; os ajustes ficam salvos por empresa. */
+function renderSeparador(){
+  const emp = state.empresa;
+  const q = 'emp='+encodeURIComponent(emp)+'&nome='+encodeURIComponent(EMPRESAS[emp].curto)+(BRAND[emp]&&BRAND[emp].logoUrl?'&logo='+encodeURIComponent(BRAND[emp].logoUrl):'');
+  $('content').innerHTML = pageHead('Separador de Boletos', 'Solte o relatório de boletos exportado do SGA (.xls) e baixe um PDF por consultor, com o nome dele no início do arquivo. O arquivo é lido só no seu navegador.')+
+    '<iframe class="sep-frame" title="Separador de Boletos" src="ferramentas/separador-boletos.html?'+q+'"></iframe>';
+}
 function render(){
   if(currentUser && !empresaAutorizada(state.empresa)){
     const primeira = (currentUser.empresas||[])[0];
@@ -9941,7 +9952,7 @@ function render(){
       '<div class="t2">Buscando os títulos a pagar e a receber no banco de dados.</div></div>';
     return;
   }
-  const views={rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
+  const views={rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, cob_separador:renderSeparador, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
     indicadores:renderIndicadores, pagar:()=>renderTitulos('pagar'),
     receber:()=>renderTitulos('receber'), bordero:renderBordero, conciliacao:renderConciliacao, dividas:renderDividas, admin:renderAdmin};
   (views[state.view]||renderDashboard)();
