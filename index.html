@@ -946,8 +946,8 @@ const USUARIOS = [
 const MODULOS_PERM = ['Dashboard','Fluxo de Caixa','DRE','Indicadores','Contas a Pagar','Borderô de Pagamentos','Contas a Receber','Administração'];
 const ACOES_PERM = ['visualizar','exportar','importar','configurar','operar'];
 const PERFIS = {
-  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','conciliacao','receber','dividas','admin','cob_separador'], importar:true, configurar:true, exportar:true},
-  'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','receber','dividas','cob_separador'], importar:true, configurar:false, exportar:true},
+  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','conciliacao','cap_hub','receber','dividas','admin','cob_separador'], importar:true, configurar:true, exportar:true},
+  'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','cap_hub','receber','dividas','cob_separador'], importar:true, configurar:false, exportar:true},
   'Diretoria':     {mods:['dashboard','reports','fluxo','dre','cooperativas','dividas','cob_separador'], importar:false, configurar:false, exportar:true},
   'Cliente':       {mods:['dashboard','dre','cooperativas','indicadores','cob_separador'], importar:false, configurar:false, exportar:true},
   'Visualização':  {mods:['dashboard','cob_separador'], importar:false, configurar:false, exportar:false},
@@ -1224,6 +1224,7 @@ const NAV = [
     {id:'pagar', n:'Contas a Pagar', ic:'payUp'},
     {id:'bordero', n:'Borderô de Pagamentos', ic:'bordero'},
     {id:'conciliacao', n:'Conciliação Bancária', ic:'swap'},
+    {id:'cap_hub', n:'Conta HUB', ic:'wallet'},
     {id:'receber', n:'Contas a Receber', ic:'payDown'},
     {id:'dividas', n:'Dívidas', ic:'layers'}]},
   {sec:'Cobrança', items:[
@@ -1350,9 +1351,13 @@ async function concCarregar(emp){
   CONC[emp] = {linhas:l||[], imps:i.data||[]};
   if(!BANCOS_REAL[emp]) await loadBancosReal(emp);
 }
-function concContas(){ return ((BANCOS_REAL[state.empresa]||{}).contas||[]).filter(c=>c.ativa); }
+function concContas(){ return ((BANCOS_REAL[state.empresa]||{}).contas||[]).filter(c=>c.ativa && c.tipo!=='adiantamento'); }
 function concContaNome(id){ const c=((BANCOS_REAL[state.empresa]||{}).contas||[]).find(k=>k.id===id); return c ? c.banco+(c.nome&&c.nome!=='Conta Corrente'?' · '+c.nome:'') : '—'; }
-function concPgtos(){ const m=CP_PGTOS[state.empresa]||{}; return Object.values(m).flat(); }
+function concPgtos(){
+  // pagamentos feitos pela conta HUB (adiantamento) não têm extrato: ficam fora da conciliação
+  const m=CP_PGTOS[state.empresa]||{}, adi=new Set(((BANCOS_REAL[state.empresa]||{}).contas||[]).filter(c=>c.tipo==='adiantamento').map(c=>c.id));
+  return Object.values(m).flat().filter(g=>!adi.has(g.conta_bancaria_id));
+}
 function concTitulo(tid){ return (PAGAR[state.empresa]||[]).find(t=>t.uid===tid); }
 function concStatusLbl(l){ return l.status==='conciliado'?'Conciliado':l.status==='ignorado'?(l.valor>0?'Conferido':'Sem vínculo'):'Pendente'; }
 function concStatusCls(l){ return l.status==='conciliado'?'st-pago':l.status==='ignorado'?'st-neutro':'st-aberto'; }
@@ -2463,7 +2468,7 @@ function exportCSV(rep){
 function exportXLSX(rep){
   const wb=XLSX.utils.book_new();
   rep.sections.forEach((sec,i)=>{
-    const aoa=[[rep.title],[EMPRESAS[state.empresa].nome+' — '+state.periodoLabel],[],sec.cols].concat(sec.rows);
+    const aoa=[[rep.title],[EMPRESAS[state.empresa].nome+' — '+(rep.sub||state.periodoLabel)],[],sec.cols].concat(sec.rows);
     const ws=XLSX.utils.aoa_to_sheet(aoa);
     let name=(sec.heading||('Aba'+(i+1))).replace(/[\\\/\?\*\[\]:]/g,' ').slice(0,31).trim()||('Aba'+(i+1));
     XLSX.utils.book_append_sheet(wb, ws, name);
@@ -2494,7 +2499,7 @@ async function exportPDF(rep){
   doc.setFont('helvetica','bold'); doc.setFontSize(14); doc.setTextColor(20);
   doc.text(rep.title, xText, 38);
   doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(100);
-  doc.text(emp.nome+'  ·  '+state.periodoLabel+'  ·  Emitido em '+new Date().toLocaleString('pt-BR'), xText, 54);
+  doc.text(emp.nome+'  ·  '+(rep.sub||state.periodoLabel)+'  ·  Emitido em '+new Date().toLocaleString('pt-BR'), xText, 54);
   let y=76;
   rep.sections.forEach(sec=>{
     doc.setFontSize(10.5); doc.setTextColor(20); doc.setFont('helvetica','bold');
@@ -4983,7 +4988,7 @@ async function cpBaixa(uid){
   if(!cpPodeOperar()){ toast('Somente o administrador registra pagamentos'); return; }
   if(!BANCOS_REAL[emp]) await loadBancosReal(emp);
   if(!FORNECEDORES[emp]) await cpCarregarFornecedores(emp);
-  const contas = (BANCOS_REAL[emp].contas||[]).filter(c=>c.ativa);
+  const contas = (BANCOS_REAL[emp].contas||[]).filter(c=>c.ativa && !(c.tipo==='adiantamento' && /^4\./.test(t.conta||'')));
   CP_CHAVE = (crypto.randomUUID ? crypto.randomUUID() : null); CP_COPY = [];
   const hoje = isoDate(hojeReal()), br = v => String((Math.round(v*100)/100).toFixed(2)).replace('.',',');
   const ff = (id,l,v,ty,ex)=>'<div class="field"><label>'+l+'</label><input type="'+(ty||'text')+'" id="'+id+'" value="'+v+'" '+(ex||'')+'></div>';
@@ -6237,7 +6242,7 @@ function renderBancosSaldos(){
   }
   const ultimo=id=>br.saldos.find(s=>s.conta_bancaria_id===id);
   const nomeConta=id=>{ const c=br.contas.find(x=>x.id===id); return c?c.banco+' — '+c.nome:'—'; };
-  const ativas=br.contas.filter(c=>c.ativa);
+  const ativas=br.contas.filter(c=>c.ativa && c.tipo!=='adiantamento');   // conta HUB tem tela própria (Conta HUB)
   const noFluxo=ativas.filter(c=>c.considerar_fluxo!==false), foraFluxo=ativas.filter(c=>c.considerar_fluxo===false);
   const somaUlt=cs=>cs.reduce((t,c)=>{ const u=ultimo(c.id); return t+(u?Number(u.saldo):Number(c.saldo_inicial)); },0);
   const totalUlt=somaUlt(noFluxo);
@@ -8501,7 +8506,7 @@ function rpDia(d){ const x=new Date(d); x.setHours(0,0,0,0); return x; }
 function rpMesmoDia(a,b){ return a && b && rpDia(a).getTime()===rpDia(b).getTime(); }
 function rpSaldosBancos(emp){
   const B = BANCOS_REAL[emp]; if(!B) return [];
-  return B.contas.filter(c=>c.ativa!==false && c.considerar_fluxo!==false).map(c=>{
+  return B.contas.filter(c=>c.ativa!==false && c.considerar_fluxo!==false && c.tipo!=='adiantamento').map(c=>{
     const s = B.saldos.find(x=>x.conta_bancaria_id===c.id);
     return {nome:c.banco, conta:c.nome, saldo:s?Number(s.saldo):Number(c.saldo_inicial||0), data:s?parseYMD(s.data):null};
   });
@@ -10044,6 +10049,95 @@ async function renderDividas(){
     (semPrazo.length?'<div style="font-size:11.5px;color:var(--text3);padding:10px 4px 2px">'+semPrazo.map(d=>esc(d.credor)+' ('+money(+d.saldo_atual||0)+')').join(', ')+': sem cronograma definido, entra só no saldo devedor.</div>':'')+'</div>';
   $('content').innerHTML = h;
 }
+/* ---------- Conta HUB (Fase 6) ----------
+   Envio para a HUB (inclusive caução) = despesa na conta 4.1.02 "Adiantamentos à HUB", paga por um banco
+   (fora da DRE). Gasto da HUB = despesa normal paga pela conta HUB (contas_bancarias.tipo='adiantamento').
+   Saldo = saldo inicial + envios − gastos. Prestação de contas mensal, uso interno. */
+const HUB_CONTA_ADI = '4.1.02';
+state.hubMes = null;
+function hubConta(){ return ((BANCOS_REAL[state.empresa]||{}).contas||[]).find(c=>c.tipo==='adiantamento'); }
+function hubMovimentos(){
+  const conta = hubConta(), envios = [], gastos = [], programados = [];
+  if(!conta) return {conta, envios, gastos, programados};
+  (PAGAR[state.empresa]||[]).forEach(t=>{
+    if(!t.ctrl || t.status==='Cancelado') return;
+    const ativos = (t.pagamentos||[]).filter(g=>!g.estornado);
+    if(t.conta===HUB_CONTA_ADI){
+      ativos.forEach(g=>envios.push({t, g, data:g.data_pagamento, valor:Number(g.valor_total!=null?g.valor_total:g.valor_principal)}));
+      if(t.saldo>0.005) programados.push({t, data:isoDate(t.venc), valor:t.saldo});
+    }
+    ativos.filter(g=>g.conta_bancaria_id===conta.id).forEach(g=>gastos.push({t, g, data:g.data_pagamento, valor:Number(g.valor_total!=null?g.valor_total:g.valor_principal)}));
+  });
+  const ord = (a,b)=>a.data<b.data?-1:a.data>b.data?1:0;
+  envios.sort(ord); gastos.sort(ord); programados.sort(ord);
+  return {conta, envios, gastos, programados};
+}
+/* Cooperativas de um gasto: rateio (por cooperativa ou por placa) dividido pelos pesos; senão a cooperativa da despesa. */
+function hubCoops(t, valor){
+  const nomes = Array.isArray(t.coopRateio) && t.coopRateio.length>1 ? t.coopRateio : null;
+  if(nomes){ const p = t.coopPesos && t.coopPesos.length===nomes.length ? t.coopPesos : nomes.map(()=>1/nomes.length); return nomes.map((n,i)=>[n, valor*p[i]]); }
+  return [[t.coop||'Sem cooperativa', valor]];
+}
+function hubPrestacao(m){
+  const M = hubMovimentos(), ini = isoDate(new Date(ANO,m,1)), fim = isoDate(new Date(ANO,m+1,0));
+  const soma = a=>a.reduce((s,x)=>s+x.valor,0), antes = a=>a.filter(x=>x.data<ini), no = a=>a.filter(x=>x.data>=ini && x.data<=fim);
+  const saldoIni = Math.round(((M.conta?Number(M.conta.saldo_inicial||0):0) + soma(antes(M.envios)) - soma(antes(M.gastos)))*100)/100;
+  const envios = no(M.envios), gastos = no(M.gastos), prog = no(M.programados);
+  const saldoFim = Math.round((saldoIni + soma(envios) - soma(gastos))*100)/100;
+  const porCat = {}, porCoop = {};
+  gastos.forEach(x=>{
+    const k = x.t.conta+' — '+(acc(x.t.conta)?acc(x.t.conta).n:''); porCat[k]=(porCat[k]||0)+x.valor;
+    hubCoops(x.t, x.valor).forEach(([n,v])=>{ porCoop[n]=(porCoop[n]||0)+v; });
+  });
+  return {M, ini, fim, saldoIni, envios, gastos, prog, saldoFim, totEnv:soma(envios), totGas:soma(gastos), porCat, porCoop};
+}
+function hubCompacto(lista, nome){ return lista.length>1 ? '<span title="'+esc(lista.join(' · ')).replace(/"/g,'&quot;')+'" style="text-decoration:underline dotted;cursor:help">'+lista.length+' '+nome+'</span>' : esc(lista[0]||''); }
+function hubComprovante(x){ return (x.g && x.g.comprovante_url) || (x.t.x && x.t.x.anexo_url) || ''; }
+function hubPlacas(t){ const r = t.x && t.x.rateio; return cpRatPorPlaca(r) ? r.map(z=>z.placa).join(', ') : (t.placa||''); }
+function renderContaHub(){
+  const emp = state.empresa;
+  if(!BANCOS_REAL[emp]){ $('content').innerHTML = pageHead('Conta HUB')+'<div class="card"><div class="empty"><div class="t1">Carregando…</div></div></div>'; loadBancosReal(emp).then(render).catch(e=>{ console.error(e); toast('Não foi possível carregar as contas'); }); return; }
+  if(state.hubMes==null){ const h = hojeReal(); state.hubMes = h.getFullYear()===ANO ? h.getMonth() : 11; }
+  const m = state.hubMes, P = hubPrestacao(m);
+  const sel = '<select class="select" onchange="state.hubMes=Number(this.value);render()">'+MESES.map((n,i)=>'<option value="'+i+'"'+(i===m?' selected':'')+'>'+n+'/'+ANO+'</option>').join('')+'</select>';
+  const acoes = sel+' <button class="btn" onclick="hubExportar(\'xlsx\')">'+icon('download',14)+' Excel</button> <button class="btn" onclick="hubExportar(\'pdf\')">'+icon('download',14)+' PDF</button>';
+  let h = pageHead('Conta HUB', '', acoes);
+  if(!P.M.conta){ $('content').innerHTML = h+'<div class="card"><div class="empty"><div class="t1">Conta HUB não cadastrada</div></div></div>'; return; }
+  h += '<div class="kpi-grid">'+
+    kpi('Saldo inicial', cpMoney(P.saldoIni), null, 'em '+concDataBR(P.ini))+
+    kpi('(+) Enviado à HUB', cpMoney(P.totEnv), null, P.envios.length+' envio(s) no mês', 'pos')+
+    kpi('(−) Gasto pela HUB', cpMoney(P.totGas), null, P.gastos.length+' despesa(s) paga(s)', 'neg')+
+    kpi('(=) Saldo final', cpMoney(P.saldoFim), null, 'deve bater com o saldo informado pela HUB', P.saldoFim<-0.005?'neg':'')+'</div>';
+  h += '<div class="cp-sub" style="margin:4px 0 14px">Envio para a HUB (e caução): lance no Contas a Pagar com a categoria <b>4.1.02 Adiantamentos à HUB</b> e dê baixa pelo banco de onde saiu — fica fora da DRE. '+
+       'Gasto feito pela HUB: lance a despesa normal (categoria, placa, cooperativa) e dê baixa escolhendo a conta <b>HUB — Adiantamentos</b> — esse é o custo que entra na DRE e no Resultado por Cooperativa.</div>';
+  const tab = (titulo, cols, linhas, vazio)=>'<div class="card" style="margin-top:14px"><div class="card-head"><div class="card-title">'+titulo+'</div></div><div class="tbl-wrap"><table class="tbl"><thead><tr>'+
+    cols.map(c=>'<th'+(c.n?' class="num"':'')+'>'+c.t+'</th>').join('')+'</tr></thead><tbody>'+(linhas.length?linhas.join(''):'<tr><td colspan="'+cols.length+'" style="color:var(--text2)">'+vazio+'</td></tr>')+'</tbody></table></div></div>';
+  const lk = x=>'<tr style="cursor:pointer" onclick="cpDetalhe(\''+x.t.uid+'\')">';
+  h += tab('Envios para a HUB', [{t:'Data'},{t:'Descrição'},{t:'Saiu de'},{t:'Valor',n:1}],
+    P.envios.map(x=>lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(x.t.desc||x.t.forn)+'</td><td>'+esc(x.g.conta_bancaria_id?concContaNome(x.g.conta_bancaria_id):'—')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'), 'Nenhum envio pago neste mês.');
+  if(P.prog.length) h += tab('Envios programados (ainda não pagos)', [{t:'Vencimento'},{t:'Descrição'},{t:'Valor',n:1}],
+    P.prog.map(x=>lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(x.t.desc||x.t.forn)+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'), '');
+  h += tab('Despesas pagas pela HUB', [{t:'Data'},{t:'Fornecedor'},{t:'Descrição'},{t:'Categoria'},{t:'Cooperativa'},{t:'Placa'},{t:'Comprovante'},{t:'Valor',n:1}],
+    P.gastos.map(x=>{ const c = hubComprovante(x); return lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(x.t.forn)+'</td><td>'+esc(x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'')+'</td><td>'+esc(x.t.conta+' '+(acc(x.t.conta)?acc(x.t.conta).n:''))+'</td><td>'+
+      hubCompacto(hubCoops(x.t,1).map(z=>z[0]), 'cooperativas')+'</td><td>'+hubCompacto(hubPlacas(x.t).split(', ').filter(Boolean), 'placas')+'</td><td>'+(c?'<a href="'+esc(c).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener" onclick="event.stopPropagation()">abrir</a>':'<span style="color:var(--text3)">—</span>')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'; }),
+    'Nenhuma despesa paga pela conta HUB neste mês.');
+  const tot = (o)=>Object.entries(o).sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td class="num">'+cpMoney(v)+'</td></tr>');
+  h += '<div style="display:flex;gap:14px;flex-wrap:wrap"><div style="flex:1;min-width:300px">'+tab('Gastos por categoria', [{t:'Categoria'},{t:'Valor',n:1}], tot(P.porCat), '—')+'</div>'+
+       '<div style="flex:1;min-width:300px">'+tab('Gastos por cooperativa', [{t:'Cooperativa'},{t:'Valor',n:1}], tot(P.porCoop), '—')+'</div></div>';
+  $('content').innerHTML = h;
+}
+function hubExportar(tipo){
+  const m = state.hubMes, P = hubPrestacao(m), r2 = v=>Math.round(v*100)/100;
+  const rep = {title:'Prestação de contas HUB — '+MESES[m]+'/'+ANO, sub:MESES[m]+'/'+ANO+' (uso interno)', filename:'Prestacao_contas_HUB_'+ANO+'-'+String(m+1).padStart(2,'0'), sections:[
+    {heading:'Resumo', cols:['Item','Valor'], moneyCols:[1], rows:[['Saldo inicial',r2(P.saldoIni)],['(+) Enviado à HUB',r2(P.totEnv)],['(−) Gasto pela HUB',r2(P.totGas)],['(=) Saldo final',r2(P.saldoFim)]]},
+    {heading:'Envios para a HUB', cols:['Data','Descrição','Saiu de','Valor'], moneyCols:[3], rows:P.envios.map(x=>[concDataBR(x.data), x.t.desc||x.t.forn, x.g.conta_bancaria_id?concContaNome(x.g.conta_bancaria_id):'', r2(x.valor)])},
+    {heading:'Despesas pagas pela HUB', cols:['Data','Fornecedor','Descrição','Categoria','Cooperativa','Placa','Comprovante','Valor'], moneyCols:[7],
+      rows:P.gastos.map(x=>[concDataBR(x.data), x.t.forn, x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'', x.t.conta+' '+(acc(x.t.conta)?acc(x.t.conta).n:''), hubCoops(x.t,1).map(z=>z[0]).join(', '), hubPlacas(x.t), hubComprovante(x), r2(x.valor)])},
+    {heading:'Gastos por categoria', cols:['Categoria','Valor'], moneyCols:[1], rows:Object.entries(P.porCat).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,r2(v)])},
+    {heading:'Gastos por cooperativa', cols:['Cooperativa','Valor'], moneyCols:[1], rows:Object.entries(P.porCoop).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,r2(v)])}]};
+  if(P.prog.length) rep.sections.splice(2,0,{heading:'Envios programados (não pagos)', cols:['Vencimento','Descrição','Valor'], moneyCols:[2], rows:P.prog.map(x=>[concDataBR(x.data), x.t.desc||x.t.forn, r2(x.valor)])});
+  return tipo==='pdf' ? exportPDF(rep) : exportXLSX(rep);
+}
 /* Separador de Boletos: ferramenta que roda só no navegador (lê o .xls de boletos do SGA e gera PDF/Excel
    por cooperativa e voluntário). Fica em ferramentas/separador-boletos.html e recebe a empresa escolhida no
    topo (nome e logo do cadastro), então serve para qualquer empresa; os ajustes ficam salvos por empresa. */
@@ -10077,7 +10171,7 @@ function render(){
   }
   const views={rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, cob_separador:renderSeparador, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
     indicadores:renderIndicadores, pagar:()=>renderTitulos('pagar'),
-    receber:()=>renderTitulos('receber'), bordero:renderBordero, conciliacao:renderConciliacao, dividas:renderDividas, admin:renderAdmin};
+    receber:()=>renderTitulos('receber'), bordero:renderBordero, conciliacao:renderConciliacao, cap_hub:renderContaHub, dividas:renderDividas, admin:renderAdmin};
   (views[state.view]||renderDashboard)();
 }
 </script>
@@ -10246,7 +10340,7 @@ async function carregarEmpresaReal(emp){
   const receberRows = receberRowsAll.filter(r=>r.status!=='Cancelado');
   // conta com considerar_fluxo=false (ex.: investimento) fica fora do saldo do
   // Fluxo de Caixa — só o último saldo dela é guardado, para exibição informativa
-  const contasAtivas = contasRes.data || [];
+  const contasAtivas = (contasRes.data || []).filter(c=>c.tipo!=='adiantamento');   // conta HUB: sem extrato, fora dos saldos
   const contas = contasAtivas.filter(c=>c.considerar_fluxo!==false);
   const saldosRows = saldosRes.data || [];
   BASES[emp].foraFluxo = contasAtivas.filter(c=>c.considerar_fluxo===false).map(c=>{

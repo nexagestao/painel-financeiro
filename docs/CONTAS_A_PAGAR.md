@@ -193,6 +193,13 @@ Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramen
 - **Boletos em PDF:** marcando "Incluir os boletos em PDF", o zip traz a lista e o `BAIXAR BOLETOS.bat`, que é genérico: acha sozinho a pasta "… - Boletos em aberto" mais recente em Downloads.
 - **Visual:** segue os tokens do painel (cores, fontes, cartões, botões) e o modo escuro.
 
+## Conta HUB (Fase 6, a partir de 01/12/2026)
+- **Envio para a HUB** (semanal, caução etc.): despesa no Contas a Pagar com a categoria **4.1.02 Adiantamentos à HUB** (grupo 4, patrimonial), baixada pelo banco de onde o dinheiro saiu. Casa com o extrato na conciliação como qualquer pagamento e **fica fora da DRE e do Fluxo**.
+- **Gasto feito pela HUB**: despesa normal (categoria, placa, cooperativa, rateio), baixada pela conta **HUB — Adiantamentos** (`contas_bancarias.tipo = 'adiantamento'`). Entra na DRE e no Resultado por Cooperativa na data em que a HUB pagou.
+- A conta HUB não tem extrato: fica fora da conciliação (contas e pagamentos), dos saldos bancários e do Fluxo. O banco recusa pagar um envio (grupo 4) pela própria conta HUB.
+- **Tela Financeiro › Conta HUB** (Administrador e Financeiro): mês a mês, saldo inicial, envios pagos, envios programados, despesas pagas pela HUB (com comprovante), saldo final e totais por categoria e por cooperativa. Exporta a prestação de contas em Excel e PDF (uso interno).
+- Saldo inicial da HUB: zero. Os envios de dezembro de R$ 2.000 (inclusive o já pago em 02/12) foram passados para 4.1.02 em lote (só a categoria; datas e valores não mudaram). O que foi lançado antes de 01/12 ficou como estava.
+
 ## Banco de dados (migrations em `supabase/migrations`)
 
 | Arquivo | Conteúdo |
@@ -220,6 +227,7 @@ Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramen
 | `20261206_21_conc_recebimento_dia.sql` | Conciliação: vínculo `recebimento` (entradas de um dia, de uma conta, conferidas pela soma) em `conc__grupo` e na restrição de `extrato_lancamentos.vinculo`. |
 | `20261208_22_fornecedor_dispensa_dados_veiculo.sql` | `fornecedores.dispensa_dados_veiculo`: o fornecedor marcado (HUB) dispensa placa, cooperativa, voluntário e associado mesmo em sinistro, assistência e rastreador (`pagar_salvar` e a tela). |
 | `20261208_23_pagar_rateio_placa.sql` | `pagar_salvar` aceita rateio por placa (`{placa, cooperativa, valor}` por linha): valida placas distintas, cooperativa cadastrada em cada linha e soma = valor da despesa; calcula o `pct`. |
+| `20261208_24_conta_hub.sql` | `contas_bancarias.tipo` (banco/adiantamento), conta 4.1.02 Adiantamentos à HUB, conta "HUB — Adiantamentos" e trava em `pagar_registrar_pagamento` (envio não sai da própria conta HUB). |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
