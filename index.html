@@ -2906,9 +2906,10 @@ function spLinhas(){
   // o que já venceu dentro dele rola para hoje via spIniEfetiva() abaixo.
   const corteAberto = new Date(ANO, REAL_M, 1);
   const items=[];
-  PAGAR[state.empresa].filter(t=>t.status!=='Pago' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'pagar', nome:t.forn, valor:-t.vprev, venc:t.venc, vencido:t.status==='Vencido'}));
+  // despesas canceladas (duplicadas, substituídas pelo MGF etc.) nunca entram na previsão
+  PAGAR[state.empresa].filter(t=>t.status!=='Pago' && t.status!=='Cancelado' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'pagar', nome:t.forn, valor:-t.vprev, venc:t.venc, vencido:t.status==='Vencido'}));
   const hojeIni = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate());
-  RECEBER[state.empresa].filter(t=>t.status!=='Recebido' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'receber', nome:t.cli, valor:t.vprev, venc:t.venc,
+  RECEBER[state.empresa].filter(t=>t.status!=='Recebido' && t.status!=='Cancelado' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'receber', nome:t.cli, valor:t.vprev, venc:t.venc,
     vencido:t.status==='Vencido' || (state.spCenario!=='otimista' && t.venc<hojeIni)}));
   const byDay={};
   items.forEach(it=>{
