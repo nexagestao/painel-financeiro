@@ -1380,8 +1380,15 @@ function ofxLer(texto){
   if(!/<OFX>/i.test(t)) throw new Error('O arquivo não parece ser um OFX.');
   const out = {acctid:ofxTag(t,'ACCTID'), bankid:ofxTag(t,'BANKID'), ini:ofxData(ofxTag(t,'DTSTART')), fim:ofxData(ofxTag(t,'DTEND')),
                saldo:null, dataSaldo:'', linhas:[]};
-  const lb = t.match(/<LEDGERBAL>([\s\S]*?)(<\/LEDGERBAL>|<AVAILBAL>|<\/STMTRS>)/i);
-  if(lb){ const v=ofxValor(ofxTag(lb[1],'BALAMT')); if(!isNaN(v)) out.saldo=v; out.dataSaldo=ofxData(ofxTag(lb[1],'DTASOF')); }
+  // saldos: LEDGERBAL e AVAILBAL. O de data mais recente é o saldo final. A Hinova Pay manda em LEDGERBAL o saldo
+  // de ABERTURA (data = início do período) e em AVAILBAL o final; quando o mais antigo + movimento fecha com o final,
+  // ele vira o saldo inicial.
+  const bal = ['LEDGERBAL','AVAILBAL'].map(tg=>{ const m=t.match(new RegExp('<'+tg+'>([\\s\\S]*?)(</'+tg+'>|<AVAILBAL>|</STMTRS>)','i'));
+    if(!m) return null; const v=ofxValor(ofxTag(m[1],'BALAMT')); return isNaN(v)?null:{v, d:ofxData(ofxTag(m[1],'DTASOF'))}; }).filter(Boolean)
+    .sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
+  if(bal.length){ const fim=bal[bal.length-1]; out.saldo=fim.v; out.dataSaldo=fim.d; out._bal=bal; }
+  // Hinova Pay: OFX com banco 9999 e o CNPJ como conta
+  if(out.bankid==='9999' && /^\d{14}$/.test(out.acctid)) out.acctid='HINOVA';
   const blocos = t.split(/<STMTTRN>/i).slice(1).map(b=>b.split(/<\/STMTTRN>/i)[0]);
   const vistos = {};
   blocos.forEach(b=>{
@@ -1395,11 +1402,19 @@ function ofxLer(texto){
     out.linhas.push({chave, fitid, data, valor, historico, documento:ofxTag(b,'CHECKNUM')||ofxTag(b,'REFNUM'), tipo:ofxTag(b,'TRNTYPE')});
   });
   if(!out.linhas.length) throw new Error('Nenhum lançamento encontrado no arquivo.');
+  if(out._bal && out._bal.length===2 && out._bal[0].d < out._bal[1].d){
+    const mov = out.linhas.reduce((s,l)=>s+l.valor,0);
+    if(Math.abs(out._bal[0].v + mov - out._bal[1].v) < 0.01) out.saldo_inicial = out._bal[0].v;
+  }
+  if(out.dataSaldo && out.fim && out.dataSaldo > out.fim) out.dataSaldo = out.fim;
+  delete out._bal;
   return out;
 }
 async function ofxTextoDoArquivo(file){
   const buf = await file.arrayBuffer();
   const ini = new TextDecoder('latin1').decode(buf.slice(0, 600));
+  // arquivo que é UTF-8 válido é lido como UTF-8 (a Hinova declara CHARSET 1252, mas grava em UTF-8)
+  try{ return new TextDecoder('utf-8', {fatal:true}).decode(buf); }catch(e){}
   const utf8 = /ENCODING:\s*UTF-?8|encoding="utf-?8"/i.test(ini) && !/CHARSET:\s*1252/i.test(ini);
   return new TextDecoder(utf8 ? 'utf-8' : 'windows-1252').decode(buf);
 }
@@ -1516,7 +1531,7 @@ async function extLerArquivo(file){
   let o;
   if(/\.ofx$/.test(nome)){
     o = ofxLer(await ofxTextoDoArquivo(file)); o.formato = 'OFX';
-    o.saldo_inicial = null;   // OFX não traz saldo inicial
+    if(o.saldo_inicial==null) o.saldo_inicial = null;   // só a Hinova traz saldo de abertura (veja ofxLer)
   } else if(/\.xlsx?$/.test(nome)){
     o = extHinova(XLSX.read(buf, {type:'array', cellDates:true}));
   } else if(/\.pdf$/.test(nome)){
@@ -1808,9 +1823,13 @@ async function concLerArquivo(inp){
 }
 async function concConfirmarImport(forcar){
   const o = CONC_IMP, conta = $('concConta').value;
-  if(!o) return toast('Escolha o arquivo OFX');
+  if(!o) return toast('Escolha o arquivo do extrato');
   if(!conta) return toast('Escolha a conta bancária');
-  const btn = $('concImpBtn'); btn.disabled=true; btn.textContent='Importando…';
+  return concImportarDados(o, conta, forcar);
+}
+async function concImportarDados(o, conta, forcar){
+  const btn = $('concImpBtn') || {}; btn.disabled=true; btn.textContent='Importando…';
+  if(forcar) toast('Importando…');
   const { data, error } = await sb.rpc('conc_importar', {p:{conta_bancaria_id:conta, arquivo:o.arquivo, acctid:o.acctid, saldo:o.saldo,
     data_saldo:o.dataSaldo||null, forcar:!!forcar, formato:o.formato||'OFX', saldo_inicial:o.saldo_inicial, ini:o.ini||null, fim:o.fim||null,
     linhas:o.linhas.map(l=>({chave:l.chave, fitid:l.fitid||null, data:l.data, valor:l.valor, historico:l.historico, documento:l.documento||null, tipo:l.tipo||null, saldo:l.saldo==null?null:l.saldo, ordem:l.ordem||null}))}});
@@ -1818,7 +1837,7 @@ async function concConfirmarImport(forcar){
   if(error){
     if(/não da conta escolhida/.test(error.message||'')){
       return confirmDialog({title:'Conta diferente', msg:(error.message||'')+' Importar mesmo assim?', confirmLabel:'Importar mesmo assim', danger:false,
-        onConfirm: async ()=>{ concImportar(); CONC_IMP=o; await concConfirmarImport(true); }});
+        onConfirm: async ()=>{ closeModal(); await concImportarDados(o, conta, true); }});
     }
     return cpRpcErro(error);
   }
