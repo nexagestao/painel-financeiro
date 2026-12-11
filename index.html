@@ -2715,7 +2715,7 @@ function renderFluxo(){
   h+='<div class="kpi-grid">';
   const shF = BASES[state.empresa].saldoHoje;
   h+=kpi('Saldo Atual',money(sAtual,true),null,'consolidado bancário'+(shF?' em '+shF.data.toLocaleDateString('pt-BR'):''),sAtual<0?'neg':sAtual>0?'pos':'zero');
-  h+=kpi('Entradas Previstas',money(sp.ent,true),null,'títulos em aberto a partir de hoje','pos');
+  h+=kpi('Entradas Previstas',money(sp.ent,true),null,state.spCenario==='otimista'?'cenário otimista: inclui previsões de dias passados':'cenário provável: só de hoje em diante','pos');
   h+=kpi('Saídas Previstas',money(sp.sai,true),null,'títulos em aberto a partir de hoje','neg');
   h+=kpi('Saldo Final Previsto',money(sp.saldoFinal,true),null,'até '+esc(state.periodoLabel),sp.saldoFinal<0?'neg':sp.saldoFinal>0?'pos':'zero');
   h+='</div>';
@@ -2854,6 +2854,11 @@ function abrirGrupoFluxo(code){
    renderFluxo() usam spTotais(), a mesma função usada aqui, garantindo que
    cards e tabela nunca divirjam. */
 state.spStatus = state.spStatus||'Todos';
+/* Cenário da previsão de caixa. 'provavel' (padrão): recebimento previsto para dia que já passou NÃO rola
+   para hoje — o que entrou já está no saldo bancário lançado, e o que não entrou não é garantido.
+   'otimista': comportamento antigo, tudo o que não foi baixado rola para o primeiro dia.
+   Saídas em atraso rolam nos dois cenários (a conta continua devida). */
+state.spCenario = state.spCenario||'provavel';
 state.spQuick = state.spQuick||'30'; // '30' | '60' | '90' | 'custom'
 function spToggle(k){ expandState.sp[k]=!expandState.sp[k]; render(); }
 function spDrillAssoc(dataISO){
@@ -2902,7 +2907,9 @@ function spLinhas(){
   const corteAberto = new Date(ANO, REAL_M, 1);
   const items=[];
   PAGAR[state.empresa].filter(t=>t.status!=='Pago' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'pagar', nome:t.forn, valor:-t.vprev, venc:t.venc, vencido:t.status==='Vencido'}));
-  RECEBER[state.empresa].filter(t=>t.status!=='Recebido' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'receber', nome:t.cli, valor:t.vprev, venc:t.venc, vencido:t.status==='Vencido'}));
+  const hojeIni = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate());
+  RECEBER[state.empresa].filter(t=>t.status!=='Recebido' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'receber', nome:t.cli, valor:t.vprev, venc:t.venc,
+    vencido:t.status==='Vencido' || (state.spCenario!=='otimista' && t.venc<hojeIni)}));
   const byDay={};
   items.forEach(it=>{
     if(state.spStatus==='Em aberto'&&it.vencido)return;
@@ -2963,6 +2970,8 @@ function saldosProjetadosCard(sp){
       '<span style="font-size:12px;font-weight:600;color:var(--text2)">Até</span>'+
       '<input type="date" class="select" value="'+(state.spFimCustom||isoDate(fimEf))+'" onchange="state.spFimCustom=this.value;render()">'
       : '')+
+    '<div class="seg" title="Provável: recebimento previsto para dia que já passou não entra (já está no saldo do banco ou não veio). Otimista: tudo o que não foi baixado entra hoje.">'+
+      [['provavel','Provável'],['otimista','Otimista']].map(q=>'<button class="'+(state.spCenario===q[0]?'on':'')+'" onclick="state.spCenario=\''+q[0]+'\';render()">'+q[1]+'</button>').join('')+'</div>'+
     '<span style="font-size:12px;font-weight:600;color:var(--text2)">Status</span>'+
     '<select class="select" onchange="state.spStatus=this.value;render()">'+['Todos','Em aberto','Vencidos'].map(s=>'<option'+(state.spStatus===s?' selected':'')+'>'+s+'</option>').join('')+'</select>'+
     '<button class="icon-btn" style="width:28px;height:28px" title="Exportar CSV" '+(dias.length?'onclick="exportSpCsv()"':'disabled')+'>'+icon('download',13)+'</button></div></div>';
@@ -8570,7 +8579,8 @@ function rpPrevisaoDiaria(ateDia){
     if(tipo==='p'){ o.sai += (t.saldo!=null ? t.saldo : t.vprev); o.itensS.push(t); } else { o.ent += t.vprev; o.itensE.push(t); }
   };
   (PAGAR[emp]||[]).filter(t=>t.status!=='Pago' && t.status!=='Cancelado' && t.uid && t.venc && t.venc>=rpCorte()).forEach(t=>lanc(t,'p'));
-  (RECEBER[emp]||[]).filter(t=>t.status!=='Recebido' && t.status!=='Cancelado' && t.venc && t.venc>=rpCorte()).forEach(t=>lanc(t,'r'));
+  // cenário provável: recebimento previsto para dia que já passou não rola para hoje (já está no saldo do banco ou não veio)
+  (RECEBER[emp]||[]).filter(t=>t.status!=='Recebido' && t.status!=='Cancelado' && t.venc && t.venc>=rpCorte() && (state.spCenario==='otimista' || rpDia(t.venc)>=hoje)).forEach(t=>lanc(t,'r'));
   let s = ini;
   dias.forEach(o=>{ o.ini=s; s += o.ent - o.sai; o.fim=s; });
   return {ini, dias};
