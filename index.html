@@ -973,6 +973,7 @@ function descendantAnaliticas(code){
   return filhos(code).flatMap(f=>descendantAnaliticas(f.c));
 }
 function tituloInfoMes(t, tipo, m, regEff){
+  if(t.status==='Cancelado') return null;   // cancelado não aparece em DRE, fluxo, cooperativa nem relatório
   const useReal = regEff==='real' || (regEff!=='prev' && m<=REAL_M);
   if(useReal){
     const dt = tipo==='pagar'?t.pgto:t.rec;
@@ -1079,7 +1080,7 @@ state.mesesSel = [5,6,7,8,9,10,11];
 function MSEL(){ return [...state.mesesSel].sort((a,b)=>a-b); }
 function mesesPeriodo(){ const s=MSEL(); return [s[0], s[s.length-1]]; }
 function sumSel(fn){ let t=0; MSEL().forEach(m=>t+=fn(m)); return t; }
-function tituloNoPeriodo(t){ const ms=MSEL(); return t.venc.getFullYear()===2026 && ms.includes(t.venc.getMonth()); }
+function tituloNoPeriodo(t){ const ms=MSEL(); return t.status!=='Cancelado' && t.venc.getFullYear()===2026 && ms.includes(t.venc.getMonth()); }
 function pagarSel(){ return PAGAR[state.empresa].filter(tituloNoPeriodo); }
 function receberSel(){ return RECEBER[state.empresa].filter(tituloNoPeriodo); }
 
@@ -5810,7 +5811,8 @@ function renderIndicadores(){
   const cg=sAtual+somaT(abertoR)-somaT(abertoP);
   const vencR=receberSel().filter(t=>t.status==='Vencido');
   const inad=somaT(vencR)/(somaT(receberSel())||1)*100;
-  const pmp=Math.round(PAGAR[state.empresa].filter(t=>t.pgto).reduce((t,x)=>t+(x.pgto-x.emissao)/86400000,0)/Math.max(1,PAGAR[state.empresa].filter(t=>t.pgto).length));
+  const pgV=PAGAR[state.empresa].filter(t=>t.pgto && t.status!=='Cancelado');
+  const pmp=Math.round(pgV.reduce((t,x)=>t+(x.pgto-x.emissao)/86400000,0)/Math.max(1,pgV.length));
   const pmr=Math.round(RECEBER[state.empresa].filter(t=>t.rec).reduce((t,x)=>t+(x.rec-x.emissao)/86400000,0)/Math.max(1,RECEBER[state.empresa].filter(t=>t.rec).length));
 
   let h=pageHead('Indicadores','');
@@ -8712,7 +8714,7 @@ function rpDadosMensal(){
   const s = saldos('real')[m]||{ini:0,fim:0};
   const prev = saldos('proj')[m]||{ger:0};
   const fx = fluxoMes(m,'real'), fxp = fluxoMes(m,'proj');
-  const em = (PAGAR[state.empresa]||[]).filter(t=>t.status!=='Pago' && t.uid && t.venc && t.venc>=rpCorte() && t.venc<rpDia(hojeReal()));
+  const em = (PAGAR[state.empresa]||[]).filter(t=>t.status!=='Pago' && t.status!=='Cancelado' && t.uid && t.venc && t.venc>=rpCorte() && t.venc<rpDia(hojeReal()));
   return {mes:MESES_LONG[m].replace(/^./,c=>c.toUpperCase())+'/'+ANO, empresa:EMPRESAS[state.empresa].nome,
     receita_bruta:rec.mes, resultado_liquido:res.mes, margem_liquida:rec.mes?res.mes/rec.mes*100:null,
     caixa:{saldo_inicial:s.ini, entradas:fx.ent, saidas:fx.sai, saldo_final:s.fim},
