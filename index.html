@@ -10159,6 +10159,9 @@ function hubPrestacao(m){
 }
 function hubCompacto(lista, nome){ return lista.length>1 ? '<span title="'+esc(lista.join(' · ')).replace(/"/g,'&quot;')+'" style="text-decoration:underline dotted;cursor:help">'+lista.length+' '+nome+'</span>' : esc(lista[0]||''); }
 function hubComprovante(x){ return (x.g && x.g.comprovante_url) || (x.t.x && x.t.x.anexo_url) || ''; }
+/* Gasto da HUB sem nota fiscal: situação do documento "Pendente" (ou sem situação e sem comprovante). Todos os meses. */
+function hubSemNota(x){ const d = x.t.docSit||''; return d==='Pendente' || (!d && !hubComprovante(x)); }
+function hubNotasPendentes(M){ return M.gastos.filter(hubSemNota); }
 function hubPlacas(t){ const r = t.x && t.x.rateio; return cpRatPorPlaca(r) ? r.map(z=>z.placa).join(', ') : (t.placa||''); }
 function renderContaHub(){
   const emp = state.empresa;
@@ -10183,9 +10186,14 @@ function renderContaHub(){
     P.envios.map(x=>lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(x.t.desc||x.t.forn)+'</td><td>'+esc(x.g.conta_bancaria_id?concContaNome(x.g.conta_bancaria_id):'—')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'), 'Nenhum envio pago neste mês.');
   if(P.prog.length) h += tab('Envios programados (ainda não pagos)', [{t:'Vencimento'},{t:'Descrição'},{t:'Valor',n:1}],
     P.prog.map(x=>lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(x.t.desc||x.t.forn)+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'), '');
+  const pend = hubNotasPendentes(P.M), totPend = pend.reduce((s,x)=>s+x.valor,0);
+  h += tab('Notas fiscais pendentes — todos os meses ('+pend.length+' · '+cpMoney(totPend)+')', [{t:'Data'},{t:'Placa'},{t:'Associado'},{t:'Cooperativa'},{t:'Descrição'},{t:'Valor',n:1}],
+    pend.map(x=>lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(hubPlacas(x.t))+'</td><td>'+esc((x.t.x&&x.t.x.associado)||'')+'</td><td>'+
+      hubCompacto(hubCoops(x.t,1).map(z=>z[0]), 'cooperativas')+'</td><td>'+esc(x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'),
+    'Nenhuma nota pendente: todos os gastos da HUB têm NF ou recibo.');
   h += tab('Despesas pagas pela HUB', [{t:'Data'},{t:'Fornecedor'},{t:'Descrição'},{t:'Categoria'},{t:'Cooperativa'},{t:'Placa'},{t:'Comprovante'},{t:'Valor',n:1}],
     P.gastos.map(x=>{ const c = hubComprovante(x); return lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(x.t.forn)+'</td><td>'+esc(x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'')+'</td><td>'+esc(x.t.conta+' '+(acc(x.t.conta)?acc(x.t.conta).n:''))+'</td><td>'+
-      hubCompacto(hubCoops(x.t,1).map(z=>z[0]), 'cooperativas')+'</td><td>'+hubCompacto(hubPlacas(x.t).split(', ').filter(Boolean), 'placas')+'</td><td>'+(c?'<a href="'+esc(c).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener" onclick="event.stopPropagation()">abrir</a>':'<span style="color:var(--text3)">—</span>')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'; }),
+      hubCompacto(hubCoops(x.t,1).map(z=>z[0]), 'cooperativas')+'</td><td>'+hubCompacto(hubPlacas(x.t).split(', ').filter(Boolean), 'placas')+'</td><td>'+(c?'<a href="'+esc(c).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener" onclick="event.stopPropagation()">abrir</a>':'<span style="color:var(--text3)">—</span>')+(hubSemNota(x)?' <span style="color:var(--neg,#c0392b);font-weight:600">NF pendente</span>':'')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'; }),
     'Nenhuma despesa paga pela conta HUB neste mês.');
   const tot = (o)=>Object.entries(o).sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td class="num">'+cpMoney(v)+'</td></tr>');
   h += '<div style="display:flex;gap:14px;flex-wrap:wrap"><div style="flex:1;min-width:300px">'+tab('Gastos por categoria', [{t:'Categoria'},{t:'Valor',n:1}], tot(P.porCat), '—')+'</div>'+
@@ -10201,6 +10209,9 @@ function hubExportar(tipo){
       rows:P.gastos.map(x=>[concDataBR(x.data), x.t.forn, x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'', x.t.conta+' '+(acc(x.t.conta)?acc(x.t.conta).n:''), hubCoops(x.t,1).map(z=>z[0]).join(', '), hubPlacas(x.t), hubComprovante(x), r2(x.valor)])},
     {heading:'Gastos por categoria', cols:['Categoria','Valor'], moneyCols:[1], rows:Object.entries(P.porCat).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,r2(v)])},
     {heading:'Gastos por cooperativa', cols:['Cooperativa','Valor'], moneyCols:[1], rows:Object.entries(P.porCoop).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,r2(v)])}]};
+  const pend = hubNotasPendentes(P.M);
+  rep.sections.push({heading:'Notas fiscais pendentes (todos os meses)', cols:['Data','Placa','Associado','Cooperativa','Descrição','Valor'], moneyCols:[5],
+    rows:pend.map(x=>[concDataBR(x.data), hubPlacas(x.t), (x.t.x&&x.t.x.associado)||'', hubCoops(x.t,1).map(z=>z[0]).join(', '), x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'', r2(x.valor)])});
   if(P.prog.length) rep.sections.splice(2,0,{heading:'Envios programados (não pagos)', cols:['Vencimento','Descrição','Valor'], moneyCols:[2], rows:P.prog.map(x=>[concDataBR(x.data), x.t.desc||x.t.forn, r2(x.valor)])});
   return tipo==='pdf' ? exportPDF(rep) : exportXLSX(rep);
 }
