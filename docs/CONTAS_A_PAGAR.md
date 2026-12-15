@@ -232,6 +232,21 @@ Botão "Relatório SGA" (`receber_importar_sga`).
 
 Ainda falta um relatório real do SGA para confirmar os nomes das colunas.
 
+## Tela "Conta a Pagar" (modelo Omie)
+
+Para o administrador, abrir uma despesa do novo Contas a Pagar mostra uma tela única de consulta e edição. A tela antiga, só de leitura, continua para quem não opera e para despesas canceladas.
+
+- **Cabeçalho**: fornecedor (com as iniciais), vencimento, valor com a parcela (ex.: 010/012), categoria, competência e conta corrente.
+- **Abas**:
+  - **Detalhes**: NF, emissão, documento fiscal, etapa, descrição, departamento, responsável, link do documento, observações, inclusão e última alteração (com o usuário).
+  - **Departamentos / Rateio**: placa, cooperativa, voluntário, associado e rateio.
+  - **Repetição**: resumo da série e parcelas clicáveis, com "Ir para a parcela 001". Num lançamento único, "Criar repetição".
+  - **Pagamentos**: pagamentos com desconto, juros, multa e banco; totais já pago, descontos, juros e multas, e a pagar; botões Registrar e Cancelar pagamento (estorno).
+  - **Integração bancária**: forma prevista, linha digitável, dados do fornecedor e dados para pagamento.
+  - **Diversos**: número do documento, parcela, origem, código e histórico de alterações.
+- **Ações à direita**: Salvar, Pagar agora, Duplicar (abre uma cópia para conferir e salvar), Criar repetição, Anexos, Histórico e Cancelar conta a pagar (só sem pagamento).
+- As regras de validação não mudaram: são as mesmas de `cpSalvar` e das funções do banco.
+
 ## Separador de Boletos (Cobrança)
 
 Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramenta que separa o "Relatório de Boletos" do SGA (.xls) em um PDF ou Excel por cooperativa e voluntário. Também tem a aba **Atendimento**, que busca o boleto pela placa ou pelo nome e monta a mensagem de WhatsApp. O arquivo fica em `ferramentas/separador-boletos.html` e roda **só no navegador**: nada é gravado no banco nem enviado para fora.

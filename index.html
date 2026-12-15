@@ -514,7 +514,10 @@ const ICON_PATHS = {
   swap:'M7 4v13M3.5 7.5 7 4l3.5 3.5M17 20V7M13.5 16.5 17 20l3.5-3.5',
   save:'M5 4h11l4 4v12H5zM8 4v5h7V4M8 20v-6h8v6',
   copy:'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
-  repeat:'M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4'
+  repeat:'M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4',
+  zap:'M13 2 4 14h7l-1 8 9-12h-7z',
+  paperclip:'M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8',
+  ban:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8'
 };
 function icon(name, size){
   size = size || 17;
@@ -1048,7 +1051,7 @@ function toast(msg){
   const t=$('toast'); t.textContent=msg; t.classList.add('on');
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('on'),2600);
 }
-function openDrawer(html){ $('drawer').classList.remove('cp-modal'); $('drawer').innerHTML=html; $('drawer').classList.add('on'); $('overlay').classList.add('on'); }
+function openDrawer(html){ $('drawer').classList.remove('cp-modal','cpo'); $('drawer').innerHTML=html; $('drawer').classList.add('on'); $('overlay').classList.add('on'); }
 function closeDrawer(){ $('drawer').classList.remove('on'); $('overlay').classList.remove('on'); }
 function openModal(html){ $('modalCard').classList.remove('wide'); $('modalCard').innerHTML=html; $('modal').classList.add('on'); $('overlay').classList.add('on'); }
 function closeModal(){ $('modal').classList.remove('on'); if(!$('drawer').classList.contains('on'))$('overlay').classList.remove('on'); }
@@ -4375,6 +4378,7 @@ function cpBaixaAviso(uid){
 /* ---------- detalhe ---------- */
 function cpDetalhe(uid){
   const t = cpByUid(uid); if(!t) return;
+  if(cpPodeOperar() && t.ctrl && t.status!=='Cancelado' && !CP_DETALHE_LEITURA){ cpForm(uid); return; }   // tela única (modelo Omie)
   if(!FORNECEDORES[state.empresa] && cpPodeOperar()){ cpCarregarFornecedores(state.empresa).then(()=>cpDetalhe(uid)); return; }
   CP_COPY = [];
   const x = t.x, op = cpPodeOperar() && t.status!=='Cancelado';
@@ -4574,74 +4578,138 @@ async function cpForm(uid){
   const comp = x.competencia_data ? x.competencia_data.slice(0,7) : (t ? isoDate(t.venc).slice(0,7) : hoje.slice(0,7));
   const opt = (v, l, cur)=>'<option value="'+esc(v).replace(/"/g,'&quot;')+'"'+(v===cur?' selected':'')+'>'+esc(l)+'</option>';
   const f2 = (a,b)=>'<div class="cp-row">'+a+b+'</div>';
-  let h = drawerHead(t?'Editar despesa':'Nova despesa', EMPRESAS[emp].curto);
-  h += '<div class="drawer-body">';
-  // janela central com seções recolhíveis (Fase 2); os campos e regras são os mesmos
-  const grp = (id, tit, abre)=>'<details class="cp-grp" id="cpG_'+id+'"'+(abre?' open':'')+'><summary>'+tit+'</summary>';
-  const fim = '</details>';
-  h += '<div class="cp-grp-nav">'+[['dados','Dados'],['class','Classificação'],['oper','Operacional'],['pag','Pagamento'],['rec','Recorrência'],['doc','Documentação'],['obs','Observações']]
-       .map(g=>'<button type="button" class="btn sm ghost" onclick="cpGrupoIr(\''+g[0]+'\')">'+g[1]+'</button>').join('')+
-       '<button type="button" class="btn sm ghost" style="margin-left:auto" onclick="cpGruposTodos()">Abrir/fechar todas</button></div>';
-  h += grp('dados','Dados da despesa',true);
-  h += '<div class="field cp-forn-campo"><label>Fornecedor *</label><div class="cp-sug-wrap"><input type="text" id="cpForn" autocomplete="off" placeholder="Buscar por nome ou CNPJ…" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo();cpFornSug();cpObrigUI()" onfocus="cpFornSug()" onblur="setTimeout(cpFornSugFechar,200)" onkeydown="cpFornSugTecla(event)">'+
-       '<div id="cpFornSug" class="cp-sug" style="display:none"></div></div><div id="cpFornInfo" class="cp-sub"></div></div>';
-  h += fld('cpDesc','Descrição', t?x.descricao:'');
-  // despesa paga: vencimento e valor travados (o banco também bloqueia). Correção: estorno + novo pagamento.
-  const travaPago = !!(t && t.status==='Pago');
+  // Tela no modelo Omie: cabeçalho fixo (fornecedor, categoria, vencimento, valor, conta), abas e ações à direita.
+  // Os campos (ids) e as regras de cpSalvar são os mesmos; as abas só organizam.
+  const travaPago = !!(t && t.status==='Pago'), op = !(t && t.status==='Cancelado');
   const trv = html=>travaPago ? html.replace('<input ','<input disabled title="Despesa paga: para corrigir, estorne o pagamento" ') : html;
-  h += f2(trv(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date')), trv(fld('cpValor','Valor (R$) *', t?String(t.vprev.toFixed(2)).replace('.',','):'')));
-  if(travaPago) h += '<div class="cp-sub" style="margin:-4px 0 10px">Despesa paga: vencimento e valor ficam travados. Os demais dados podem ser corrigidos. Para mudar valor ou data, estorne o pagamento e registre de novo.</div>';
-  if(t && t.principal>0) h+='<div class="cp-sub" style="margin:-6px 0 12px">Já quitado: '+cpMoney(t.principal)+' — o valor não pode ficar abaixo disso.</div>';
-  h += f2(fld('cpComp','Competência', comp, 'month'), fld('cpEmis','Emissão', x.emissao||'', 'date'));
-  h += fim + grp('class','Classificação',true);
-  h += '<div class="field"><label>Categoria (plano de contas) *</label><select id="cpConta" onchange="cpObrigUI()"><option value="">Selecione…</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, t?t.conta:'')).join('')+'</select></div>';
-  h += '<div class="cp-form-cols">';
-  h += '<div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(d=>opt(d.id,d.nome,x.departamento_id||'')).join('')+'</select>'+
-       '<button class="btn sm ghost" type="button" onclick="cpNovoDepto()">'+icon('plus',12)+' Novo</button></div></div>';
-  h += '<div class="field"><label>Etapa</label><select id="cpEtapa"><option value="">—</option>'+CP_ETAPAS.map(o=>opt(o,o,x.etapa||'')).join('')+'</select></div>';
-  h += '</div>';
-  h += fim + grp('oper','Operacional · placa, cooperativa e associado',true);
-  h += cpCamposCoopHtml(t, x);
-  h += fld('cpResp','Responsável', x.responsavel||'');
-  h += fim + grp('pag','Pagamento',true);
-  h += '<div class="cp-form-cols">';
-  h += '<div class="field"><label>Forma de pagamento prevista</label><select id="cpForma"><option value="">—</option>'+CP_FORMAS.map(o=>opt(o,o,t?t.banco:'')).join('')+'</select></div>';
-  h += '<div class="field"><label>Conta de pagamento (de onde sai o dinheiro)</label><select id="cpContaPg"><option value="">—</option>'+
-       ((BANCOS_REAL[emp]||{}).contas||[]).filter(c=>c.ativa || c.id===x.conta_bancaria_id).map(c=>opt(c.id, c.banco+' — '+c.nome, x.conta_bancaria_id||'')).join('')+'</select>'+
-       '<div class="cp-sub">Vem marcada na baixa e alimenta a conciliação.</div></div>';
-  h += '</div>';
-  h += fld('cpLinha','Linha digitável / código de barras (boleto)', x.linha_digitavel||'');
-  h += '<details class="cp-forn" id="cpFornBox"><summary>Dados do fornecedor (CPF/CNPJ, como recebe, PIX, banco)</summary>'+
-       f2(fld('cfDoc','CPF / CNPJ',''), '<div class="field"><label>Recebe por</label><select id="cfRecebe" onchange="cpFornRecebeUI()">'+['','PIX','Transferência','Boleto'].map(o=>opt(o,o||'—','')).join('')+'</select></div>')+
-       '<div id="cfBoletoNota" class="cp-sub" style="display:none;margin:-4px 0 10px">Boleto: os dados bancários não são obrigatórios. Informe a linha digitável na despesa.</div>'+
-       '<div id="cfPixBox">'+f2('<div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>opt(o,o||'—','')).join('')+'</select></div>', fld('cfPix','Chave PIX',''))+'</div>'+
-       '<div id="cfBancoBox">'+f2(fld('cfBanco','Banco',''), fld('cfAg','Agência',''))+fld('cfConta','Conta','')+'</div>'+
-       '<label id="cfHinovaBox" style="display:flex;gap:8px;align-items:center;font-size:13px;margin:2px 0 10px;cursor:pointer"><input type="checkbox" id="cfHinova"> Cadastrado na Hinova Pay como favorecido (necessário para fazer PIX por lá)</label>'+
-       '<div id="cfPedidoBox" style="margin:-4px 0 10px"><button type="button" class="btn sm ghost" onclick="cpPedidoDoForm(this)">'+icon('copy',13)+' Copiar pedido de cadastro do favorecido</button></div>'+
-       '<div class="cp-sub">Ficam no cadastro do fornecedor e valem para as próximas despesas dele. Com "PIX", a chave é obrigatória; com "Transferência", banco, agência e conta. Só o administrador vê esses dados.</div></details>';
-  h += fim + grp('rec','Recorrência',!t || !!x.serie_id);
+  const st = t ? titStatus(t,true) : 'Novo';
+  const parc = x.parcela_num ? String(x.parcela_num).padStart(3,'0')+'/'+String(x.parcela_total||cpParcelasDaSerie(x.serie_id||'-').length||x.parcela_num).padStart(3,'0') : '';
+  const ini = String((t?t.forn:'')||'').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase() || icon('plus',22);
+  let h = '<div class="drawer-head cpo-head"><div class="drawer-title">'+(t?'Conta a Pagar':'Nova conta a pagar')+'</div>'+
+    (t?'<span class="status-badge '+stClass(st)+'">'+st+'</span><span class="cp-sub">'+esc(t.id)+'</span>':'')+
+    '<div style="flex:1"></div><button class="btn sm ghost" onclick="closeDrawer()">Fechar '+icon('x',14)+'</button></div>';
+  h += '<div class="cpo-wrap"><div class="cpo-main drawer-body">';
+  if(t && t.status==='Cancelado') h+='<div class="cp-alert neg">'+icon('x',14)+'<span>Cancelada em '+fdate(new Date(x.cancelado_em))+' — '+esc(x.cancelamento_motivo||'')+'</span></div>';
+  if(t){ const pend = cpPend(t); if(pend.length) h+='<div class="cp-alert">'+icon('alert',14)+'<span>Dados obrigatórios pendentes para esta categoria: <b>'+pend.map(k=>CP_CAMPO_NOME[k]).join(', ')+'</b>.</span></div>'; }
+  if(t && cpAlerta(t)) h+='<div class="cp-alert">'+icon('alert',14)+'<span>'+(t.etapa==='Aguardando NF'?'Aguardando nota fiscal.':'Documento fiscal pendente.')+'</span></div>';
+  // ---- cabeçalho ----
+  h += '<div class="cpo-top"><div class="cpo-av">'+ini+'</div><div class="cpo-grid">';
+  h += '<div class="field cp-forn-campo cpo-span2"><label>Favorecido / Fornecedor *</label><div class="cp-sug-wrap"><input type="text" id="cpForn" autocomplete="off" placeholder="Buscar por nome ou CNPJ…" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo();cpFornSug();cpObrigUI()" onfocus="cpFornSug()" onblur="setTimeout(cpFornSugFechar,200)" onkeydown="cpFornSugTecla(event)">'+
+       '<div id="cpFornSug" class="cp-sug" style="display:none"></div></div><div id="cpFornInfo" class="cp-sub"></div></div>';
+  h += trv(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date'));
+  h += trv(fld('cpValor','Valor da conta (R$) *'+(parc?' <span class="cpo-parc">'+parc+'</span>':''), t?String(t.vprev.toFixed(2)).replace('.',','):''));
+  const nCat = Array.isArray(x.rateio)&&x.rateio.length>1 ? ' <span class="cp-sub">(rateio em '+x.rateio.length+')</span>' : '';
+  h += '<div class="field cpo-span2"><label>Categoria *'+nCat+'</label><select id="cpConta" onchange="cpObrigUI()"><option value="">Selecione…</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, t?t.conta:'')).join('')+'</select></div>';
+  h += fld('cpComp','Competência', comp, 'month');
+  h += '<div class="field"><label>Conta corrente</label><select id="cpContaPg"><option value="">—</option>'+
+       ((BANCOS_REAL[emp]||{}).contas||[]).filter(c=>c.ativa || c.id===x.conta_bancaria_id).map(c=>opt(c.id, c.banco+' — '+c.nome, x.conta_bancaria_id||'')).join('')+'</select></div>';
+  h += '</div></div>';
+  if(travaPago) h += '<div class="cp-sub" style="margin:-2px 0 8px">Despesa paga: vencimento e valor travados. Para mudar, estorne o pagamento e registre de novo.</div>';
+  if(t && t.principal>0 && !travaPago) h+='<div class="cp-sub" style="margin:-2px 0 8px">Já quitado: '+cpMoney(t.principal)+' — o valor não pode ficar abaixo disso.</div>';
+  // ---- abas ----
+  const abas = [['det','Detalhes'],['dep','Departamentos / Rateio'],['rep','Repetição'],['pag','Pagamentos'],['ban','Integração bancária'],['div','Diversos']];
+  h += '<div class="cpo-tabs">'+abas.map((a,i)=>'<button type="button" class="'+(i===0?'on':'')+'" data-tab="'+a[0]+'" onclick="cpoAba(\''+a[0]+'\')">'+a[1]+
+       (a[0]==='pag'&&t&&t.pagamentos.length?' <span class="tit-n">'+t.pagamentos.filter(g=>!g.estornado).length+'</span>':'')+'</button>').join('')+'</div>';
+  const pane = (id, html, on)=>'<div class="cpo-pane'+(on?' on':'')+'" id="cpoP_'+id+'">'+html+'</div>';
+  // Detalhes
+  let d = '<div class="cpo-g4">'+fld('cpNF','Nota fiscal', x.nota_fiscal||'')+fld('cpEmis','Data de emissão', x.emissao||'', 'date')+
+    '<div class="field"><label>Documento fiscal</label><select id="cpDocSit">'+CP_DOCSIT.map(o=>opt(o,o,x.doc_situacao||'Pendente')).join('')+'</select></div>'+
+    '<div class="field"><label>Etapa</label><select id="cpEtapa"><option value="">—</option>'+CP_ETAPAS.map(o=>opt(o,o,x.etapa||'')).join('')+'</select></div></div>';
+  d += fld('cpDesc','Descrição', t?x.descricao:'');
+  d += '<div class="cp-row"><div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(o=>opt(o.id,o.nome,x.departamento_id||'')).join('')+'</select>'+
+       '<button class="btn sm ghost" type="button" onclick="cpNovoDepto()">'+icon('plus',12)+' Novo</button></div></div>'+fld('cpResp','Responsável', x.responsavel||'')+'</div>';
+  d += fld('cpAnexo','Link do documento / anexo (Google Drive)', x.anexo_url||'', 'url');
+  d += '<div class="field"><label>Observações</label><textarea id="cpObs" rows="3">'+esc(x.observacao||'')+'</textarea></div>';
+  if(t) d += '<div class="cpo-g2 cpo-meta"><div><div class="cp-sub">Última alteração</div><div id="cpoAlt">'+(x.updated_at?new Date(x.updated_at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'—')+'</div></div>'+
+       '<div><div class="cp-sub">Inclusão</div><div id="cpoInc">'+(x.created_at?new Date(x.created_at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'—')+'</div></div></div>';
+  h += pane('det', d, true);
+  // Departamentos / rateio (placa, cooperativa, associado, voluntário e rateio)
+  h += pane('dep', cpCamposCoopHtml(t, x));
+  // Repetição
+  let r = '';
   if(!t){
-    h += '<div class="field"><label>Esta despesa se repete?</label><select id="cpRep" onchange="cpRepToggle()">'+
+    r += '<div class="field"><label>Esta despesa se repete?</label><select id="cpRep" onchange="cpRepToggle()">'+
          opt('','Não, lançamento único','')+opt('mensal','Sim, todo mês','')+opt('semanal','Sim, toda semana','')+opt('quinzenal','Sim, a cada 15 dias','')+
          opt('anual','Sim, todo ano','')+opt('personalizada','Sim, intervalo personalizado','')+'</select></div>';
-    h += '<div id="cpRepBox" style="display:none">'+
-         '<div id="cpIntBox" style="display:none">'+fld('cpInt','A cada quantos dias','', 'number')+'</div>'+
-         f2(fld('cpQtd','Quantidade de lançamentos','12','number'), fld('cpFim','Ou até a data','', 'date'))+
+    r += '<div id="cpRepBox" style="display:none"><div id="cpIntBox" style="display:none">'+fld('cpInt','A cada quantos dias','', 'number')+'</div>'+
+         '<div class="cp-row">'+fld('cpQtd','Quantidade de lançamentos','12','number')+fld('cpFim','Ou até a data','', 'date')+'</div>'+
          '<div class="cp-sub">Até 120 lançamentos. Cada um vira um título próprio, com a mesma categoria e valor.</div></div>';
   } else if(x.serie_id){
-    h += '<div class="cp-sub" style="margin-top:8px">Despesa recorrente'+(x.parcela_num?' (parcela '+x.parcela_num+(x.parcela_total?' de '+x.parcela_total:'')+')':'')+
-         ': ao salvar, você escolhe se a alteração vale só para esta ou também para as próximas.</div>';
+    const ps = cpParcelasDaSerie(x.serie_id);
+    r += cpSerieResumoHtml(t);
+    if(ps.length && ps[0].uid!==t.uid) r += '<div style="margin-top:8px"><a href="#" onclick="event.preventDefault();cpDetalhe(\''+ps[0].uid+'\')">Ir para a parcela 001/'+String(ps.length).padStart(3,'0')+'</a></div>';
+    r += '<div class="cp-sub" style="margin-top:8px">Ao salvar uma alteração, você escolhe se vale só para esta parcela ou também para as próximas.</div>';
+  } else {
+    r += '<div class="cp-vazio">Lançamento único.'+(op?' <button type="button" class="btn sm" onclick="cpSerieForm(\''+t.uid+'\')">'+icon('repeat',13)+' Criar repetição</button>':'')+'</div>';
   }
-  if(t && !x.serie_id) h += '<div class="cp-sub">Lançamento único. Para transformar em repetição, use "Criar repetição" no detalhe da despesa.</div>';
-  h += fim + grp('doc','Documentação',true);
-  h += f2(fld('cpNF','Nota fiscal', x.nota_fiscal||''), '<div class="field"><label>Documento fiscal</label><select id="cpDocSit">'+CP_DOCSIT.map(o=>opt(o,o,x.doc_situacao||'Pendente')).join('')+'</select></div>');
-  h += fld('cpAnexo','Link do documento (Google Drive)', x.anexo_url||'', 'url');
-  h += fim + grp('obs','Observações',!!(x.observacao));
-  h += '<div class="field"><label>Observações</label><textarea id="cpObs" rows="3">'+esc(x.observacao||'')+'</textarea></div>';
-  h += fim;
-  h += '</div><div class="drawer-foot"><button class="btn" onclick="'+(t?'cpDetalhe(\''+t.uid+'\')':'closeDrawer()')+'">Cancelar</button>'+
-       '<button class="btn primary" id="cpSalvarBtn" onclick="document.querySelectorAll(\'#drawer .cp-grp\').forEach(g=>g.open=true);cpSalvar('+(t?'\''+t.uid+'\'':'null')+')">Salvar</button></div>';
-  openDrawer(h); $('drawer').classList.add('cp-modal');
+  h += pane('rep', r);
+  // Pagamentos
+  let g = '';
+  if(!t) g = '<div class="cp-vazio">Salve a conta para registrar pagamentos.</div>';
+  else {
+    const vivos = t.pagamentos.filter(z=>!z.estornado), sm = k=>vivos.reduce((a,z)=>a+(Number(z[k])||0),0);
+    g += '<div class="cpo-pg"><div>';
+    if(!t.pagamentos.length) g += '<div class="cp-vazio">Nenhum pagamento registrado.</div>';
+    else g += '<table class="tbl cp-pg"><thead><tr><th>Data do pagamento</th><th class="num">Valor pago</th><th class="num">Desconto</th><th class="num">Juros</th><th class="num">Multa</th><th>Banco</th><th></th></tr></thead><tbody>'+
+      t.pagamentos.map(z=>{ const c = ((BANCOS_REAL[emp]||{}).contas||[]).find(k=>k.id===z.conta_bancaria_id);
+        return '<tr'+(z.estornado?' class="cp-estornado"':'')+'><td>'+fdate(parseYMD(z.data_pagamento))+(z.forma_pagamento?'<div class="cp-sub">'+esc(z.forma_pagamento)+'</div>':'')+
+          (!z.estornado&&(z.extrato_id||z.conciliado_manual)?'<div class="cp-sub"><span class="status-badge st-pago">'+(z.extrato_id?'Conciliado pelo extrato':'Conciliado')+'</span></div>':'')+
+          (z.estornado?'<div class="cp-sub neg">Estornado: '+esc(z.estorno_motivo||'')+'</div>':'')+'</td>'+
+          '<td class="num">'+cpMoney(z.valor_total)+'</td><td class="num">'+cpMoney(z.desconto)+'</td><td class="num">'+cpMoney(z.juros)+'</td><td class="num">'+cpMoney(z.multa)+'</td>'+
+          '<td>'+esc(c?c.banco:'—')+(z.comprovante_url?'<div class="cp-sub"><a href="'+esc(z.comprovante_url).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener">comprovante</a></div>':'')+'</td>'+
+          '<td>'+(op&&!z.estornado?'<button type="button" class="btn sm ghost" onclick="cpEstornar(\''+z.id+'\',\''+t.uid+'\')">Cancelar pagamento</button>':'')+'</td></tr>'; }).join('')+'</tbody></table>';
+    g += '</div><div class="cpo-tot">'+
+      '<div><span>Total já pago da conta</span><b>'+cpMoney(t.principal)+'</b></div>'+
+      '<div><span>Total de descontos</span><b>'+cpMoney(sm('desconto'))+'</b></div>'+
+      '<div><span>Total de juros e multas</span><b>'+cpMoney(sm('juros')+sm('multa'))+'</b></div>'+
+      '<div class="cpo-apagar"><span>$ A pagar da conta</span><b>'+cpMoney(t.saldo)+'</b></div>'+
+      (op&&t.saldo>0?'<button type="button" class="btn primary" onclick="cpBaixa(\''+t.uid+'\')">'+icon('check',14)+' Registrar pagamento</button>':'')+'</div></div>';
+  }
+  h += pane('pag', g);
+  // Integração bancária
+  let bn = '<div class="cp-row"><div class="field"><label>Forma de pagamento prevista</label><select id="cpForma"><option value="">—</option>'+CP_FORMAS.map(o=>opt(o,o,t?t.banco:'')).join('')+'</select></div><div></div></div>';
+  bn += fld('cpLinha','Linha digitável / código de barras (boleto)', x.linha_digitavel||'');
+  bn += '<details class="cp-forn" id="cpFornBox" open><summary>Dados do fornecedor (CPF/CNPJ, como recebe, PIX, banco)</summary>'+
+       '<div class="cp-row">'+fld('cfDoc','CPF / CNPJ','')+'<div class="field"><label>Recebe por</label><select id="cfRecebe" onchange="cpFornRecebeUI()">'+['','PIX','Transferência','Boleto'].map(o=>opt(o,o||'—','')).join('')+'</select></div></div>'+
+       '<div id="cfBoletoNota" class="cp-sub" style="display:none;margin:-4px 0 10px">Boleto: os dados bancários não são obrigatórios. Informe a linha digitável na despesa.</div>'+
+       '<div id="cfPixBox"><div class="cp-row"><div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>opt(o,o||'—','')).join('')+'</select></div>'+fld('cfPix','Chave PIX','')+'</div></div>'+
+       '<div id="cfBancoBox"><div class="cp-row">'+fld('cfBanco','Banco','')+fld('cfAg','Agência','')+'</div>'+fld('cfConta','Conta','')+'</div>'+
+       '<label id="cfHinovaBox" style="display:flex;gap:8px;align-items:center;font-size:13px;margin:2px 0 10px;cursor:pointer"><input type="checkbox" id="cfHinova"> Cadastrado na Hinova Pay como favorecido (necessário para fazer PIX por lá)</label>'+
+       '<div id="cfPedidoBox" style="margin:-4px 0 10px"><button type="button" class="btn sm ghost" onclick="cpPedidoDoForm(this)">'+icon('copy',13)+' Copiar pedido de cadastro do favorecido</button></div>'+
+       '<div class="cp-sub">Ficam no cadastro do fornecedor e valem para as próximas despesas dele. Só o administrador vê esses dados.</div></details>';
+  if(t && op && t.saldo>0) bn += cpDadosPagamentoHtml(t);
+  h += pane('ban', bn);
+  // Diversos
+  const ORIG = {manual:'Manual', serie:'Contas a Pagar (repetição)', bordero:'Borderô', conciliacao:'Conciliação do extrato', hub_planilha:'Planilha da HUB', planilha_v10:'Planilha Fluxo v10', agenda:'Agenda (planilha)', conc_tarifas:'Tarifas do extrato'};
+  let dv = '';
+  if(t){
+    dv += '<div class="cpo-g4"><div class="field"><label>Número do documento</label><input type="text" disabled value="'+esc(x.documento||t.lx&&t.lx.documento||'').replace(/"/g,'&quot;')+'"></div>'+
+      '<div class="field"><label>Número da parcela</label><input type="text" disabled value="'+(parc||'—')+'"></div>'+
+      '<div class="field"><label>Origem</label><input type="text" disabled value="'+esc(ORIG[t.origem]||(x.serie_id?ORIG.serie:t.origem||'Manual')).replace(/"/g,'&quot;')+'"></div>'+
+      '<div class="field"><label>Código</label><input type="text" disabled value="'+esc(t.id)+'"></div></div>';
+    dv += '<div class="cp-sec">Histórico de alterações</div><div id="cpHist" class="cp-vazio"><button type="button" class="btn sm ghost" onclick="cpHistorico(\''+t.uid+'\')">Ver alterações</button></div>';
+  } else dv = '<div class="cp-vazio">Número da parcela, origem e histórico aparecem depois de salvar.</div>';
+  h += pane('div', dv);
+  h += '</div>';
+  // ---- ações à direita ----
+  const ac = (ic, txt, fn, cls)=>'<button type="button" class="cpo-ac'+(cls?' '+cls:'')+'" onclick="'+fn+'">'+icon(ic,17)+'<span>'+txt+'</span></button>';
+  h += '<div class="cpo-rail">';
+  if(t && t.status==='Cancelado'){ h += ac('x','Fechar','closeDrawer()'); }
+  else {
+    h += ac('save','Salvar',"cpSalvar("+(t?"'"+t.uid+"'":'null')+")",'pri');
+    if(t){
+      if(t.saldo>0) h += ac('zap','Pagar agora',"cpBaixa('"+t.uid+"')");
+      h += ac('copy','Duplicar',"cpDuplicar('"+t.uid+"')");
+      if(!x.serie_id) h += ac('repeat','Criar repetição',"cpSerieForm('"+t.uid+"')");
+      h += ac('paperclip','Anexos',"cpoAba('det');$('cpAnexo').focus()");
+      h += ac('history','Histórico',"cpoAba('div');cpHistorico('"+t.uid+"')");
+      h += '<div class="cpo-sep"></div>';
+      if(!t.pagamentos.some(z=>!z.estornado)) h += ac('ban','Cancelar conta a pagar',"cpCancelar('"+t.uid+"')",'neg');
+    }
+  }
+  h += '</div></div>';
+  openDrawer(h); $('drawer').classList.add('cp-modal','cpo');
+  if(t) cpoQuem(t);
   CP_FORN_ATUAL = undefined; cpFornInfo();
   CP_RAT_MODO = cpRatPorPlaca(x.rateio) ? 'placa' : 'coop';
   CP_RAT = CP_RAT_MODO==='coop' && Array.isArray(x.rateio) && x.rateio.length>1 ? x.rateio.map(z=>({cooperativa:z.cooperativa, pct:Number(z.pct)})) : [];
@@ -4650,6 +4718,28 @@ async function cpForm(uid){
   cpRatRender(); cpObrigUI();
   if($('cpValor')) $('cpValor').addEventListener('change', cpRatRender);
   cpPlacaBusca(false);
+}
+let CP_DETALHE_LEITURA = false;
+function cpoAba(id){
+  document.querySelectorAll('#drawer .cpo-tabs button').forEach(b=>b.classList.toggle('on', b.dataset.tab===id));
+  document.querySelectorAll('#drawer .cpo-pane').forEach(p=>p.classList.toggle('on', p.id==='cpoP_'+id));
+}
+async function cpoQuem(t){   // "Inclusão" e "Última alteração" com o nome de quem fez
+  const x = t.x, ids = [x.created_by, x.updated_by].filter(u=>u && !(u in CP_USU_NOME));
+  if(ids.length){ const r = await sb.from('usuarios').select('id,nome').in('id', ids); (r.data||[]).forEach(u=>CP_USU_NOME[u.id]=u.nome); }
+  const f = (d,u)=>d ? new Date(d).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})+(u&&CP_USU_NOME[u]?' por '+CP_USU_NOME[u]:'') : '—';
+  if($('cpoInc')) $('cpoInc').textContent = f(x.created_at, x.created_by);
+  if($('cpoAlt')) $('cpoAlt').textContent = f(x.updated_at||x.created_at, x.updated_by||x.created_by);
+}
+async function cpDuplicar(uid){   // nova conta com os mesmos dados (sem pagamentos, sem repetição); confira e salve
+  const t = cpByUid(uid); if(!t) return;
+  await cpForm(null);
+  const x = t.x, set = (id,v)=>{ if($(id) && v!=null) $(id).value = v; };
+  set('cpForn', t.forn); set('cpDesc', x.descricao||''); set('cpConta', t.conta); set('cpValor', String(t.vprev.toFixed(2)).replace('.',','));
+  set('cpContaPg', x.conta_bancaria_id||''); set('cpDep', x.departamento_id||''); set('cpEtapa', x.etapa||''); set('cpResp', x.responsavel||'');
+  set('cpForma', t.banco||''); set('cpPlaca', x.placa||''); set('cpCoop', t.coop||''); set('cpVol', x.voluntario||''); set('cpAssoc', x.associado||''); set('cpObs', x.observacao||'');
+  cpFornInfo(); cpObrigUI();
+  toast('Cópia aberta: informe o vencimento e salve');
 }
 function cpGrupoIr(id){ const g=$('cpG_'+id); if(!g) return; g.open=true; g.scrollIntoView({behavior:'smooth',block:'start'}); }
 function cpGruposTodos(){ const gs=[...document.querySelectorAll('#drawer .cp-grp')]; const abrir=gs.some(g=>!g.open); gs.forEach(g=>g.open=abrir); }
@@ -4862,7 +4952,7 @@ function cpObrigUI(destacar){
   if(nota) nota.textContent = disp ? '— opcionais para este fornecedor (não exige dados de veículo)' : !ob.length ? '' : rat ? (CP_RAT_MODO==='placa' ? '— rateada por placa' : '— rateada entre cooperativas') : (ob.length>1 ? '— obrigatórios nesta categoria' : '— cooperativa obrigatória nesta categoria (ou rateio)');
   if(destacar){
     const v={placa:'cpPlaca',cooperativa:'cpCoop',voluntario:'cpVol',associado:'cpAssoc'};
-    ob.forEach(k=>{ const el=$(v[k]); if(el && !rat && !String(el.value||'').trim()) el.style.borderColor='var(--neg)'; });
+    ob.forEach(k=>{ const el=$(v[k]); if(el && !rat && !String(el.value||'').trim()){ el.style.borderColor='var(--neg)'; if($('cpoP_dep')) cpoAba('dep'); } });
   }
 }
 
@@ -7920,6 +8010,33 @@ tr.cp-sel td{background:var(--accent-soft)}
 #drawer.cp-modal .cp-form-cols{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
 @media (max-width:760px){#drawer.cp-modal{top:0;height:100dvh;max-width:100vw;border-radius:0}#drawer.cp-modal .cp-form-cols{grid-template-columns:1fr}}
 .cp-grp{border:1px solid var(--border);border-radius:12px;margin:0 0 12px;padding:0 14px}
+#drawer.cp-modal.cpo{width:1180px;display:flex;flex-direction:column}
+.cpo-head{gap:10px;align-items:center}.cpo-head .drawer-title{color:var(--accent);font-size:20px}
+.cpo-wrap{flex:1;min-height:0;display:flex}
+.cpo-main{flex:1;min-width:0;overflow:auto}
+.cpo-rail{width:210px;flex-shrink:0;border-left:1px solid var(--border);background:var(--bg);padding:16px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.cpo-ac{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:0;background:none;border-radius:10px;color:var(--accent);font:inherit;font-size:14px;cursor:pointer;text-align:left}
+.cpo-ac:hover{background:var(--accent-soft)}.cpo-ac.pri{font-weight:650}.cpo-ac.neg{color:var(--neg)}.cpo-ac.neg:hover{background:var(--neg-soft)}
+.cpo-sep{height:1px;background:var(--border);margin:8px 4px}
+.cpo-top{display:flex;gap:16px;align-items:flex-start;margin-bottom:6px}
+.cpo-av{width:72px;height:72px;flex-shrink:0;border-radius:10px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:300;letter-spacing:.02em}
+.cpo-grid{flex:1;display:grid;grid-template-columns:2fr 1fr 1fr;gap:0 14px}
+.cpo-span2{grid-column:span 1}
+.cpo-grid{grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) minmax(0,1fr)}
+.cpo-parc{float:right;font-weight:500;color:var(--text2)}
+.cpo-tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:6px 0 16px;overflow-x:auto}
+.cpo-tabs button{border:1px solid transparent;border-bottom:0;background:none;padding:10px 16px;font:inherit;font-size:13.5px;color:var(--text2);cursor:pointer;border-radius:10px 10px 0 0;white-space:nowrap;margin-bottom:-1px}
+.cpo-tabs button.on{color:var(--text);background:var(--surface);border-color:var(--border);box-shadow:inset 0 2px 0 var(--accent);font-weight:600}
+.cpo-pane{display:none}.cpo-pane.on{display:block}
+.cpo-g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 12px}
+.cpo-g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cpo-meta{margin-top:6px;padding-top:12px;border-top:1px dashed var(--border);font-size:13px}.cpo-meta div div:last-child{color:var(--accent);margin-top:2px}
+.cpo-pg{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:18px;align-items:start}
+.cpo-tot{display:flex;flex-direction:column;gap:10px}
+.cpo-tot>div{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--text2)}
+.cpo-tot>div b{font-family:var(--font-mono);font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:7px 10px;text-align:right;font-weight:600}
+.cpo-tot .cpo-apagar b{color:var(--accent);font-size:16px}
+@media (max-width:900px){.cpo-wrap{flex-direction:column}.cpo-rail{width:auto;border-left:0;border-top:1px solid var(--border);flex-direction:row;flex-wrap:wrap}.cpo-rail .cpo-ac{width:auto}.cpo-grid,.cpo-g4,.cpo-pg{grid-template-columns:1fr}.cpo-top{flex-direction:column}.cpo-av{display:none}}
 .cp-grp>summary{cursor:pointer;list-style:none;padding:11px 0;font-size:12px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--text2);display:flex;align-items:center;gap:8px}
 .cp-grp>summary::-webkit-details-marker{display:none}
 .cp-grp>summary::before{content:'▸';transition:transform .15s}
@@ -10765,7 +10882,7 @@ async function hydrateEmpresaReal(emp){
 const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio,descricao,nota_fiscal,documento,placa,departamento_id,voluntario,associado,responsavel,anexo_url,observacao,origem,juros,multa,desconto,conc_grupo,conta_bancaria_id';
 // Colunas do novo Contas a Pagar (títulos com controle_pagamentos = true) — lidas
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
-const COLS_PAGAR_CTRL = 'id,origem,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
+const COLS_PAGAR_CTRL = 'id,origem,created_by,updated_at,updated_by,documento,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
 const CP_PGTOS = {}, DEPTOS = {};
 const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem,voluntario,conc_grupo,placa,associado';
 async function carregarEmpresaReal(emp){
