@@ -1463,12 +1463,13 @@ function extItau(L){
   const tudo = L.join('\n');
   const ag = tudo.match(/Ag[eê]ncia\s*(\d+)\s*Conta\s*([\d.-]+)/i);
   const per = tudo.match(/per[ií]odo:?\s*(\d{2}\/\d{2}\/\d{4})\s*at[eé]\s*(\d{2}\/\d{2}\/\d{4})/i);
-  let ini = null, prev = ''; const tx = [], saldos = {};
+  let ini = null, prev = '', atual = null; const tx = [], saldos = {};
   L.forEach(ln=>{
     const m = ln.match(/^\s*(\d{2}\/\d{2}\/\d{4})\s+(.*)$/);
     if(!m){ const t = ln.trim(); if(t && !/\d,\d{2}\s*$/.test(t)) prev = t; return; }
     const d = extIso(m[1]), rest = m[2], nums = rest.match(EXT_NUM) || [];
     if(/SALDO ANTERIOR/i.test(rest)){ ini = extNum(nums[nums.length-1]); return; }
+    if(/SALDO EM CONTA/i.test(rest)){ if(nums.length) atual = {d, v:extNum(nums[nums.length-1])}; return; }   // saldo do momento, não é lançamento
     if(/SALDO TOTAL|SALDO DISPON/i.test(rest)){ if(nums.length) saldos[d] = extNum(nums[nums.length-1]); return; }
     if(!nums.length) return;
     let h = rest.slice(0, rest.indexOf(nums[0])).trim().replace(/\s{3,}/g,' | ');
@@ -1477,9 +1478,23 @@ function extItau(L){
   });
   // saldo do dia informado pelo banco fica na última linha do dia
   Object.keys(saldos).forEach(d=>{ const u = tx.filter(t=>t.data===d).pop(); if(u) u.saldo = saldos[d]; });
-  const dias = Object.keys(saldos).sort(), fimSaldo = dias.length ? saldos[dias[dias.length-1]] : ini;
+  const dias = Object.keys(saldos).sort();
+  let fimSaldo = dias.length ? saldos[dias[dias.length-1]] : ini, dataSaldo = dias.length ? dias[dias.length-1] : '', aviso = '';
+  const acum = d=>Math.round((ini + tx.filter(t=>t.data<=d).reduce((s,t)=>s+t.valor,0))*100)/100;
+  const final = ini==null ? null : acum('9999-12-31');
+  if(atual && final!=null){
+    // "SALDO EM CONTA CORRENTE" é o saldo na hora da emissão: se fecha com o movimento, é o saldo final;
+    // se não fecha, mas todos os saldos diários batem, a diferença é movimento que o banco ainda não listou
+    // (ex.: rendimento do dia) — importa sem a trava do saldo final e avisa.
+    if(Math.abs(final-atual.v)<0.01){ fimSaldo = atual.v; dataSaldo = atual.d; }
+    else if(dias.every(d=>Math.abs(acum(d)-saldos[d])<0.01)){
+      fimSaldo = null; dataSaldo = '';
+      aviso = 'Os saldos de cada dia batem com o banco. O saldo em conta de '+concDataBR(atual.d)+' ('+cpMoney(atual.v)+') difere do movimento listado ('+cpMoney(final)+') em '+cpMoney(atual.v-final)+
+        ': é lançamento que o banco ainda não mostrou no extrato (ex.: rendimento do dia). Ele entra na próxima importação.';
+    } else { fimSaldo = atual.v; dataSaldo = atual.d; }
+  }
   return {formato:'PDF Itaú', acctid: ag ? 'ITAU '+ag[1]+'/'+ag[2] : null, ini: per ? extIso(per[1]) : (tx[0]||{}).data,
-    fim: per ? extIso(per[2]) : (tx[tx.length-1]||{}).data, saldo_inicial: ini, saldo: fimSaldo, linhas: extChaves('ITAU', tx)};
+    fim: per ? extIso(per[2]) : (tx[tx.length-1]||{}).data, saldo_inicial: ini, saldo: fimSaldo, dataSaldo, aviso, saldo_conta: atual ? atual.v : null, linhas: extChaves('ITAU', tx)};
 }
 function extAsaas(L){
   const tudo = L.join('\n'), MES = ['janeiro','fevereiro','marco','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
@@ -1816,6 +1831,7 @@ async function concLerArquivo(inp){
       li('Entradas', ent.length+' · '+cpMoney(ent.reduce((s,l)=>s+l.valor,0)))+
       li('Saídas', said.length+' · '+cpMoney(-said.reduce((s,l)=>s+l.valor,0)))+
       (o.saldo!=null?li('Saldo final no extrato', cpMoney(o.saldo)+(o.dataSaldo?' em '+concDataBR(o.dataSaldo):'')):'')+
+      (o.aviso?'<div class="cp-alert" style="margin-top:8px">'+icon('alert',14)+'<span>'+esc(o.aviso)+'</span></div>':'')+
       (o.fecha===true?'<div class="cp-alert" style="margin-top:8px">'+icon('check',14)+'<span>O extrato fecha: saldo inicial + movimento = saldo final.</span></div>'
        : o.fecha===false?'<div class="cp-alert" style="margin-top:8px;color:var(--neg)">'+icon('alert',14)+'<span>O extrato NÃO fecha: saldo inicial '+cpMoney(o.saldo_inicial)+' + movimento '+cpMoney(o.mov)+' ≠ saldo final '+cpMoney(o.saldo)+'. Confira se o arquivo está completo.</span></div>' : '');
     $('concImpBtn').disabled = o.fecha===false;
