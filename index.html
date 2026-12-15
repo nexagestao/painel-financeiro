@@ -10121,6 +10121,11 @@ function hubMovimentos(){
   const conta = hubConta(), envios = [], gastos = [], programados = [];
   if(!conta) return {conta, envios, gastos, programados};
   (PAGAR[state.empresa]||[]).forEach(t=>{
+    // envio antigo (antes do controle de pagamentos, set–nov): conta pela data e valor pagos do próprio título
+    if(!t.ctrl && t.conta===HUB_CONTA_ADI && t.status==='Pago' && t.pgto){
+      envios.push({t, g:{conta_bancaria_id:(t.lx&&t.lx.conta_bancaria_id)||null}, data:isoDate(t.pgto), valor:t.vpago||t.vprev});
+      return;
+    }
     if(!t.ctrl || t.status==='Cancelado') return;
     const ativos = (t.pagamentos||[]).filter(g=>!g.estornado);
     if(t.conta===HUB_CONTA_ADI){

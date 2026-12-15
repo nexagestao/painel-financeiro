@@ -198,7 +198,8 @@ Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramen
 - **Gasto feito pela HUB**: despesa normal (categoria, placa, cooperativa, rateio), baixada pela conta **HUB — Adiantamentos** (`contas_bancarias.tipo = 'adiantamento'`). Entra na DRE e no Resultado por Cooperativa na data em que a HUB pagou.
 - A conta HUB não tem extrato: fica fora da conciliação (contas e pagamentos), dos saldos bancários e do Fluxo. O banco recusa pagar um envio (grupo 4) pela própria conta HUB.
 - **Tela Financeiro › Conta HUB** (Administrador e Financeiro): mês a mês, saldo inicial, envios pagos, envios programados, despesas pagas pela HUB (com comprovante), saldo final e totais por categoria e por cooperativa. Exporta a prestação de contas em Excel e PDF (uso interno).
-- Saldo inicial da HUB: zero. Os envios de dezembro de R$ 2.000 (inclusive o já pago em 02/12) foram passados para 4.1.02 em lote (só a categoria; datas e valores não mudaram). O que foi lançado antes de 01/12 ficou como estava.
+- Saldo inicial da HUB: zero, desde o primeiro envio (28/09/2026). Em 15/12 todos os envios desde setembro (e os programados de dezembro) passaram para 4.1.02, sem rateio, com datas e valores mantidos. Os de set–nov são lançamentos antigos (sem `pagar_pagamentos`): a tela Conta HUB os conta pela data e pelo valor pagos do próprio título.
+- Gastos da HUB: lançados a partir da planilha "Controle Pagamentos à Vista" (origem `hub_planilha`), um título por guincho, 2.2.01, competência e data de pagamento = data de conclusão, placa/cooperativa da base (100%), NF anexada como comprovante quando existe (pasta Drive "05 - Notas Hub", por mês).
 
 ## Banco de dados (migrations em `supabase/migrations`)
 
