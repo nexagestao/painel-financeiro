@@ -1930,8 +1930,11 @@ function renderConciliacao(){
     const comPend = contas.find(c=>C.linhas.some(l=>l.conta_bancaria_id===c.id && l.status==='pendente' && l.data>=P0.ini && l.data<=P0.fim));
     f.contaF = (comPend||contas[0]||{}).id;
   }
+  const visaoSeg = '<div class="seg" style="margin-bottom:12px"><button class="'+(f.visao!=='dia'?'on':'')+'" onclick="state.conc.visao=\'mov\';render()">Movimentação da conta</button><button class="'+(f.visao==='dia'?'on':'')+'" onclick="state.conc.visao=\'dia\';render()">Conferência por dia</button></div>';
+  if(f.visao!=='dia') return renderMovimentacao(pageHead('Conciliação bancária', 'Movimentação da conta: categorize cada lançamento do extrato — a receita entra na DRE ao conciliar',
+    op ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '') + visaoSeg);
   let h = pageHead('Conciliação bancária', 'Extrato do banco conferido com o painel, dia a dia',
-    op ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '');
+    op ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '') + visaoSeg;
   // 1. faixa das contas
   const mesNome = m=>['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][m];
   h += '<div class="conc-contas">'+contas.map(c=>{
@@ -2193,6 +2196,360 @@ function concDesfazer(id){
   confirmDialog({title:'Desfazer', msg:'A linha volta para pendente. Os pagamentos continuam registrados (com a data e a conta do banco).', confirmLabel:'Desfazer',
     onConfirm: async ()=>{ const { error } = await sb.rpc('conc_desvincular', {p_linha:id});
       if(error){ cpRpcErro(error); throw error; } closeDrawer(); toast('Conciliação desfeita'); await concAtualizar(); }});
+}
+
+/* =========================== MOVIMENTAÇÃO DA CONTA (modelo Omie) ===========================
+   Razão por movimento: SALDO ANTERIOR, cada lançamento do extrato com situação, cliente/fornecedor,
+   categoria, valor e saldo acumulado, e uma linha SALDO por dia (inclusive dias sem movimento).
+   Linha pendente: a tela sugere categoria e nome; confirmar chama conc_classificar, que cria a
+   despesa paga ou a receita recebida com a data e o valor do extrato e já concilia — a receita entra
+   na DRE na hora. Sugestões de vínculo com despesas já lançadas (concSugerir) continuam valendo.
+   Dia que já tem receitas do relatório (MGF/SGA) não ganha receita nova: as entradas são "conferidas".
+   Desfazer apaga o que a conciliação criou. O relatório do SGA (data de crédito) substitui as receitas
+   de associados do período (receber_importar_sga). */
+let MOV_ED = {}, MOV_SEL = {};
+const MOV_SIT = [['todas','Todas'],['nao','Não conciliado'],['conc','Conciliado'],['atrasado','Atrasado']];
+const MOV_FORN_BANCO = [[/hinova/i,'HINOVA PAYMENTS MEIOS DE PAGAMENTO S/A'],[/asaas/i,'ASAAS GESTAO FINANCEIRA S.A.'],[/ita[uú]/i,'ITAU UNIBANCO S.A.']];
+function movBancoForn(contaId){ const c = ((BANCOS_REAL[state.empresa]||{}).contas||[]).find(k=>k.id===contaId); const m = c && MOV_FORN_BANCO.find(x=>x[0].test(c.banco||'')); return m ? m[1] : (c?c.banco:''); }
+function movCat(code){ const p = PLANO.find(x=>x.c===code); return p ? p.c+' '+p.n : (code||''); }
+function movCatsHtml(){
+  const a = PLANO.filter(p=>p.t==='A');
+  const op = l=>l.map(p=>'<option value="'+esc(p.c+' '+p.n)+'"></option>').join('');
+  return '<datalist id="movCatsIn">'+op(a.filter(p=>/^receita/i.test(p.cls||'')))+'</datalist><datalist id="movCatsOut">'+op(a.filter(p=>!/^receita/i.test(p.cls||'')))+'</datalist>';
+}
+function movNome(l){
+  const h = String(l.historico||'').replace(/\s+/g,' ').trim();
+  let m;
+  if((m = h.match(/fatura nr\.?\s*\d+\s+(.+)$/i))) return m[1].trim();
+  if(/CR[ÉE]DITO DE BOLETO|BOLETO LIQUIDADO|BOLETO PIX/i.test(h)) return 'Boletos Hinova Pay';
+  if((m = h.match(/PIX RECEBIDO\s*-?\s*(.+)$/i))) return m[1].replace(/\s*-\s*\d+\s*$/,'').trim();
+  if((m = h.match(/(?:ENVIO|PAGAMENTO)\s+PIX\s*-?\s*(.+)$/i))) return m[1].replace(/\s*-\s*\d+\s*$/,'').trim();
+  if(/TARIFA|TAXA D|TAR /i.test(h)) return movBancoForn(l.conta_bancaria_id);
+  return h.slice(0,60);
+}
+function movPlacaPorAssociado(nome){
+  const base = PLACAS[state.empresa]; if(!base || !nome) return null;
+  const n = String(nome).trim().toUpperCase(); let achou = null, qtd = 0;
+  base.forEach(p=>{ if(String(p.associado||'').trim().toUpperCase()===n){ achou = p; qtd++; } });
+  return qtd===1 ? achou : null;   // base de placas: só correspondência exata e única
+}
+function movRelatorioNoDia(iso){ return (RECEBER[state.empresa]||[]).some(t=>(t.origem==='mgf'||t.origem==='sga') && t.status==='Recebido' && t.rec && concIso(t.rec)===iso && /^1\.1\./.test(t.conta||'')); }
+/* o que a tela propõe para uma linha pendente */
+function movSugestao(l, sugMap){
+  const g = sugMap.get(l.id);
+  if(g) return {acao:'grupo', g};
+  const h = l.historico||'';
+  if(CONC_TRANSF.test(h)) return {acao:'transf'};
+  if(l.valor>0){
+    if(/RENDIMENTO|REMUNERA[CÇ]/i.test(h)) return {acao:'classificar', tipo:'receita', conta:'1.2.01', nome:movBancoForn(l.conta_bancaria_id)};
+    if(movRelatorioNoDia(l.data)) return {acao:'conferir'};
+    const nome = movNome(l), p = movPlacaPorAssociado(nome);
+    return {acao:'classificar', tipo:'receita', conta:'1.1.01', nome, placa:p?p.placa:'', coop:p?p.cooperativa:''};
+  }
+  if(/TARIFA|TAXA D|TAR /i.test(h)){
+    const m = h.match(/fatura nr\.?\s*\d+\s+(.+)$/i), p = m ? movPlacaPorAssociado(m[1].trim()) : null;
+    return {acao:'classificar', tipo:'despesa', conta:'5.03', nome:movBancoForn(l.conta_bancaria_id), placa:p?p.placa:'', coop:p?p.cooperativa:'', assoc:m?m[1].trim():''};
+  }
+  return {acao:'classificar', tipo:'despesa', conta:'', nome:movNome(l)};
+}
+function movEd(l, s){   // escolha atual (sugestão + o que a pessoa mudou)
+  const e = MOV_ED[l.id] || {};
+  return {tipo: l.valor>0?'receita':'despesa', conta: e.conta!=null ? e.conta : (s.conta||''), nome: e.nome!=null ? e.nome : (s.nome||''),
+    placa: s.placa||'', coop: s.coop||'', assoc: s.assoc||''};
+}
+/* conciliado: quem é e qual categoria */
+function movInfo(l){
+  const R = RECEBER[state.empresa]||[];
+  if(l.grupo){
+    if(l.vinculo==='transferencia'){ const o = concGrupoLinhas(l.grupo).find(x=>x.id!==l.id); return {nome:'AGIBENS (entre contas)', cat:'Transferência '+(l.valor<0?'para ':'de ')+(o?concContaNome(o.conta_bancaria_id):'outra conta'), origem:'Transferência'}; }
+    const ts = concGrupoTitulos(l.grupo);
+    if(ts.length) return {nome:ts.map(t=>t.forn).join(', '), cat:[...new Set(ts.map(t=>movCat(t.conta)))].join('; '), origem:'Conta Paga', tits:ts};
+    const rs = R.filter(t=>t.cg===l.grupo);
+    if(rs.length) return {nome:rs.map(t=>t.cli).join(', '), cat:[...new Set(rs.map(t=>movCat(t.conta)))].join('; '), origem:'Conta Recebida', recs:rs};
+    if(l.vinculo==='recebimento') return {nome:'Entradas do dia', cat:movRelatorioNoDia(l.data)?'Receitas do relatório (MGF/SGA)':'Conferido (sem receita lançada)', origem:'Conta Recebida'};
+    return {nome:'', cat:CONC_VINC_LBL[l.vinculo]||'', origem:''};
+  }
+  if(l.status==='conciliado'){
+    const pg = concPgtos().filter(g=>g.extrato_id===l.id), ts = pg.map(g=>concTitulo(g.titulo_id)).filter(Boolean);
+    return {nome:ts.map(t=>t.forn).join(', '), cat:[...new Set(ts.map(t=>{
+      const r = t.x && Array.isArray(t.x.rateio) && t.x.rateio.length>1 && t.x.rateio.every(z=>z.conta) ? t.x.rateio.map(z=>movCat(z.conta)+(z.percentual?' ('+String(z.percentual).replace('.',',')+'%)':'')).join('; ') : movCat(t.conta);
+      return r; }))].join('; '), origem:'Conta Paga', tits:ts};
+  }
+  if(l.status==='ignorado') return {nome:'', cat:l.observacao||'Sem vínculo', origem:''};
+  return null;
+}
+function movTipoDoc(l){ const h = l.historico||''; return /PIX/i.test(h)?'Pix':/BOLETO|COBRAN/i.test(h)?'Boleto':/TARIFA|TAXA/i.test(h)?'Tarifa':/TED|DOC\b/i.test(h)?'TED/DOC':'Outros'; }
+function movPeriodo(){
+  const f = state.conc, P = concPeriodoIso();
+  if(!f.movIni) f.movIni = P.ini;
+  if(!f.movFim) f.movFim = P.fim;
+  return {ini:f.movIni, fim:f.movFim};
+}
+function movContasSel(){
+  const f = state.conc, cs = concContas();
+  if(f.movConta==='fluxo') return cs.filter(c=>c.considerar_fluxo!==false);
+  if(f.movConta && f.movConta!=='todas') return cs.filter(c=>c.id===f.movConta);
+  return cs;
+}
+/* saldo de uma conta no FIM do dia anterior a iso: abertura do 1º extrato importado + movimento */
+function movSaldoAntes(contaId, iso){
+  const C = CONC[state.empresa];
+  const imp = (C.imps||[]).filter(i=>i.conta_bancaria_id===contaId && i.saldo_inicial!=null && i.periodo_ini).sort((a,b)=>a.periodo_ini.localeCompare(b.periodo_ini))[0];
+  const c = concContas().find(k=>k.id===contaId);
+  const base = imp ? Number(imp.saldo_inicial) : Number((c&&c.saldo_inicial)||0), desde = imp ? imp.periodo_ini : '0000';
+  return C.linhas.filter(l=>l.conta_bancaria_id===contaId && l.data>=desde && l.data<iso).reduce((s,l)=>s+Number(l.valor),0) + base;
+}
+function movAtrasados(ini, fim){
+  const hoje = concIso(hojeReal()), out = [];
+  (PAGAR[state.empresa]||[]).forEach(t=>{ if(!t.ctrl || t.status==='Cancelado' || !(t.saldo>0.005) || !t.venc) return; const d = concIso(t.venc);
+    if(d<hoje && d>=ini && d<=fim) out.push({atr:true, data:d, valor:-t.saldo, nome:t.forn, cat:movCat(t.conta), origem:'Conta a Pagar', t}); });
+  (RECEBER[state.empresa]||[]).forEach(t=>{ if(t.status!=='Vencido' || !t.venc) return; const d = concIso(t.venc);
+    if(d>='2026-12-01' && d<hoje && d>=ini && d<=fim) out.push({atr:true, data:d, valor:t.vprev-t.vrec, nome:t.cli, cat:movCat(t.conta), origem:'Conta a Receber', t}); });
+  return out;
+}
+/* monta as linhas do razão (usado na tela e no Excel) */
+function movLinhas(){
+  const C = CONC[state.empresa], f = state.conc, P = movPeriodo(), cs = movContasSel(), ids = new Set(cs.map(c=>c.id));
+  const sugMap = new Map(); concSugerir().forEach(g=>g.linhas.forEach(id=>sugMap.set(id, g)));
+  const b = (f.busca||'').trim().toLowerCase();
+  const casa = x=>!b || String(x.historico||x.nome||'').toLowerCase().includes(b) || String(Math.abs(x.valor)).includes(b.replace(',','.')) || String((x.info&&x.info.nome)||'').toLowerCase().includes(b);
+  const ls = C.linhas.filter(l=>ids.has(l.conta_bancaria_id) && l.data>=P.ini && l.data<=P.fim).map(l=>{
+    const info = movInfo(l), sug = info ? null : movSugestao(l, sugMap);
+    return {l, data:l.data, valor:Number(l.valor), historico:l.historico, info, sug, sit: l.status==='pendente' ? 'nao' : 'conc'};
+  });
+  const atr = movAtrasados(P.ini, P.fim).filter(()=>!f.movConta || f.movConta==='todas' || f.movConta==='fluxo');
+  let saldoAnt = cs.reduce((s,c)=>s+movSaldoAntes(c.id, P.ini), 0);
+  const fimDias = [P.fim, concIso(hojeReal())].sort()[0];
+  const porDia = {}; ls.concat(atr.map(a=>Object.assign(a,{sit:'atrasado'}))).forEach(x=>{ (porDia[x.data]=porDia[x.data]||[]).push(x); });
+  const dias = []; for(let d = parseYMD(P.ini); concIso(d)<=fimDias; d.setDate(d.getDate()+1)) dias.push(concIso(d));
+  Object.keys(porDia).forEach(d=>{ if(!dias.includes(d)) dias.push(d); }); dias.sort();
+  const out = [{tipo:'ant', data:concIso(new Date(parseYMD(P.ini).getTime()-86400000)), saldo:saldoAnt}];
+  let saldo = saldoAnt;
+  dias.forEach(d=>{
+    const itens = (porDia[d]||[]).sort((a,b)=>(a.atr?1:0)-(b.atr?1:0) || (a.l&&b.l ? (a.l.conta_bancaria_id.localeCompare(b.l.conta_bancaria_id) || (a.l.ordem||0)-(b.l.ordem||0)) : 0));
+    itens.forEach(x=>{ if(!x.atr) saldo += x.valor; x.saldo = saldo;
+      const mostra = (f.movSit==='todas' || f.movSit===x.sit) && casa(x);
+      if(mostra) out.push(Object.assign({tipo:'mov'}, x)); });
+    const ultSaldoBanco = cs.length===1 ? (itens.filter(x=>x.l && x.l.saldo!=null).slice(-1)[0]||{}).l : null;
+    out.push({tipo:'saldo', data:d, saldo, banco: ultSaldoBanco ? Number(ultSaldoBanco.saldo) : null});
+  });
+  return out;
+}
+function renderMovimentacao(head){
+  const emp = state.empresa, C = CONC[emp], f = state.conc, op = cpPodeOperar(), P = movPeriodo();
+  if(!f.movSit) f.movSit = 'todas';
+  if(!PLACAS[emp] && !window._movPlacas){ window._movPlacas = true; cpCarregarPlacas(emp).then(render).finally(()=>{ window._movPlacas = false; }); }
+  const contas = concContas();
+  let h = head;
+  h += '<div class="tit-bar" style="flex-wrap:wrap;gap:8px">'+
+    '<select class="select" onchange="state.conc.movConta=this.value;MOV_SEL={};render()"><option value="todas">Todas as contas</option><option value="fluxo"'+(f.movConta==='fluxo'?' selected':'')+'>Consideradas no fluxo</option>'+
+      contas.map(c=>'<option value="'+c.id+'"'+(f.movConta===c.id?' selected':'')+'>'+esc(concContaNome(c.id))+'</option>').join('')+'</select>'+
+    '<label class="cp-sub">de <input type="date" class="select" value="'+P.ini+'" onchange="state.conc.movIni=this.value;render()"></label>'+
+    '<label class="cp-sub">até <input type="date" class="select" value="'+P.fim+'" onchange="state.conc.movFim=this.value;render()"></label>'+
+    '<div class="seg">'+MOV_SIT.map(x=>'<button class="'+(f.movSit===x[0]?'on':'')+'" onclick="state.conc.movSit=\''+x[0]+'\';render()">'+x[1]+'</button>').join('')+'</div>'+
+    '<input class="tit-busca" placeholder="Buscar nome, histórico ou valor…" value="'+esc(f.busca||'')+'" onchange="state.conc.busca=this.value;render()">'+
+    '<div style="margin-left:auto;display:flex;gap:8px">'+
+      '<button class="btn sm" onclick="movExportar()">'+icon('download',13)+' Excel</button>'+
+      (op ? '<button class="btn sm" onclick="sgaImportar()">'+icon('upload',13)+' Relatório SGA</button>' : '')+
+      (op ? '<button class="btn sm primary" id="movBtnSel" onclick="movConciliarSel()" '+(Object.keys(MOV_SEL).length?'':'disabled')+'>'+icon('check',13)+' Conciliar selecionadas ('+Object.keys(MOV_SEL).length+')</button>' : '')+
+    '</div></div>';
+  const L = movLinhas(), movs = L.filter(x=>x.tipo==='mov');
+  const pend = movs.filter(x=>x.sit==='nao'), ent = movs.filter(x=>!x.atr && x.valor>0).reduce((s,x)=>s+x.valor,0), sai = movs.filter(x=>!x.atr && x.valor<0).reduce((s,x)=>s+x.valor,0);
+  const recConc = (RECEBER[emp]||[]).filter(t=>t.status==='Recebido' && t.rec && concIso(t.rec)>=P.ini && concIso(t.rec)<=P.fim && /^1\./.test(t.conta||'')).reduce((s,t)=>s+t.vrec,0);
+  h += '<div class="conc-fech">'+icon('calendar',14)+' Entradas '+cpMoney(ent)+' · Saídas '+cpMoney(sai)+' · <b>'+pend.length+'</b> não conciliada(s)'+
+    ' · Receitas na DRE no período: <b>'+cpMoney(recConc)+'</b>'+
+    (op && pend.length ? ' <button class="btn sm ghost" style="margin-left:8px" onclick="movSelTudo()">Selecionar as '+pend.length+' pendentes</button>' : '')+'</div>';
+  const corV = v=>v<0?'var(--neg)':'var(--accent)';
+  let rows = '';
+  L.forEach(x=>{
+    if(x.tipo==='ant') rows += '<tr style="background:var(--bg)"><td></td><td></td><td>'+concDataBR(x.data)+'</td><td colspan="3"><b>SALDO ANTERIOR</b></td><td></td><td class="num"><b>'+cpMoney(x.saldo)+'</b></td><td></td></tr>';
+    else if(x.tipo==='saldo') rows += '<tr style="color:var(--text2)"><td></td><td></td><td>'+concDataBR(x.data)+'</td><td colspan="3">SALDO'+
+      (x.banco!=null && Math.abs(x.banco-x.saldo)>0.005 ? ' <span style="color:var(--neg)">· banco '+cpMoney(x.banco)+' (dif. '+cpMoney(x.saldo-x.banco)+')</span>' : '')+'</td><td></td><td class="num">'+cpMoney(x.saldo)+'</td><td></td></tr>';
+    else rows += movRowHtml(x, op, corV);
+  });
+  h += movCatsHtml()+'<div class="card" style="padding:0"><div class="tbl-wrap" style="max-height:70vh"><table class="tbl mov-tbl"><thead><tr><th></th><th>Situação</th><th>Data</th><th>Cliente ou fornecedor</th><th>Conta</th><th>Categoria</th><th class="num">Valor (R$)</th><th class="num">Saldo (R$)</th><th>Opções</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+  if(!C.linhas.length) h += '<div class="card"><div class="empty"><div class="t1">Nenhum extrato importado</div><div class="t2">Use "Importar extrato".</div></div></div>';
+  $('content').innerHTML = h;
+}
+function movRowHtml(x, op, corV){
+  const l = x.l, sitB = x.sit==='conc' ? '<span class="status-badge st-pago">Conciliado</span>' : x.sit==='atrasado' ? '<span class="status-badge st-vencido">Atrasado</span>' : '<span class="status-badge st-aberto">Não conciliado</span>';
+  const hist = '<div class="cp-sub" style="max-width:220px;overflow:hidden;text-overflow:ellipsis" title="'+esc(x.historico||'')+'">'+esc(x.historico||'')+'</div>';
+  if(x.atr) return '<tr><td></td><td>'+sitB+'</td><td>'+concDataBR(x.data)+'</td><td>'+esc(x.nome||'')+'<div class="cp-sub">'+x.origem+' (ainda não está no extrato)</div></td><td>—</td><td>'+esc(x.cat||'')+'</td>'+
+    '<td class="num" style="color:'+corV(x.valor)+';opacity:.7">'+cpMoney(x.valor)+'</td><td class="num" style="opacity:.5">'+cpMoney(x.saldo)+'</td><td></td></tr>';
+  const conta = esc(movContaCurta(l.conta_bancaria_id));
+  if(x.info){
+    const desf = op ? (l.grupo ? '<button class="btn sm ghost" onclick="event.stopPropagation();concDesfazerGrupo(\''+l.grupo+'\')">Desfazer</button>' : '<button class="btn sm ghost" onclick="event.stopPropagation();concDesfazer(\''+l.id+'\')">Desfazer</button>') : '';
+    return '<tr class="hoverable" onclick="concDetalhe(\''+l.id+'\')"><td></td><td>'+sitB+'</td><td>'+concDataBR(x.data)+'</td><td>'+esc(x.info.nome||'—')+hist+'</td><td>'+conta+'</td><td>'+esc(x.info.cat||'')+'</td>'+
+      '<td class="num" style="color:'+corV(x.valor)+'">'+cpMoney(x.valor)+'</td><td class="num">'+cpMoney(x.saldo)+'</td><td>'+desf+'</td></tr>';
+  }
+  const s = x.sug, chk = op ? '<input type="checkbox" '+(MOV_SEL[l.id]?'checked ':'')+(s.acao==='transf'?'disabled ':'')+'onchange="movSel(\''+l.id+'\',this.checked)">' : '';
+  let nome = '', cat = '', btn = '';
+  if(s.acao==='grupo'){ nome = '<span class="conc-tag sug">Sugestão</span> '+concSugTxt(s.g, P_BYID()); cat = s.g.vinculo==='pagamento' ? esc([...new Set((s.g.titulos||[]).map(concTitulo).filter(Boolean).map(t=>movCat(t.conta)))].join('; ')) : esc(CONC_VINC_LBL[s.g.vinculo]||''); btn = 'Aceitar'; }
+  else if(s.acao==='transf'){ nome = 'Transferência entre contas'; cat = '<span class="cp-sub">falta o extrato da outra conta — use Resolver</span>'; }
+  else if(s.acao==='conferir'){ nome = 'Entradas do dia'; cat = '<span class="cp-sub">dia já tem receitas do relatório: só conferir</span>'; btn = 'Conferir'; }
+  else { const e = movEd(l, s);
+    nome = op ? '<input class="select" style="width:150px" value="'+esc(e.nome)+'" onchange="movEdit(\''+l.id+'\',\'nome\',this.value)">' : esc(e.nome);
+    if(e.placa) nome += '<div class="cp-sub">placa '+esc(e.placa)+(e.coop?' · '+esc(e.coop):'')+'</div>';
+    cat = op ? '<input class="select" style="width:180px" list="'+(x.valor>0?'movCatsIn':'movCatsOut')+'" placeholder="Escolha a categoria…" value="'+esc(e.conta?movCat(e.conta):'')+'" onchange="movEdit(\''+l.id+'\',\'conta\',this.value.split(\' \')[0])">' : esc(movCat(e.conta));
+    btn = 'Conciliar'; }
+  return '<tr><td>'+chk+'</td><td>'+sitB+'</td><td>'+concDataBR(x.data)+'</td><td>'+nome+hist+'</td><td>'+conta+'</td><td>'+cat+'</td>'+
+    '<td class="num" style="color:'+corV(x.valor)+'">'+cpMoney(x.valor)+'</td><td class="num">'+cpMoney(x.saldo)+'</td>'+
+    '<td style="display:flex;gap:6px">'+(op && btn ? '<button class="btn sm" onclick="movConciliar([\''+l.id+'\'])">'+btn+'</button>' : '')+(op ? '<button class="btn sm ghost" title="Resolver: vincular a uma despesa já lançada, transferência, sem vínculo…" onclick="concDetalhe(\''+l.id+'\')">⋯</button>' : '')+'</td></tr>';
+}
+function movContaCurta(id){ const c = ((BANCOS_REAL[state.empresa]||{}).contas||[]).find(k=>k.id===id); return c ? c.banco : '—'; }
+function P_BYID(){ const m = {}; (CONC[state.empresa]||{linhas:[]}).linhas.forEach(l=>m[l.id]=l); return m; }
+function movEdit(id, k, v){ MOV_ED[id] = MOV_ED[id]||{}; MOV_ED[id][k] = v; }
+function movSel(id, on){ if(on) MOV_SEL[id]=true; else delete MOV_SEL[id]; const b = $('movBtnSel'); if(b){ b.disabled = !Object.keys(MOV_SEL).length; b.innerHTML = icon('check',13)+' Conciliar selecionadas ('+Object.keys(MOV_SEL).length+')'; } }
+function movSelTudo(){ movLinhas().filter(x=>x.tipo==='mov' && x.sit==='nao' && x.sug && x.sug.acao!=='transf').forEach(x=>MOV_SEL[x.l.id]=true); render(); }
+function movConciliarSel(){ movConciliar(Object.keys(MOV_SEL)); }
+/* transforma as linhas escolhidas em vínculos (conc_vincular_grupos) e categorizações (conc_classificar) */
+function movPlano(ids){
+  const C = CONC[state.empresa], byId = P_BYID(), set = new Set(ids);
+  const sugMap = new Map(); concSugerir().forEach(g=>g.linhas.forEach(id=>sugMap.set(id, g)));
+  const grupos = [], gUsados = new Set(), confer = {}, itens = {}, faltam = [];
+  ids.forEach(id=>{
+    const l = byId[id]; if(!l || l.status!=='pendente' || l.grupo) return;
+    const s = movSugestao(l, sugMap);
+    if(s.acao==='grupo'){ if(!gUsados.has(s.g)){ gUsados.add(s.g); grupos.push({vinculo:s.g.vinculo, linhas:s.g.linhas, titulos:s.g.titulos||[]}); } return; }
+    if(s.acao==='transf') return;
+    if(s.acao==='conferir'){ const k = l.conta_bancaria_id+'|'+l.data; (confer[k]=confer[k]||[]).push(l.id); return; }
+    const e = movEd(l, s);
+    if(!e.conta){ faltam.push(l); return; }
+    // tarifas e boletos do mesmo dia, mesma conta, mesma categoria e nome viram um lançamento só
+    const junta = /^(5\.03|3\.4\.01)$/.test(e.conta) || e.nome==='Boletos Hinova Pay';
+    const k = junta ? [e.tipo,e.conta,e.nome,l.conta_bancaria_id,l.data,e.placa].join('|') : l.id;
+    if(!itens[k]) itens[k] = {linhas:[], tipo:e.tipo, conta:e.conta, nome:e.nome, placa:e.placa, cooperativa:e.coop, associado:e.assoc, valor:0};
+    itens[k].linhas.push(l.id); itens[k].valor += Number(l.valor);
+  });
+  Object.values(confer).forEach(ls=>grupos.push({vinculo:'recebimento', linhas:ls, titulos:[]}));
+  return {grupos, itens:Object.values(itens), faltam};
+}
+function movConciliar(ids){
+  const p = movPlano(ids);
+  if(p.faltam.length && !p.grupos.length && !p.itens.length) return toast('Escolha a categoria antes de conciliar');
+  const rec = p.itens.filter(i=>i.tipo==='receita'), des = p.itens.filter(i=>i.tipo==='despesa');
+  const msg = [p.grupos.length ? p.grupos.length+' vínculo(s) com lançamentos que já existem / entradas conferidas' : '',
+    des.length ? des.length+' despesa(s) paga(s) nova(s): '+cpMoney(-des.reduce((s,i)=>s+i.valor,0)) : '',
+    rec.length ? rec.length+' receita(s) recebida(s) nova(s): '+cpMoney(rec.reduce((s,i)=>s+i.valor,0))+' (entram na DRE)' : '',
+    p.faltam.length ? p.faltam.length+' linha(s) sem categoria ficam de fora' : ''].filter(Boolean).join(' · ');
+  if(!p.grupos.length && !p.itens.length) return toast('Nada para conciliar');
+  confirmDialog({title:'Conciliar '+ids.length+' linha(s)', danger:false, confirmLabel:'Conciliar',
+    msg: msg+'. Data e valor vêm do extrato; o banco confere cada um antes de gravar.',
+    onConfirm: async ()=>{
+      let ok = 0, rec = [];
+      if(p.grupos.length){ const { data, error } = await sb.rpc('conc_vincular_grupos', {p_empresa:EMPRESA_IDS[state.empresa], p_grupos:p.grupos, p_auto:false});
+        if(error){ cpRpcErro(error); throw error; } ok += (data&&data.criados)||0; rec = rec.concat((data&&data.recusados)||[]); }
+      if(p.itens.length){ const { data, error } = await sb.rpc('conc_classificar', {p_empresa:EMPRESA_IDS[state.empresa], p_itens:p.itens.map(i=>({linhas:i.linhas, tipo:i.tipo, conta:i.conta, nome:i.nome, placa:i.placa||null, cooperativa:i.cooperativa||null, associado:i.associado||null}))});
+        if(error){ cpRpcErro(error); throw error; } ok += (data&&data.criados)||0; rec = rec.concat((data&&data.recusados)||[]); }
+      ids.forEach(id=>{ delete MOV_SEL[id]; delete MOV_ED[id]; });
+      toast((ok||0)+' conciliado(s)'+(rec.length?' · '+rec.length+' recusado(s): '+rec[0].motivo:''));
+      await concAtualizar(); }});
+}
+function movExportar(){
+  const L = movLinhas(), P = movPeriodo();
+  const aoa = [['Movimentação da Conta Corrente — '+EMPRESAS[state.empresa].nome],['Período '+concDataBR(P.ini)+' a '+concDataBR(P.fim)+' · emitido em '+new Date().toLocaleString('pt-BR')],
+    ['Situação','Data','Cliente ou Fornecedor','Conta Corrente','Categoria','Valor (R$)','Saldo (R$)','Tipo de Documento','Documento','Origem','Observações']];
+  L.forEach(x=>{
+    const d = parseYMD(x.data);
+    if(x.tipo==='ant') aoa.push(['', d, 'SALDO ANTERIOR', '', '', 0, x.saldo]);
+    else if(x.tipo==='saldo') aoa.push(['', d, 'SALDO', '', '', 0, x.saldo]);
+    else if(x.atr) aoa.push(['Atrasado', d, x.nome, '', x.cat, x.valor, x.saldo, '', '', x.origem, '']);
+    else { const s = x.sug, e = s && s.acao==='classificar' ? movEd(x.l, s) : null;
+      aoa.push([x.sit==='conc'?'Conciliado':'Não Conciliado', d, x.info ? x.info.nome : (e?e.nome:''), concContaNome(x.l.conta_bancaria_id),
+        x.info ? x.info.cat : (e&&e.conta?movCat(e.conta):''), x.valor, x.saldo, movTipoDoc(x.l), x.l.documento||'',
+        x.info ? x.info.origem : (x.valor>0?'Conta a Receber':'Conta a Pagar'), x.historico||'']); }
+  });
+  const ws = XLSX.utils.aoa_to_sheet(aoa, {cellDates:true}), wb = XLSX.utils.book_new();
+  ws['!cols'] = [{wch:15},{wch:11},{wch:38},{wch:26},{wch:38},{wch:13},{wch:14},{wch:12},{wch:12},{wch:15},{wch:60}];
+  XLSX.utils.book_append_sheet(wb, ws, 'financas');
+  XLSX.writeFile(wb, 'movimentacao_conta_'+P.ini+'_'+P.fim+'.xlsx');
+}
+
+/* ---------- relatório do SGA (receitas pela data de crédito no banco) ---------- */
+let SGA_IMP = null;
+const SGA_CAMPOS = [
+  ['data_credito','Data de crédito no banco *', /cr[eé]dito/i, /data.*(pag|baixa)|pagamento/i],
+  ['valor','Valor pago *', /valor.*(pago|recebido|cr[eé]dito|l[ií]quido)|vl\.?\s*pago/i, /valor/i],
+  ['associado','Associado', /associado|sacado|pagador/i, /nome|cliente/i],
+  ['placa','Placa', /placa/i, null],
+  ['cooperativa','Cooperativa', /cooperativa/i, /regional/i],
+  ['nosso_numero','Nosso número', /nosso/i, /boleto|documento/i],
+  ['vencimento','Vencimento', /venc/i, null],
+  ['descricao','Descrição', /descri|refer[eê]ncia|hist[oó]rico/i, /tipo/i]];
+function sgaImportar(){
+  if(!cpPodeOperar()) return toast('Apenas o administrador da Agibens importa o relatório');
+  SGA_IMP = null;
+  openModal('<div class="modal-head"><div class="drawer-title">Importar relatório do SGA (data de crédito)</div></div><div class="modal-body">'+
+    '<div class="field"><label>Arquivo do SGA (Excel ou CSV)</label><input type="file" accept=".xlsx,.xls,.csv" onchange="sgaLer(this)"></div>'+
+    '<div id="sgaMap" style="font-size:12.5px;color:var(--text2);line-height:1.6">Cada linha vira uma receita recebida na data de crédito (categoria 1.1.01, cooperativa pela placa — só correspondência exata). '+
+    'No período escolhido, as receitas de associados vindas do MGF, de um SGA anterior ou da conciliação são substituídas (com backup). Antes de gravar você vê o comparativo dia a dia com o extrato.</div>'+
+    '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm" id="sgaSimBtn" disabled onclick="sgaEnviar(true)">Simular</button><button class="btn sm primary" id="sgaImpBtn" disabled onclick="sgaEnviar(false)">Importar</button></div>');
+  $('modalCard').classList.add('wide');
+}
+function sgaData(v){
+  if(v==null || v==='') return null;
+  if(v instanceof Date) return isNaN(v) ? null : concIso(v);
+  if(typeof v==='number'){ const d = new Date(Math.round((v-25569)*86400000)); return concIso(new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); }
+  const s = String(v).trim(); let m;
+  if((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/))) return (m[3].length===2?'20'+m[3]:m[3])+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+  if((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return m[1]+'-'+m[2]+'-'+m[3];
+  return null;
+}
+async function sgaLer(inp){
+  const f = inp.files && inp.files[0]; if(!f) return;
+  try{
+    let wb;
+    if(/\.csv$/i.test(f.name)){   // CSV: texto cru (datas dd/mm e valores 1.234,56 ficam como estão)
+      const buf = await f.arrayBuffer(); let txt = new TextDecoder('utf-8').decode(buf);
+      if(txt.includes('\uFFFD')) txt = new TextDecoder('windows-1252').decode(buf);
+      wb = XLSX.read(txt, {type:'string', raw:true});
+    } else wb = XLSX.read(await f.arrayBuffer(), {type:'array', cellDates:true});
+    const ws = wb.Sheets[wb.SheetNames[0]], L = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null});
+    let hi = 0, best = -1;
+    for(let i=0;i<Math.min(L.length,20);i++){ const r = L[i]||[]; const sc = r.filter(c=>typeof c==='string' && c.trim()).length + (r.some(c=>/cr[eé]dito|valor|placa|associado/i.test(String(c||'')))?5:0); if(sc>best){ best = sc; hi = i; } }
+    const cab = (L[hi]||[]).map(c=>String(c==null?'':c).trim());
+    const map = {}; SGA_CAMPOS.forEach(([k,,r1,r2])=>{ let i = cab.findIndex(c=>r1.test(c)); if(i<0 && r2) i = cab.findIndex(c=>r2.test(c)); map[k] = i; });
+    SGA_IMP = {arquivo:f.name, cab, linhas:L.slice(hi+1).map((r,i)=>({r, n:hi+2+i})).filter(x=>(x.r||[]).some(c=>c!=null && c!=='')), map};
+    sgaMapaHtml();
+  }catch(e){ console.error(e); $('sgaMap').innerHTML = '<span style="color:var(--neg)">'+esc(e.message||e)+'</span>'; }
+}
+function sgaMapaHtml(){
+  const o = SGA_IMP, ops = i=>'<option value="-1">— não usar —</option>'+o.cab.map((c,j)=>'<option value="'+j+'"'+(i===j?' selected':'')+'>'+esc(c||('coluna '+(j+1)))+'</option>').join('');
+  const reg = sgaRegistros(), datas = reg.map(r=>r.data_credito).filter(Boolean).sort();
+  if(!o.ini && datas.length){ o.ini = datas[0]; o.fim = datas[datas.length-1]; }
+  $('sgaMap').innerHTML = '<div style="margin-bottom:8px"><b>'+esc(o.arquivo)+'</b> · '+o.linhas.length+' linha(s). Confira as colunas:</div>'+
+    '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px 14px">'+SGA_CAMPOS.map(([k,lbl])=>'<label style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span>'+lbl+'</span><select class="select" style="max-width:220px" onchange="SGA_IMP.map.'+k+'=Number(this.value);SGA_IMP.ini=null;sgaMapaHtml()">'+ops(o.map[k])+'</select></label>').join('')+'</div>'+
+    '<div style="margin-top:10px;display:flex;gap:12px;align-items:center">Período: <input type="date" class="select" value="'+(o.ini||'')+'" onchange="SGA_IMP.ini=this.value"> a <input type="date" class="select" value="'+(o.fim||'')+'" onchange="SGA_IMP.fim=this.value">'+
+    '<span>· '+reg.filter(r=>r.data_credito && r.valor>0).length+' com data e valor · '+cpMoney(reg.reduce((s,r)=>s+(r.valor>0?r.valor:0),0))+'</span></div><div id="sgaRes"></div>';
+  const ok = o.map.data_credito>=0 && o.map.valor>=0;
+  $('sgaSimBtn').disabled = !ok; $('sgaImpBtn').disabled = true;
+}
+function sgaRegistros(){
+  const o = SGA_IMP, m = o.map, v = (r,k)=>m[k]>=0 ? r[m[k]] : null;
+  return o.linhas.map(x=>({linha:String(x.n), data_credito:sgaData(v(x.r,'data_credito')), valor:rhNum(v(x.r,'valor')),
+    associado:v(x.r,'associado')!=null?String(v(x.r,'associado')):null, placa:v(x.r,'placa')!=null?String(v(x.r,'placa')):null,
+    cooperativa:v(x.r,'cooperativa')!=null?String(v(x.r,'cooperativa')):null, nosso_numero:v(x.r,'nosso_numero')!=null?String(v(x.r,'nosso_numero')):null,
+    vencimento:sgaData(v(x.r,'vencimento')), descricao:v(x.r,'descricao')!=null?String(v(x.r,'descricao')):null}));
+}
+async function sgaEnviar(simular){
+  const o = SGA_IMP; if(!o) return;
+  if(!o.ini || !o.fim) return toast('Informe o período');
+  const btn = $(simular?'sgaSimBtn':'sgaImpBtn'); btn.disabled = true;
+  const { data, error } = await sb.rpc('receber_importar_sga', {p_empresa:EMPRESA_IDS[state.empresa], p_arquivo:o.arquivo, p_ini:o.ini, p_fim:o.fim, p_linhas:sgaRegistros(), p_simular:simular});
+  btn.disabled = false;
+  if(error) return cpRpcErro(error);
+  if(!simular){ closeModal(); toast(data.inseridas+' receita(s) importada(s) · '+data.substituidas+' substituída(s)'); await recarregarBaseReal(state.empresa); return; }
+  const li = (k,v)=>'<div class="cp-li"><span>'+k+'</span><span>'+v+'</span></div>', s = data.substituir||{};
+  const dif = (data.por_dia||[]).filter(d=>Math.abs(d.diferenca)>0.005);
+  $('sgaRes').innerHTML = '<div style="margin-top:12px">'+li('Receitas a importar', data.linhas+' · '+cpMoney(data.valor))+li('Sem cooperativa (placa fora da base)', data.sem_cooperativa)+
+    li('Substitui no período', (s.qtd||0)+' receita(s) · '+cpMoney(s.valor||0)+' (MGF '+(s.mgf||0)+', SGA '+(s.sga||0)+', conciliação '+(s.conciliacao||0)+')')+
+    (data.outras_no_periodo ? li('Outras receitas recebidas no período (ficam como estão)', data.outras_no_periodo) : '')+
+    (data.ignoradas.length ? li('Linhas ignoradas', data.ignoradas.length+' — '+esc(data.ignoradas.slice(0,3).map(i=>'linha '+i.linha+': '+i.motivo).join('; '))) : '')+
+    '<div style="font-weight:600;margin:10px 0 4px">SGA × entradas do extrato, por dia '+(dif.length?'<span style="color:var(--neg)">('+dif.length+' dia(s) com diferença)</span>':'<span class="status-badge st-pago">todos os dias batem</span>')+'</div>'+
+    '<div class="tbl-wrap" style="max-height:220px"><table class="tbl"><thead><tr><th>Dia</th><th class="num">SGA</th><th class="num">Extrato</th><th class="num">Diferença</th></tr></thead><tbody>'+
+    (data.por_dia||[]).map(d=>'<tr><td>'+concDataBR(d.data)+'</td><td class="num">'+cpMoney(d.sga)+'</td><td class="num">'+cpMoney(d.extrato)+'</td><td class="num" style="color:'+(Math.abs(d.diferenca)>0.005?'var(--neg)':'var(--text2)')+'">'+cpMoney(d.diferenca)+'</td></tr>').join('')+
+    '</tbody></table></div></div>';
+  $('sgaImpBtn').disabled = false;
 }
 
 /* =========================== FILTROS =========================== */
@@ -7497,6 +7854,7 @@ tr.cp-sel td{background:var(--accent-soft)}
 .cp-lote-acoes{display:flex;gap:8px}
 .cp-lote-campo{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:center;margin-bottom:8px}
 .cp-lote-campo input[type=text],.cp-lote-campo select{width:100%}
+.mov-tbl th,.mov-tbl td{padding:6px 8px}.mov-tbl .select{padding:5px 8px;font-size:12.5px}
 .conc-contas{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:14px}
 .conc-conta{text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:12px 14px;cursor:pointer;font:inherit;color:var(--text);box-shadow:var(--shadow)}
 .conc-conta.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
@@ -10393,7 +10751,7 @@ const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
 const COLS_PAGAR_CTRL = 'id,origem,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
 const CP_PGTOS = {}, DEPTOS = {};
-const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem,voluntario';
+const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem,voluntario,conc_grupo,placa,associado';
 async function carregarEmpresaReal(emp){
   const EMP_ID = EMPRESA_IDS[emp];
   if(!EMP_ID) return;
@@ -10469,7 +10827,8 @@ async function carregarEmpresaReal(emp){
       desc:r.cliente, conta:r.conta_codigo, centro:'Receitas', banco:'',
       comp:compStr(venc), emissao:venc, venc, rec,
       vprev:Number(r.valor_previsto), vrec:Number(r.valor_recebido||0), status,
-      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||'', vol:r.voluntario||''};
+      coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||'', vol:r.voluntario||'',
+      uid:r.id, cg:r.conc_grupo||null, placa:r.placa||'', assoc:r.associado||''};
   });
 
   // DRE e Demonstrativo do Fluxo usam todos os títulos reais, de qualquer mês
@@ -13511,7 +13870,7 @@ function aplicarReconciliacaoMGF(){
   // Mês com despesas E receitas do relatório MGF já importadas no banco (origem 'mgf'):
   // a DRE usa o banco (já calculado em VAL) e a cópia fixa abaixo não entra nem é somada.
   const noBanco = m => PAGAR.AGIBENS.some(t=>t.origem==='mgf' && t.status!=='Cancelado' && t.pgto && t.pgto.getFullYear()===ANO && t.pgto.getMonth()===m)
-    && RECEBER.AGIBENS.some(t=>t.origem==='mgf' && t.status!=='Cancelado' && t.rec && t.rec.getFullYear()===ANO && t.rec.getMonth()===m);
+    && RECEBER.AGIBENS.some(t=>(t.origem==='mgf'||t.origem==='sga') && t.status!=='Cancelado' && t.rec && t.rec.getFullYear()===ANO && t.rec.getMonth()===m);   // relatório SGA substitui as receitas do MGF
   const usaFixo = {[AGO]:!noBanco(AGO), [SET]:!noBanco(SET), [OUT]:!noBanco(OUT), [NOV]:!noBanco(NOV)};
   if(usaFixo[AGO] && !PAGAR.AGIBENS.some(t=>t.id==='MGA-P001')) PAGAR.AGIBENS = PAGAR.AGIBENS.concat(MGF_AGO_PAGAR);
   if(usaFixo[AGO] && !RECEBER.AGIBENS.some(t=>t.id==='MGA-R001')) RECEBER.AGIBENS = RECEBER.AGIBENS.concat(MGF_AGO_RECEBER);

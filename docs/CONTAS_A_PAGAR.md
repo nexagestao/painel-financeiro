@@ -184,6 +184,54 @@ Os botões **Aceitar o dia** e **Aceitar todas as sugestões** gravam tudo de um
 
 Extratos importados em 06/12/2026: Itaú de agosto a novembro, Hinova e Asaas de agosto a outubro. Novembro de Hinova e Asaas já estava no banco. Todos fecham com o saldo final do banco.
 
+## Conciliação: Movimentação da Conta (modelo Omie)
+
+Aba padrão da Conciliação. A aba antiga ficou como "Conferência por dia".
+
+- **Layout do razão.** Começa com o SALDO ANTERIOR. Cada lançamento do extrato mostra Situação, Data, Cliente/Fornecedor, Conta, Categoria, Valor e Saldo acumulado. Cada dia fecha com uma linha SALDO, inclusive os dias sem movimento.
+  - O saldo parte da abertura do primeiro extrato importado, como no fechamento diário.
+  - Com uma conta só, a linha SALDO mostra a diferença para o saldo informado pelo banco, quando houver.
+- **Situação.**
+  - **Conciliado**: o lançamento está ligado a algo no sistema.
+  - **Não conciliado**: a linha do extrato ainda está pendente.
+  - **Atrasado**: conta a pagar do novo Contas a Pagar, ou conta a receber vencida a partir de 01/12, que ainda não apareceu no extrato. Não entra no saldo.
+- **Filtros.** Conta (todas, consideradas no fluxo ou uma), período (de/até), situação e busca. O Excel sai no formato do Omie: Situação, Data, Cliente ou Fornecedor, Conta Corrente, Categoria, Valor, Saldo, Tipo de Documento, Documento, Origem e Observações (histórico do banco).
+- **Categorizar = conciliar.** Na linha pendente, a tela sugere o nome e a categoria. Você pode trocar os dois. Ao clicar em Conciliar, um a um ou em lote ("Conciliar selecionadas"), o banco (`conc_classificar`) cria o lançamento já conciliado, sempre com a data e o valor do extrato:
+  - **Saída** vira uma despesa paga (lançamento antigo, origem `conciliacao`).
+  - **Entrada** vira uma receita recebida (`titulos_receber`, origem `conciliacao`) e **entra na DRE na hora**.
+- **Sugestões.**
+  - Vínculo com despesa já lançada (as mesmas regras do casamento automático): aparece como "Sugestão / Aceitar".
+  - Tarifa: 5.03, com o banco como fornecedor. A placa e a cooperativa saem do nome do associado, só com correspondência exata e única na base.
+  - Rendimento: 1.2.01.
+  - Boleto ou PIX de boleto da Hinova: 1.1.01 "Boletos Hinova Pay".
+  - Cobrança do Asaas: 1.1.01 com o nome do associado.
+  - PIX recebido: 1.1.01 com o nome de quem pagou.
+  - Transferência entre contas próprias: não vira despesa nem receita. Precisa do extrato da outra conta (use o botão ⋯).
+- **Agrupamento.** Tarifas, e boletos da Hinova do mesmo dia, mesma conta, mesma categoria e mesmo nome viram **um** lançamento.
+- **Sem duplicidade.**
+  - Num dia que já tem receitas de associados do relatório MGF ou SGA, a entrada é só **conferida** (vínculo "recebimento"); nenhuma receita nova é criada.
+  - Linha já tratada é recusada pelo banco.
+- **Desfazer** (`conc_desfazer_grupo`) apaga a despesa ou receita que a conciliação criou e devolve a linha para pendente. Lançamentos que já existiam só perdem o vínculo.
+- **Botão ⋯** abre o detalhe antigo: vincular a pagamento do Contas a Pagar, baixar uma despesa em aberto, transferência, estorno, sem vínculo.
+
+### Relatório do SGA (data de crédito no banco)
+
+Botão "Relatório SGA" (`receber_importar_sga`).
+
+1. **Ler o arquivo.** Aceita Excel ou CSV. A tela acha a linha de cabeçalho e sugere as colunas, que você confere:
+   - obrigatórias: data de crédito e valor pago;
+   - opcionais: associado, placa, cooperativa, nosso número, vencimento, descrição.
+2. **Simular.** Mostra o que vai ser importado e o comparativo **dia a dia: SGA × entradas do extrato**, com a diferença de cada dia.
+3. **Importar.**
+   - Cada linha vira uma receita recebida (origem `sga`, categoria 1.1.01) na data de crédito.
+   - A cooperativa vem da coluna do relatório ou, se não vier, da base de placas (só correspondência exata).
+   - No período, as receitas de associados (1.1.x) com origem MGF, SGA anterior ou conciliação são **substituídas**. O backup fica em `backup.bkp_titulos_receber_sga`.
+   - As linhas do extrato continuam conciliadas.
+   - Outras receitas não são tocadas.
+4. **DRE.** Um mês com receitas do SGA conta como "no banco": a cópia fixa antiga do MGF não volta para a DRE.
+
+Ainda falta um relatório real do SGA para confirmar os nomes das colunas.
+
 ## Separador de Boletos (Cobrança)
 
 Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramenta que separa o "Relatório de Boletos" do SGA (.xls) em um PDF ou Excel por cooperativa e voluntário. Também tem a aba **Atendimento**, que busca o boleto pela placa ou pelo nome e monta a mensagem de WhatsApp. O arquivo fica em `ferramentas/separador-boletos.html` e roda **só no navegador**: nada é gravado no banco nem enviado para fora.
