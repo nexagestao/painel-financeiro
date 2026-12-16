@@ -1010,6 +1010,7 @@ function descendantAnaliticas(code){
   return filhos(code).flatMap(f=>descendantAnaliticas(f.c));
 }
 function tituloInfoMes(t, tipo, m, regEff){
+  if(t.status==='Cancelado') return null;   // cancelado (ex.: substituído pelo relatório MGF) não entra em nenhum relatório
   const useReal = regEff==='real' || (regEff!=='prev' && m<=REAL_M);
   if(useReal){
     const dt = tipo==='pagar'?t.pgto:t.rec;
@@ -3975,7 +3976,7 @@ function detTitulo(id, tipo){
     h+=li('Placa',esc(lx.placa||'—'))+li('Cooperativa',esc(t.coop||'—'))+li('Voluntário',esc(lx.voluntario||'—'))+li('Associado',esc(lx.associado||'—'));
     h+=li('Responsável',esc(lx.responsavel||'—'))+li('Origem',lx.origem==='mgf'?'Relatório MGF (Hinova)':'Planilha / carga anterior');
     h+=li('Anexo', lx.anexo_url?'<a href="'+esc(lx.anexo_url)+'" target="_blank" rel="noopener">abrir</a>':'—')+li('Observação',esc(lx.observacao||'—'));
-    if(t.status==='Cancelado') h+='<div class="cp-sub" style="margin-top:10px">Lançamento cancelado.</div>';
+    if(t.status==='Cancelado') h+='<div class="cp-sub" style="margin-top:10px">Lançamento cancelado'+(lx.cancelamento_motivo?': '+esc(lx.cancelamento_motivo):'')+'. Não entra nos relatórios e não pode ser editado.</div>';
     else if(cpPodeOperar()) h+='<div class="cp-sub" style="margin-top:10px">Lançamento anterior ao controle de pagamentos: os dados podem ser corrigidos; datas, valores e situação não mudam.</div>';
     if(cpPodeOperar()) h+='<div class="cp-sec">Histórico</div><div id="cpHist" class="cp-vazio"><button class="btn sm ghost" onclick="cpHistorico(\''+t.uid+'\')">Ver alterações</button></div>';
   } else {
@@ -11285,7 +11286,7 @@ async function hydrateEmpresaReal(emp){
   try{ await carregarEmpresaReal(emp); }
   finally{ delete CARREGANDO[emp]; }
 }
-const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio,descricao,nota_fiscal,documento,placa,departamento_id,voluntario,associado,responsavel,anexo_url,observacao,origem,juros,multa,desconto,conc_grupo,conta_bancaria_id';
+const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio,descricao,nota_fiscal,documento,placa,departamento_id,voluntario,associado,responsavel,anexo_url,observacao,origem,juros,multa,desconto,conc_grupo,conta_bancaria_id,cancelamento_motivo';
 // Colunas do novo Contas a Pagar (títulos com controle_pagamentos = true) — lidas
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
 const COLS_PAGAR_CTRL = 'id,origem,created_by,updated_at,updated_by,documento,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
