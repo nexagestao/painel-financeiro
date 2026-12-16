@@ -130,6 +130,7 @@ No detalhe de uma despesa sem repetição aparece o botão **"Criar repetição"
   - Se o associado tiver cooperativa ou voluntário diferentes entre os veículos, a tela mostra as opções para escolher.
   - Com placa preenchida (e na base), quem manda é a placa.
   - Rateio por placa: a linha aceita placa vazia (ou `0KM`) com o associado. Linhas 0KM não podem repetir o associado.
+- **Recuperação de sinistro (receita):** na conciliação do extrato, uma entrada pode ir para 2.1.06/2.1.99 (abate o custo de Sinistro na DRE). A linha pede placa e associado: a placa da base preenche cooperativa, associado e voluntário; sem placa, use 0KM e o associado. Sem placa, a linha não é conciliada.
 - Placa repetida no arquivo com dados diferentes **não entra**: o sistema não escolhe sozinho.
 
 ## Documentos do Drive (só banco, tela ainda não feita)
@@ -306,6 +307,7 @@ Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramen
 | `20261208_22_fornecedor_dispensa_dados_veiculo.sql` | `fornecedores.dispensa_dados_veiculo`: o fornecedor marcado (HUB) dispensa placa, cooperativa, voluntário e associado mesmo em sinistro, assistência e rastreador (`pagar_salvar` e a tela). |
 | `20261208_23_pagar_rateio_placa.sql` | `pagar_salvar` aceita rateio por placa (`{placa, cooperativa, valor}` por linha): valida placas distintas, cooperativa cadastrada em cada linha e soma = valor da despesa; calcula o `pct`. |
 | `20261208_24_conta_hub.sql` | `contas_bancarias.tipo` (banco/adiantamento), conta 4.1.02 Adiantamentos à HUB, conta "HUB — Adiantamentos" e trava em `pagar_registrar_pagamento` (envio não sai da própria conta HUB). |
+| `20261216_30_conc_recuperacao_sinistro.sql` | Conciliação: entrada pode ser Recuperação de Sinistro (2.1.06/2.1.99) com placa obrigatória (0km: `0KM` + associado); `conc_classificar` preenche cooperativa, associado e voluntário pela base e grava o voluntário. |
 | `20261216_29_associado_0km.sql` | Veículo 0km: `placas.placa` aceita vazio (índice único por associado + matrícula); `placas_importar` guarda as linhas sem placa com nome e informa `zero_km`; `pagar_salvar` aceita linha `0KM` + associado no rateio por placa. |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
