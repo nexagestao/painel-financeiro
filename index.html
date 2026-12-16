@@ -2886,7 +2886,7 @@ async function imgUrlToDataURL(url){
 }
 async function exportPDF(rep){
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({unit:'pt', format:'a4'});
+  const doc = new jsPDF({unit:'pt', format:'a4', orientation:'landscape'});
   const emp = EMPRESAS[state.empresa];
   const logo = BRAND[state.empresa].logoUrl;
   let hasLogo=false;
@@ -2910,7 +2910,7 @@ async function exportPDF(rep){
     doc.autoTable({ startY:y, head:[sec.cols], body, styles:{fontSize:8,cellPadding:3,font:'helvetica'},
       headStyles:{fillColor:[14,92,110],textColor:255}, margin:{left:40,right:40} });
     y = doc.lastAutoTable.finalY + 22;
-    if(y>760){ doc.addPage(); y=40; }
+    if(y>doc.internal.pageSize.getHeight()-60){ doc.addPage(); y=40; }
   });
   doc.save(rep.filename+'.pdf');
 }
@@ -6174,7 +6174,7 @@ async function bdPDF(){
   const L = bdFiltrar(bdLinhas(emp)).sort((a,b)=>((a.venc||0)-(b.venc||0))*(f.dir==='asc'?1:-1));
   if(!L.length){ toast('Nenhum pagamento para exportar'); return; }
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({unit:'pt', format:'a4'});
+  const doc = new jsPDF({unit:'pt', format:'a4', orientation:'landscape'});
   const W = doc.internal.pageSize.getWidth(), M = 40;
   const nums = [...new Set(L.map(r=>r.numero))].sort((a,b)=>a-b);
   const contas = [...new Set(L.map(r=>r.contaNome))];
@@ -7473,7 +7473,7 @@ body.dark .rp-tbl thead th{background:#0F1720}
 .rp-tbl tfoot td{background:#F3F7F8;padding:8px 12px}
 body.dark .rp-tbl tfoot td{background:#0F1720}
 .rp-foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
-@page{size:A4;margin:12mm 11mm 14mm}
+@page{size:A4 landscape;margin:12mm 11mm 14mm}
 @media print{
   html,body{background:#fff !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   body{font-size:11px}
@@ -10258,7 +10258,7 @@ async function recSalvarNeg(nid, aid){
 }
 async function recPdf(id){
   const a = REC.apu.find(x=>x.id===id), n = REC.negs.find(x=>x.id===a.negociacao_id), emp = state.empresa;
-  const { jsPDF } = window.jspdf; const doc = new jsPDF({unit:'pt', format:'a4'}); const W = doc.internal.pageSize.getWidth(), M = 44;
+  const { jsPDF } = window.jspdf; const doc = new jsPDF({unit:'pt', format:'a4', orientation:'landscape'}); const W = doc.internal.pageSize.getWidth(), M = 44;
   const pet = [11,38,51], tq = [21,158,159], cinza = [91,110,123];
   doc.setFillColor(...pet); doc.rect(0,0,W,96,'F');
   doc.setFillColor(...tq); doc.rect(0,96,W,3,'F');
