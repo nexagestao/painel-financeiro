@@ -37,6 +37,15 @@ section.step{background:var(--surface);border:1px solid var(--line);border-radiu
 .drop span{color:var(--muted);font-size:13px}
 .drop:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
 .status{display:flex;gap:10px;flex-wrap:wrap}
+.status:empty{display:none}
+section.step-up{padding:12px 16px;gap:10px}
+.up-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.drop.up{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;text-align:left;border-style:solid;font-weight:600;font-size:13.5px;color:var(--accent);background:var(--accent-soft);border-color:transparent}
+.drop.up svg{width:16px;height:16px}
+details.cfg{border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 14px}
+details.cfg[open]{padding-bottom:14px}
+details.cfg summary{font-weight:600;font-size:13px}
+.sub-h{margin:14px 0 6px;font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.05em}
 .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;background:var(--sunk);color:var(--fg)}
 .pill.ok{background:var(--ok-soft);color:var(--ok)}
 .pill.warn{background:var(--warn-soft);color:var(--warn)}
@@ -128,11 +137,10 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
     <button type="button" role="tab" data-tab="at" aria-selected="false" aria-checked="false">Atendimento</button>
   </div>
 
-  <section class="step" aria-labelledby="s1">
-    <div class="step-h"><span class="n">ETAPA 1</span><h2 id="s1">Relatório do SGA</h2><span class="aside">Relatório de Boletos → exportar Excel</span></div>
-    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Escolher arquivo do SGA">
-      <strong>Arraste o arquivo .xls aqui ou clique para escolher</strong>
-      <span>Pode soltar mais de um, por exemplo o de vencidos e o de a vencer. O arquivo é lido só no seu navegador; nada é enviado para fora.</span>
+  <section class="step step-up" aria-label="Relatório do SGA">
+    <div class="up-row">
+      <div class="drop up" id="drop" tabindex="0" role="button" aria-label="Subir relatório do SGA"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16"/></svg>Subir relatório do SGA (.xls)</div>
+      <span class="note" style="margin:0">Relatório de Boletos → exportar Excel. Pode subir mais de um (vencidos e a vencer) ou arrastar o arquivo para cá.</span>
     </div>
     <input type="file" id="file" accept=".xls,.html,.htm" multiple hidden>
     <div class="status" id="status"></div>
@@ -140,7 +148,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 
   <div id="sepView" style="display:contents">
   <section class="step" aria-labelledby="s2">
-    <div class="step-h"><span class="n">ETAPA 2</span><h2 id="s2">Ajustes</h2><span class="aside">Ficam salvos neste navegador</span></div>
+    <div class="step-h"><span class="n">ETAPA 1</span><h2 id="s2">Opções</h2></div>
     <div class="row">
       <label class="inline" for="posDate">Data do relatório
         <input type="text" id="posDate" placeholder="dd/mm/aaaa" style="width:120px"></label>
@@ -158,41 +166,41 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
         <span class="note" id="modeNote"></span>
       </div>
     </div>
-    <details open>
-      <summary>Cooperativas</summary>
+    <details class="cfg" id="cfgBox">
+      <summary>Configurar cooperativas e voluntários (nomes, separação e % de ganhos)</summary>
+      <p class="note" style="margin-top:8px">Fica salvo neste navegador. “% ganhos” coloca no topo do PDF o quadro “Se você receber esses valores, os seus ganhos serão de R$ …”; deixe 0 para não mostrar. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></p>
+      <h4 class="sub-h">Cooperativas</h4>
       <div class="tablebox"><table>
         <thead><tr><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th></tr></thead>
         <tbody id="coopRows"></tbody>
       </table></div>
-    </details>
-    <details open id="volBox">
-      <summary>Voluntários das cooperativas separadas</summary>
+      <div id="volBox">
+      <h4 class="sub-h">Voluntários das cooperativas separadas</h4>
       <div class="tablebox"><table>
         <thead><tr><th>Voluntário</th><th>Cooperativa</th><th>Nome no arquivo</th><th class="num">% ganhos</th></tr></thead>
         <tbody id="volRows"></tbody>
       </table></div>
+      </div>
     </details>
-    <p class="note">“% ganhos” coloca no topo do PDF o quadro verde “Se você receber esses valores, os seus ganhos serão de R$ …”. Deixe 0 para não mostrar. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></p>
   </section>
 
   <section class="step" aria-labelledby="s3">
-    <div class="step-h"><span class="n">ETAPA 3</span><h2 id="s3">Arquivos gerados</h2><span class="aside" id="outAside"></span></div>
-    <div id="out"><div class="empty">Nenhum arquivo ainda.<ol><li>Carregue o .xls do SGA na etapa 1.</li><li>Confira os ajustes.</li><li>Baixe tudo em um .zip ou cada PDF separado.</li></ol></div></div>
+    <div class="step-h"><span class="n">ETAPA 2</span><h2 id="s3">Baixar</h2><span class="aside" id="outAside"></span></div>
     <div class="row">
-      <strong>Formato</strong>
       <div class="seg" role="radiogroup" aria-label="Formato dos arquivos" id="fmtSeg">
         <button type="button" role="radio" data-fmt="pdf" aria-checked="true">PDF</button>
         <button type="button" role="radio" data-fmt="xlsx" aria-checked="false">Excel</button>
         <button type="button" role="radio" data-fmt="both" aria-checked="false">PDF e Excel</button>
       </div>
+      <label class="inline" for="incBol"><input type="checkbox" id="incBol"> Com os boletos em PDF</label>
+      <label class="inline" for="bolDias">dos vencidos há até <input type="number" id="bolDias" min="0" max="60" value="5"> dias</label>
     </div>
     <div class="row">
       <button class="btn primary" id="zipBtn" type="button" disabled>Baixar tudo (.zip)</button>
       <button class="btn" id="bookBtn" type="button" disabled>Excel único, uma aba por consultor</button>
-      <label class="inline" for="incBol"><input type="checkbox" id="incBol"> Incluir os boletos em PDF</label>
-      <label class="inline" for="bolDias">dos vencidos há até <input type="number" id="bolDias" min="0" max="60" value="5"> dias</label>
       <span class="msg" id="dlMsg" role="status"></span>
     </div>
+    <div id="out"><div class="empty">Suba o relatório do SGA para ver os arquivos de cada consultor.</div></div>
   </section>
   </div>
 
@@ -722,7 +730,14 @@ function renderDates() {
   const m = new Map();
   data.rows.filter(r => r.sit === "ABERTO").forEach(r => { const x = m.get(r.vo) || {q: 0, v: 0}; x.q++; x.v += r.v; m.set(r.vo, x); });
   const ds = [...m.keys()].sort((a, b) => parseDate(b) - parseDate(a));
-  el.innerHTML = ds.map(d => `<button type="button" class="chip" data-d="${esc(d)}" aria-pressed="${sepDates.has(d)}"><b>${esc(d)}</b><small>${m.get(d).q} boletos · ${brl(m.get(d).v)}</small></button>`).join("");
+  // mostra só as datas recentes (até 15 dias atrás e as futuras); as antigas ficam atrás de um botão
+  const ref = parseDate(document.getElementById("posDate").value) || new Date(new Date().toDateString());
+  const recente = d => (ref - parseDate(d)) / 86400000 <= 15;
+  const vis = ds.filter(d => renderDates._todas || recente(d) || sepDates.has(d)), escondidas = ds.length - vis.length;
+  const chip = d => `<button type="button" class="chip" data-d="${esc(d)}" aria-pressed="${sepDates.has(d)}"><b>${esc(d)}</b><small>${m.get(d).q} boleto${m.get(d).q > 1 ? "s" : ""} · ${brl(m.get(d).v)}</small></button>`;
+  el.innerHTML = vis.map(chip).join("") +
+    (escondidas ? `<button type="button" class="btn" data-todas="1">Ver datas mais antigas (${escondidas})</button>` :
+     renderDates._todas && ds.some(d => !recente(d)) ? `<button type="button" class="btn" data-todas="0">Mostrar só as recentes</button>` : "");
 }
 function presentCoops() {
   if (!data) return Object.keys(cfg.coops).filter(k => k in DEFAULTS.coops);
@@ -762,12 +777,28 @@ function renderCfg() {
 /* ---------- envio do relatório pelo WhatsApp Web ---------- */
 const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm.01 18.15h-.01a8.23 8.23 0 0 1-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.18 8.18 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.23 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.16.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.01-.38.11-.51.11-.11.25-.29.37-.43.13-.15.17-.25.25-.42.08-.16.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.41-.42-.56-.43h-.48c-.17 0-.43.06-.66.31-.23.25-.86.85-.86 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.52.59.19 1.13.16 1.56.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.29z"/></svg>';
 function waCfgOf(g) { return g.vol ? cfg.vols[g.vol] : cfg.coops[g.coop]; }
-function waMsg(g) {
-  const nome = (g.nome || "").replace(/\s*\(GERAL\)\s*/i, "").trim();
-  const kind = g.set.venc ? g.set.kind.toLowerCase() : "boletos em aberto";
-  let t = `Olá, ${nome}! Segue o relatório de ${kind} da sua carteira (posição do SGA de ${data.pos || data.posDate || ""}): ${g.rows.length} boleto${g.rows.length > 1 ? "s" : ""}, somando ${brl(g.total)}.`;
-  if (g.pct > 0) t += ` Se você receber esses valores, os seus ganhos serão de ${brl(g.total * g.pct / 100)}.`;
-  return t + " O PDF vai em anexo.";
+/* mensagem padrão enviada junto com os relatórios do consultor */
+function waGrupos(g) { const c = waCfgOf(g); return groups.filter(x => waCfgOf(x) === c); }
+function waMsg(gs) {
+  const ddmm = d => d.slice(0, 5);
+  const hoje = today0();
+  // datas de vencimento destacadas que aparecem nos arquivos deste consultor
+  const datas = [...new Set(gs.flatMap(g => g.set.venc ? [g.set.kind.replace("Vencimento ", "")]
+                                         : (g.set.sections || []).filter(d => g.rows.some(r => r.vo === d))))]
+                 .sort((a, b) => parseDate(a) - parseDate(b));
+  const temGeral = gs.some(g => !g.set.venc && g.rows.some(r => !(g.set.sections || []).includes(r.vo)));
+  const prazo = d => { const lim = parseDate(d); lim.setDate(lim.getDate() + DIAS_PRAZO);
+    return lim.getTime() === hoje.getTime() ? `HOJE, ${fmtD(lim).slice(0, 5)}` : fmtD(lim).slice(0, 5); };
+  const partes = ["Olá!"];
+  if (datas.length === 1)
+    partes.push(`Segue o relatório de inadimplência com vencimento em ${ddmm(datas[0])}. Os associados com essa data de vencimento poderão realizar o pagamento até ${prazo(datas[0])}, sem necessidade de revistoria.`);
+  else if (datas.length > 1)
+    partes.push(`Segue o relatório de inadimplência com vencimento em ${datas.map(ddmm).join(", ").replace(/, ([^,]*)$/, " e $1")}. Os associados com essas datas de vencimento poderão realizar o pagamento sem necessidade de revistoria até: ${datas.map(d => `${ddmm(d)} → ${prazo(d)}`).join("; ")}.`);
+  if (temGeral)
+    partes.push(`${datas.length ? "Encaminho também" : "Segue"} o relatório de inadimplência geral, que contempla os associados que já precisam passar por revistoria para atualização do boleto e reativação da placa.`);
+  partes.push("Caso algum associado solicite a reativação da placa, me encaminhem por aqui para que eu possa enviar o link de revistoria.");
+  partes.push("Qualquer dúvida, estou à disposição!");
+  return partes.join("\n\n");
 }
 function renderOut() {
   groups = buildGroups();
@@ -783,12 +814,13 @@ function renderOut() {
       <td class="num">${g.rows.length}</td><td class="num">${brl(g.total)}</td>
       <td class="num">${g.pct > 0 ? `<span class="gain">${brl(g.total * g.pct / 100)}</span><span class="sub">${String(g.pct).replace(".", ",")}%</span>` : "—"}</td>
       <td class="num"><div class="wa-cell"><input type="text" class="wa-in" data-wa-in="${i}" value="${esc(waCfgOf(g).wa || "")}" placeholder="(31) 99999-9999" aria-label="WhatsApp de ${esc(g.nome)}">
-        <button class="btn btn-wa${waNumber(waCfgOf(g).wa || "") ? "" : " off"}" type="button" data-wa="${i}" title="Baixar o PDF e abrir o WhatsApp Web de ${esc(g.nome)}">${WA_ICON}<span>Enviar</span></button></div></td>
+        <button class="btn btn-wa${waNumber(waCfgOf(g).wa || "") ? "" : " off"}" type="button" data-wa="${i}" title="Baixar os relatórios de ${esc(g.nome)} e abrir o WhatsApp Web com a mensagem padrão">${WA_ICON}<span>Enviar</span></button></div></td>
       <td class="num" style="white-space:nowrap"><button class="btn" type="button" data-pdf="${i}">PDF</button> <button class="btn" type="button" data-xls="${i}">Excel</button></td></tr>`).join("")}</tbody></table></div>
     <p class="note" id="bolNote" hidden>Com “Incluir os boletos em PDF”, o zip vem com uma pasta por voluntário e a lista dos boletos. Extraia o zip em Downloads e dê dois cliques no atalho “BAIXAR BOLETOS” da sua Área de Trabalho (ou no que vem dentro da pasta, quando o Windows extrair): cada boleto vai para a pasta do voluntário, ao lado do relatório. Só entram os boletos que ainda podem ser pagos (vencidos há até o número de dias escolhido).</p>
     <p class="note">Arquivos “GERAL” repetem os boletos dos voluntários daquela cooperativa. Boletos com veículos de cooperativas diferentes entram no arquivo de cada uma.</p>`;
   zipBtn.disabled = false; document.getElementById("bookBtn").disabled = false;
   document.getElementById("incBol").disabled = !data.hasLink;
+  if (SB && data.hasLink && !renderOut._bolInit) { document.getElementById("incBol").checked = true; renderOut._bolInit = true; }
   if (!data.hasLink) document.getElementById("incBol").checked = false;
   document.getElementById("bolNote").hidden = !document.getElementById("incBol").checked;
 }
@@ -850,7 +882,7 @@ function renderAt() {
           <div class="info"><span class="st ${st.k}">${esc(st.label)}</span>
             <span><span class="val">${brl(r.v)}</span> · placa ${esc(r.placas.join(" / ") || "—")} · venc. ${fmtD(st.venc)}</span></div>
           <div class="acts">
-            ${st.k !== "re" && r.link ? `<a class="btn" href="${esc(r.link)}" target="_blank" rel="noopener">Baixar PDF</a>` : ""}
+            ${st.k !== "re" && r.link ? (SB ? `<button class="btn" type="button" data-act="bol">Baixar PDF</button>` : `<a class="btn" href="${esc(r.link)}" target="_blank" rel="noopener">Baixar PDF</a>`) : ""}
             <button class="btn" type="button" data-act="copy">Copiar mensagem</button>
             <a class="btn primary" data-act="wa" href="#" target="_blank" rel="noopener" style="padding:6px 12px;font-size:13px">Abrir no WhatsApp</a>
           </div>
@@ -915,6 +947,8 @@ async function load(files) {
   } catch (err) { data = null; st.innerHTML = `<span class="pill bad">${esc(err.message)}</span>`; }
 }
 document.getElementById("dates").addEventListener("click", e => {
+  const t = e.target.closest("[data-todas]");
+  if (t) { renderDates._todas = t.dataset.todas === "1"; renderDates(); return; }
   const b = e.target.closest(".chip"); if (!b) return;
   const d = b.dataset.d; sepDates.has(d) ? sepDates.delete(d) : sepDates.add(d);
   b.setAttribute("aria-pressed", sepDates.has(d)); renderOut();
@@ -940,6 +974,14 @@ document.getElementById("atOut").addEventListener("input", e => {
   updWa(el);
 });
 document.getElementById("atOut").addEventListener("click", async e => {
+  const bb = e.target.closest('[data-act="bol"]');
+  if (bb) {
+    const r = atRows[+bb.closest(".bol").dataset.i]; const t0 = bb.textContent; bb.disabled = true; bb.textContent = "Baixando…";
+    const res = await boletoPdf(r.link); bb.disabled = false; bb.textContent = t0;
+    if (res.blob) await saveFile(safeName(`BOLETO - ${r.nome} - venc ${(r.vd || r.vo).replace(/\//g, "-")}${r.placas[0] ? " - " + r.placas[0] : ""}`) + ".pdf", res.blob);
+    else { bb.textContent = res.status === "expirado" || res.status === "nao_pdf" ? "Não emitido pela Hinova" : "Erro ao baixar"; setTimeout(() => { bb.textContent = t0; }, 2500); }
+    return;
+  }
   const c = e.target.closest('[data-act="cp"]');
   if (c) { const t0 = c.textContent; try { await navigator.clipboard.writeText(c.dataset.v); c.textContent = "Copiado!"; } catch (err) { c.textContent = c.dataset.v; } setTimeout(() => { c.textContent = t0; }, 1800); return; }
   const b = e.target.closest('[data-act="copy"]'); if (!b) return;
@@ -982,10 +1024,12 @@ document.getElementById("out").addEventListener("click", async e => {
     const num = waNumber(waCfgOf(g).wa || "");
     const msg = document.getElementById("dlMsg");
     if (!num) { msg.className = "msg bad"; msg.textContent = `Digite o WhatsApp de ${g.nome} na linha do arquivo para enviar.`; if (inp) inp.focus(); return; }
-    const blob = makePdf(g);
-    window.open(`https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(g))}`, "nexa-whatsapp");
-    await saveFile(g.file, blob);
-    msg.className = "msg ok"; msg.textContent = `PDF baixado e WhatsApp Web aberto na conversa de ${g.nome}. Arraste o arquivo “${g.file}” para a conversa e envie.`;
+    const gs = waGrupos(g);                                   // inadimplência geral + vencimento do dia deste consultor
+    const blobs = gs.map(x => [x.file, makePdf(x)]);
+    window.open(`https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(gs))}`, "nexa-whatsapp");
+    for (const [nm, bl] of blobs) { await saveFile(nm, bl); await new Promise(r => setTimeout(r, 400)); }
+    msg.className = "msg ok";
+    msg.textContent = `${blobs.length > 1 ? blobs.length + " PDFs baixados" : "PDF baixado"} e WhatsApp Web aberto na conversa de ${g.nome}. Arraste ${blobs.length > 1 ? "os arquivos" : "o arquivo"} para a conversa e envie: ${blobs.map(x => "“" + x[0] + "”").join(" e ")}.`;
     return;
   }
   const b = e.target.closest("[data-pdf],[data-xls]"); if (!b) return;
@@ -1026,13 +1070,27 @@ document.getElementById("zipBtn").addEventListener("click", async () => {
         }
       }
     }
-    if (useFolders && list.length) {
+    let bolOk = 0, bolFalha = [];
+    if (useFolders && list.length && SB) {
+      const urls = [...new Set(list.map(x => x.split("|")[1]))];
+      const got = await baixarBoletos(urls, (n, t) => { btn.textContent = `Baixando boletos ${n}/${t}…`; });
+      btn.textContent = "Gerando…";
+      for (const x of list) {
+        const [path, url] = x.split("|"); const r = got.get(url);
+        if (r && r.blob) { zip.file(path.replace(/\\/g, "/"), r.blob); bolOk++; }
+        else bolFalha.push(path.split("\\").pop().replace(/\.pdf$/, "") + " — " + ((r && r.erro) || "falha"));
+      }
+      if (bolFalha.length) zip.file("boletos_nao_emitidos.txt", bolFalha.join("\r\n") + "\r\n");
+    } else if (useFolders && list.length) {
       zip.file("boletos.txt", list.join("\r\n") + "\r\n");
       zip.file("BAIXAR BOLETOS.bat", BAT_TXT);
     }
     const blob = await zip.generateAsync({type: "blob"});
     await saveFile(`${safeName(EMP.up)} - Boletos em aberto ${dLabelNow()}.zip`, blob);
-    if (withBol) {
+    if (withBol && SB && list.length) {
+      msg.className = bolFalha.length && !bolOk ? "msg bad" : "msg ok";
+      msg.textContent = `Zip pronto: ${bolOk} boletos em PDF já estão na pasta de cada voluntário.` + (bolFalha.length ? ` ${bolFalha.length} a Hinova não emitiu (prazo expirado ou erro) e estão listados em “boletos_nao_emitidos.txt”.` : "");
+    } else if (withBol) {
       msg.className = "msg";
       msg.textContent = list.length
         ? `Zip pronto, com ${list.length} boletos para baixar (vencidos há até ${dias} dias). Extraia o zip em Downloads e dê dois cliques no atalho “BAIXAR BOLETOS ${EMP.up}” da Área de Trabalho. (Se o Windows tiver extraído o “BAIXAR BOLETOS” de dentro da pasta, ele também serve.)`
@@ -1041,6 +1099,22 @@ document.getElementById("zipBtn").addEventListener("click", async () => {
   } finally { btn.disabled = false; btn.textContent = "Baixar tudo (.zip)"; }
 });
 const BAT_TXT = "@echo off\r\nsetlocal EnableExtensions\r\ntitle Baixar boletos\r\nset \"ALVO=\"\r\nif exist \"%~dp0boletos.txt\" set \"ALVO=%~dp0\"\r\nif not defined ALVO for /f \"delims=\" %%d in ('dir /b /ad /o-d \"%USERPROFILE%\\Downloads\\* - Boletos em aberto*\" 2^>nul') do if not defined ALVO if exist \"%USERPROFILE%\\Downloads\\%%d\\boletos.txt\" set \"ALVO=%USERPROFILE%\\Downloads\\%%d\\\"\r\nif not defined ALVO (\r\n  echo Nao encontrei a pasta extraida do Separador na pasta Downloads.\r\n  echo Extraia o zip \"... - Boletos em aberto ...\" em Downloads e rode de novo.\r\n  echo.\r\n  pause\r\n  exit /b\r\n)\r\ncd /d \"%ALVO%\"\r\necho Pasta: %ALVO%\r\necho.\r\nset /a OK=0, EXP=0, ERR=0, N=0\r\nif exist boletos_nao_emitidos.txt del boletos_nao_emitidos.txt\r\nfor /f \"usebackq tokens=1,2 delims=|\" %%a in (\"boletos.txt\") do call :baixa \"%%a\" \"%%b\"\r\necho.\r\necho Pronto! %OK% boletos na pasta de cada voluntario.\r\nif %EXP% gtr 0 echo %EXP% boletos o site nao emitiu (prazo expirado). Veja boletos_nao_emitidos.txt\r\nif %ERR% gtr 0 echo %ERR% boletos falharam por erro de internet. Rode de novo para tentar so esses.\r\necho.\r\npause\r\nexit /b\r\n\r\n:baixa\r\nset /a N+=1\r\necho [%N%] %~n1\r\nif exist \"%~1\" findstr /b /c:\"%%PDF\" \"%~1\" >nul && (set /a OK+=1 & exit /b)\r\ncurl -sSL --fail --retry 2 --create-dirs -o \"%~1\" \"%~2\"\r\nif errorlevel 1 (set /a ERR+=1 & if exist \"%~1\" del \"%~1\" & exit /b)\r\nfindstr /b /c:\"%%PDF\" \"%~1\" >nul\r\nif errorlevel 1 (del \"%~1\" & set /a EXP+=1 & >>boletos_nao_emitidos.txt echo %~n1) else (set /a OK+=1)\r\nexit /b\r\n";
+/* ---------- boletos em PDF pelo servidor do Nexa (função boleto-pdf no Supabase) ---------- */
+const SB = (() => { try { return window.parent !== window && window.parent.sb && window.parent.sb.functions ? window.parent.sb : null; } catch (e) { return null; } })();
+async function boletoPdf(url) {
+  try {
+    const { data: b, error } = await SB.functions.invoke("boleto-pdf", { body: { url } });
+    if (error) { let d = null; try { d = await error.context.json(); } catch (e) {} return { erro: (d && d.erro) || "falha ao buscar", status: (d && d.status) || "erro" }; }
+    if (b && typeof b.size === "number" && typeof b.slice === "function" && b.size > 500) return { blob: b };  // o Blob vem do painel (outra janela): instanceof não serve
+    return { erro: "A Hinova não devolveu um PDF", status: "nao_pdf" };
+  } catch (e) { return { erro: String(e.message || e), status: "erro" }; }
+}
+async function baixarBoletos(urls, onProgress) {
+  const res = new Map(); let i = 0, done = 0;
+  async function worker() { while (i < urls.length) { const u = urls[i++]; res.set(u, await boletoPdf(u)); onProgress(++done, urls.length); } }
+  await Promise.all(Array.from({length: Math.min(5, urls.length)}, worker));
+  return res;
+}
 async function fetchBoletos(list, onProgress) {
   const links = [...new Set(list.flatMap(g => g.rows.map(r => r.link)).filter(Boolean))];
   const files = new Map(); let ok = 0, fail = 0, done = 0, i = 0, blocked = false;
