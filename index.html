@@ -4373,20 +4373,25 @@ function titStatus(t, pagar){
   return (pagar && t.status==='Parcialmente pago') ? 'Parcial' : 'Em aberto';
 }
 function renderTitulos(tipo){
-  if((tipo==='pagar'?state.pagarModo:state.receberModo)==='analise') return renderAnalise(tipo);
+  // Contas a Receber mostra só o que vai entrar: sem Análise (que é sobre o já recebido).
+  if(tipo!=='pagar' && state.receberModo==='analise') state.receberModo='lista';
+  if(tipo==='pagar' && state.pagarModo==='analise') return renderAnalise(tipo);
   const pagar = tipo==='pagar';
   const corte = new Date(ANO, REAL_M, 1), hoje = rpDia(hojeReal());
   // Contas a Pagar: com filtro de vencimento (de/até) preenchido, as datas mandam (permite ver 2027);
   // sem ele, vale o período do topo. Despesa do novo controle vencida e não paga aparece sempre.
   const porData = !!(state.titDataIni||state.titDataFim);
   const fonte = pagar ? (PAGAR[state.empresa]||[]).filter(t=>porData || tituloNoPeriodo(t) ||
-      (t.ctrl && t.venc && t.venc<hoje && t.status!=='Pago' && t.status!=='Cancelado')) : receberSel();
+      (t.ctrl && t.venc && t.venc<hoje && t.status!=='Pago' && t.status!=='Cancelado'))
+    // Contas a Receber: só o que ainda vai entrar (não recebido, não cancelado, do mês corrente em diante).
+    // Sem filtro de datas, mostra todas as previsões futuras, inclusive as do ano seguinte.
+    : (RECEBER[state.empresa]||[]).filter(t=>t.status!=='Recebido' && t.status!=='Cancelado' && t.venc && t.venc>=corte);
   const base = cpFiltrar(titulosDataFiltro(fonte), pagar)
     .filter(t=>t.status!=='Cancelado')
     .filter(t=>(pagar?t.status==='Pago':t.status==='Recebido') || (t.venc && t.venc>=corte))
     .map(t=>Object.assign(Object.create(Object.getPrototypeOf(t)), t, {_st:titStatus(t,pagar)}));
   const modo = pagar?state.pagarModo:state.receberModo;
-  const fil = state.titFiltro || 'aberto';
+  const fil = pagar ? (state.titFiltro || 'aberto') : 'aberto';
   const busca = (state.titBusca||'').trim().toLowerCase();
   const aberto = base.filter(t=>t._st==='Em aberto'||t._st==='Vencido'||t._st==='Parcial');
   const vencidos = base.filter(t=>t._st==='Vencido');
@@ -4403,14 +4408,23 @@ function renderTitulos(tipo){
 
   let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn" onclick="cpMgfAbrir()" title="Carregar os pagamentos reais de meses anteriores a 01/12/2026 (relatório MGF da Hinova)">'+icon('upload',14)+' Importar relatório MGF</button>'+'<button class="btn" onclick="cpCadastros()">'+icon('users',14)+' Cooperativas, voluntários e placas</button><button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
   if(pagar) h+=cpAlertasHtml(base);
-  h+='<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">';
-  h+=kpi(pagar?'A pagar':'A receber', money(soma(aberto),true), null, aberto.length+' título(s) em aberto');
-  h+=kpi('Vencido', money(soma(vencidos),true), null, vencidos.length?vencidos.length+' título(s) em atraso':'nada em atraso', vencidos.length?'neg':'');
-  h+=kpi('Próximos 7 dias', money(soma(prox7),true), null, prox7.length+' vencimento(s) até '+fdate(fim7));
-  h+=kpi((pagar?'Pago':'Recebido')+' em '+MESES_LONG[hoje.getMonth()], money(somaLiq(liqMes),true), null, liqMes.length+' baixa(s)', '');
-  h+='</div>';
+  if(pagar){
+    h+='<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">';
+    h+=kpi('A pagar', money(soma(aberto),true), null, aberto.length+' título(s) em aberto');
+    h+=kpi('Vencido', money(soma(vencidos),true), null, vencidos.length?vencidos.length+' título(s) em atraso':'nada em atraso', vencidos.length?'neg':'');
+    h+=kpi('Próximos 7 dias', money(soma(prox7),true), null, prox7.length+' vencimento(s) até '+fdate(fim7));
+    h+=kpi('Pago em '+MESES_LONG[hoje.getMonth()], money(somaLiq(liqMes),true), null, liqMes.length+' baixa(s)', '');
+    h+='</div>';
+  } else {
+    const esteMes = aberto.filter(t=>t.venc.getMonth()===hoje.getMonth() && t.venc.getFullYear()===hoje.getFullYear());
+    h+='<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">';
+    h+=kpi('Total a entrar', money(soma(aberto),true), null, aberto.length+' previsão(ões)'+(vencidos.length?' · '+vencidos.length+' com data já passada':''));
+    h+=kpi('Próximos 7 dias', money(soma(prox7),true), null, prox7.length+' entrada(s) até '+fdate(fim7));
+    h+=kpi('Este mês', money(soma(esteMes),true), null, esteMes.length+' entrada(s) em '+MESES_LONG[hoje.getMonth()]);
+    h+='</div>';
+  }
 
-  if(!pagar){
+  if(false){
     const buckets=agingBuckets();
     const cores=['var(--c-in)','#3F9AA3','#7DBFC4','#E8B4B4','#E39A9A','#D27878','#B85C5C'];
     const vals=buckets.map(b=>soma(aberto.filter(b[1])));
@@ -4424,10 +4438,10 @@ function renderTitulos(tipo){
     }
   }
 
-  const modos=[['lista','Lista'],['analise','Análise'],['calendario','Calendário'],['parte',pagar?'Por fornecedor':'Por cliente'],['cat','Por categoria']];
+  const modos=[['lista','Lista']].concat(pagar?[['analise','Análise']]:[]).concat([['calendario','Calendário'],['parte',pagar?'Por fornecedor':'Por cliente'],['cat','Por categoria']]);
   const filtros=[['aberto','Em aberto',aberto.length],['vencido','Vencidos',vencidos.length],['liq',pagar?'Pagos':'Recebidos',liq.length],['todos','Todos',base.length]];
   h+='<div class="tit-bar">';
-  h+='<div class="seg">'+filtros.map(f=>'<button class="'+(fil===f[0]?'on':'')+'" onclick="state.titFiltro=\''+f[0]+'\';render()">'+f[1]+' <span class="tit-n">'+f[2]+'</span></button>').join('')+'</div>';
+  if(pagar) h+='<div class="seg">'+filtros.map(f=>'<button class="'+(fil===f[0]?'on':'')+'" onclick="state.titFiltro=\''+f[0]+'\';render()">'+f[1]+' <span class="tit-n">'+f[2]+'</span></button>').join('')+'</div>';
   h+='<input class="tit-busca" type="text" placeholder="Buscar '+(pagar?'fornecedor':'cliente')+' ou categoria…" value="'+esc(state.titBusca||'')+'" oninput="state.titBusca=this.value;clearTimeout(window._tb);window._tb=setTimeout(()=>{render();const i=document.querySelector(\'.tit-busca\');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)">';
   h+='<div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+
     '<div class="seg">'+modos.map(mo=>'<button class="'+(modo===mo[0]?'on':'')+'" onclick="state.'+(pagar?'pagarModo':'receberModo')+'=\''+mo[0]+'\';render()">'+mo[1]+'</button>').join('')+'</div>'+
@@ -4457,19 +4471,19 @@ function renderTitulos(tipo){
     const th = (k, lbl, cls)=>{ const on = O && O.k===k; return '<th class="th-ord'+(cls?' '+cls:'')+(on?' on':'')+'" title="Ordenar" onclick="titOrdenar(\''+k+'\')">'+lbl+
       '<span class="th-seta">'+(on?(O.d>0?'▲':'▼'):'↕')+'</span></th>'; };
     h+='<div class="tit-ordinfo">'+(O?'Ordenado por <b>'+({data:fil==='liq'?'data do pagamento':'vencimento',forn:pagar?'fornecedor':'cliente',doc:'documento',cat:'categoria',centro:'centro',valor:'valor',st:'status'}[O.k])+'</b> ('+(O.d>0?(O.k==='data'?'mais antigo primeiro':'crescente'):(O.k==='data'?'mais recente primeiro':'decrescente'))+') · <a href="#" onclick="state.titOrd=null;render();return false">voltar ao padrão</a>':'Clique no título de uma coluna para ordenar.')+'</div>';
-    h+='<div class="card"><div class="tbl-wrap tit-wrap"><table class="tbl tit-tbl"><thead><tr>'+(sel?'<th class="cp-selcol"><input type="checkbox" title="Selecionar as visíveis" '+(todosVis?'checked ':'')+'onclick="cpSelVisiveis(this.checked)"></th>':'')+th('data', fil==='liq'?(pagar?'Pagamento':'Recebimento'):'Vencimento')+th('forn', pagar?'Fornecedor':'Cliente')+(temDoc?th('doc','Documento'):'')+th('cat','Categoria')+(temCentro?th('centro','Centro'):'')+th('valor','Valor','num')+th('st','Status')+'</tr></thead><tbody>';
+    h+='<div class="card"><div class="tbl-wrap tit-wrap"><table class="tbl tit-tbl"><thead><tr>'+(sel?'<th class="cp-selcol"><input type="checkbox" title="Selecionar as visíveis" '+(todosVis?'checked ':'')+'onclick="cpSelVisiveis(this.checked)"></th>':'')+th('data', fil==='liq'?(pagar?'Pagamento':'Recebimento'):'Vencimento')+th('forn', pagar?'Fornecedor':'Cliente')+(temDoc?th('doc','Documento'):'')+th('cat','Categoria')+(temCentro?th('centro','Centro'):'')+th('valor','Valor','num')+(pagar?th('st','Status'):'')+'</tr></thead><tbody>';
     if(!ord.length) h+='<tr><td colspan="'+(7+(sel?1:0))+'"><div class="empty" style="padding:26px"><div class="t1">Nada por aqui</div><div class="t2">Nenhum título com esse filtro.</div></div></td></tr>';
     let grupoAnt = null;
     ord.slice(0,LIM).forEach(t=>{
       if(agrupa && t.venc){
-        const g = t.venc<hoje?'Vencidos':rpMesmoDia(t.venc,hoje)?'Hoje':t.venc<=fim7?'Próximos 7 dias':MESES_LONG[t.venc.getMonth()]+' de '+t.venc.getFullYear();
-        if(g!==grupoAnt){ const n=ord.filter(x=>{ const gg=x.venc<hoje?'Vencidos':rpMesmoDia(x.venc,hoje)?'Hoje':x.venc<=fim7?'Próximos 7 dias':MESES_LONG[x.venc.getMonth()]+' de '+x.venc.getFullYear(); return gg===g; });
+        const g = t.venc<hoje?(pagar?'Vencidos':'Data já passou'):rpMesmoDia(t.venc,hoje)?'Hoje':t.venc<=fim7?'Próximos 7 dias':MESES_LONG[t.venc.getMonth()]+' de '+t.venc.getFullYear();
+        if(g!==grupoAnt){ const n=ord.filter(x=>{ const gg=x.venc<hoje?(pagar?'Vencidos':'Data já passou'):rpMesmoDia(x.venc,hoje)?'Hoje':x.venc<=fim7?'Próximos 7 dias':MESES_LONG[x.venc.getMonth()]+' de '+x.venc.getFullYear(); return gg===g; });
           h+='<tr class="tit-grp"><td colspan="'+(5+(temDoc?1:0)+(temCentro?1:0)+(sel?1:0))+'">'+g+'<span>'+n.length+' · '+money(soma(n),true)+'</span></td></tr>'; grupoAnt=g; }
       }
       const st = t._st, cls = st==='Vencido'?'st-vencido':st==='Parcial'?'st-parcial':(st==='Pago'||st==='Recebido')?(pagar?'st-pago':'st-recebido'):'st-aberto';
       h+='<tr class="hoverable'+(sel&&CP_SEL[t.uid]?' cp-sel':'')+'" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')">'+(sel?'<td class="cp-selcol" onclick="event.stopPropagation()">'+(t.uid?'<input type="checkbox" '+(CP_SEL[t.uid]?'checked ':'')+'onchange="cpSelUm(\''+t.uid+'\',this.checked,this)">':'')+'</td>':'')+'<td class="tit-d">'+fdate(fil==='liq'&&dLiq(t)?dLiq(t):t.venc)+'</td><td class="tit-f">'+esc(t.forn||t.cli||'—')+(t.ctrl?cpMarcas(t):'')+'</td>'+
         (temDoc?'<td class="tit-s">'+esc(t.doc||'')+'</td>':'')+'<td class="tit-s">'+esc(catNomeT(t))+'</td>'+(temCentro?'<td class="tit-s">'+esc(t.centro||'')+'</td>':'')+
-        '<td class="num">'+money(t.vprev,true)+(t.ctrl&&t.principal>0&&t.saldo>0?'<div class="cp-sub">saldo '+money(t.saldo,true)+'</div>':'')+'</td><td><span class="status-badge '+cls+'">'+st+'</span></td></tr>';
+        '<td class="num">'+money(t.vprev,true)+(t.ctrl&&t.principal>0&&t.saldo>0?'<div class="cp-sub">saldo '+money(t.saldo,true)+'</div>':'')+'</td>'+(pagar?'<td><span class="status-badge '+cls+'">'+st+'</span></td>':'')+'</tr>';
     });
     h+='</tbody></table></div>'+(ord.length>LIM?'<div class="tit-mais">Mostrando '+LIM+' de '+ord.length+' — use a busca ou o filtro de datas.</div>':'')+'</div>';
   } else if(modo==='calendario'){
@@ -4499,7 +4513,7 @@ function renderTitulos(tipo){
     h+='<div style="display:flex;flex-direction:column;gap:12px">';
     Object.entries(grupos).sort((a,b)=>soma(b[1])-soma(a[1])).forEach(([g,items])=>{
       h+='<div class="card"><div class="card-head"><div class="card-title">'+esc(g)+'</div><div style="margin-left:auto;font-weight:650;font-size:13.5px">'+money(soma(items))+'</div></div><div class="tbl-wrap"><table class="tbl"><tbody>';
-      items.forEach(t=>{ h+='<tr class="hoverable" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')"><td style="width:110px">'+fdate(t.venc)+'</td><td>'+esc(t.desc)+'</td><td class="num" style="width:130px">'+moneyHtml(t.vprev,null,pagar?null:'in')+'</td><td style="width:120px"><span class="status-badge '+stClass(t.status)+'">'+t.status+'</span></td></tr>'; });
+      items.forEach(t=>{ h+='<tr class="hoverable" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')"><td style="width:110px">'+fdate(t.venc)+'</td><td>'+esc(t.desc)+'</td><td class="num" style="width:130px">'+moneyHtml(t.vprev,null,pagar?null:'in')+'</td>'+(pagar?'<td style="width:120px"><span class="status-badge '+stClass(t.status)+'">'+t.status+'</span></td>':'')+'</tr>'; });
       h+='</tbody></table></div></div>';
     });
     h+='</div>';
@@ -10160,7 +10174,7 @@ function anDetalheDia(tipo, k){
 }
 function anModosHtml(tipo){
   const pagar = tipo==='pagar', modo = pagar?state.pagarModo:state.receberModo;
-  const modos=[['lista','Lista'],['analise','Análise'],['calendario','Calendário'],['parte',pagar?'Por fornecedor':'Por cliente'],['cat','Por categoria']];
+  const modos=[['lista','Lista']].concat(pagar?[['analise','Análise']]:[]).concat([['calendario','Calendário'],['parte',pagar?'Por fornecedor':'Por cliente'],['cat','Por categoria']]);
   return '<div class="seg">'+modos.map(mo=>'<button class="'+(modo===mo[0]?'on':'')+'" onclick="state.'+(pagar?'pagarModo':'receberModo')+'=\''+mo[0]+'\';render()">'+mo[1]+'</button>').join('')+'</div>';
 }
 function renderAnalise(tipo){
