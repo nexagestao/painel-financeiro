@@ -4943,13 +4943,13 @@ async function cpDuplicar(uid){   // nova conta com os mesmos dados (sem pagamen
   set('cpForn', t.forn); set('cpDesc', x.descricao||''); set('cpConta', t.conta); set('cpValor', String(t.vprev.toFixed(2)).replace('.',','));
   set('cpContaPg', x.conta_bancaria_id||''); set('cpDep', x.departamento_id||''); set('cpEtapa', x.etapa||''); set('cpResp', x.responsavel||'');
   set('cpForma', t.banco||''); set('cpPlaca', x.placa||''); set('cpCoop', t.coop||''); set('cpVol', x.voluntario||''); set('cpAssoc', x.associado||''); set('cpObs', x.observacao||'');
-  cpFornInfo(); cpObrigUI();
+  cpZeroKmSync(); cpFornInfo(); cpObrigUI();
   toast('Cópia aberta: informe o vencimento e salve');
 }
 function cpGrupoIr(id){ const g=$('cpG_'+id); if(!g) return; g.open=true; g.scrollIntoView({behavior:'smooth',block:'start'}); }
 function cpGruposTodos(){ const gs=[...document.querySelectorAll('#drawer .cp-grp')]; const abrir=gs.some(g=>!g.open); gs.forEach(g=>g.open=abrir); }
 /* ---------- cooperativa, voluntário, associado e rateio ---------- */
-const COOPS = {}, VOLS = {}, PLACAS = {};
+const COOPS = {}, VOLS = {}, PLACAS = {}, ASSOCS = {};
 let CP_RAT = [], CP_RATP = [], CP_RAT_MODO = 'coop';
 async function cpCarregarCoops(emp, forcar){
   if(COOPS[emp] && !forcar) return;
@@ -4964,16 +4964,95 @@ async function cpCarregarCoops(emp, forcar){
 function cpNormPlaca(p){ return String(p||'').toUpperCase().replace(/[^A-Z0-9]/g,''); }
 async function cpCarregarPlacas(emp, forcar){
   if(PLACAS[emp] && !forcar) return;
-  const mapa = new Map(); let de = 0; const LOTE = 1000;
+  const mapa = new Map(), assoc = new Map(); let de = 0; const LOTE = 1000;
   for(;;){
     const r = await sb.from('placas').select('placa,matricula,associado,voluntario,cooperativa,ativa')
       .eq('empresa_id', EMPRESA_IDS[emp]).order('placa').range(de, de+LOTE-1);
     if(r.error){ console.error(r.error); break; }
-    (r.data||[]).forEach(p=>mapa.set(p.placa, p));
+    (r.data||[]).forEach(p=>{
+      if(p.placa) mapa.set(p.placa, p);            // placa vazia = veículo 0km (só pelo associado)
+      const k = cpNormNome(p.associado); if(k){ if(!assoc.has(k)) assoc.set(k, []); assoc.get(k).push(p); }
+    });
     if(!r.data || r.data.length < LOTE) break;
     de += LOTE;
   }
-  PLACAS[emp] = mapa;
+  PLACAS[emp] = mapa; ASSOCS[emp] = assoc;
+}
+/* ---------- Veículo 0km: os dados vêm pelo NOME DO ASSOCIADO ----------
+   Placa "0KM" na despesa = veículo ainda sem placa. A base tem os veículos 0km do relatório do SGA
+   (placa vazia) e todos os veículos com placa; um associado pode ter vários. Busca exata pelo nome
+   (sem acento, maiúsculas, espaço simples). Dados diferentes entre os veículos → a pessoa escolhe. */
+function cpNormNome(v){ return cpNorm(v).replace(/\s+/g,' ').trim(); }
+function cpAssocOpcoes(nome){
+  const l = (ASSOCS[state.empresa] && ASSOCS[state.empresa].get(cpNormNome(nome))) || [];
+  const ativas = l.filter(r=>r.ativa), src = ativas.length ? ativas : l, m = new Map();
+  src.forEach(r=>{
+    const k = cpNormNome(r.cooperativa)+'|'+cpNormNome(r.voluntario);
+    if(!m.has(k)) m.set(k, {associado:r.associado, cooperativa:r.cooperativa||'', voluntario:r.voluntario||'', matricula:r.matricula||'', ativa:r.ativa, veiculos:[]});
+    m.get(k).veiculos.push(r.placa||'0km');
+  });
+  return [...m.values()];
+}
+function cpAssocSugerir(inp){
+  const dl = $('cpAssocDL'), base = ASSOCS[state.empresa]; if(!dl || !base) return;
+  const q = cpNormNome(inp.value); if(q.length < 3){ dl.innerHTML=''; return; }
+  const ini = [], meio = [];
+  for(const [k, l] of base){ if(k.startsWith(q)) ini.push(l[0].associado); else if(k.includes(q)) meio.push(l[0].associado); if(ini.length>=30) break; }
+  dl.innerHTML = ini.concat(meio).slice(0,30).map(n=>'<option value="'+esc(n).replace(/"/g,'&quot;')+'">').join('');
+}
+function cpSetCoop(coop, nome){
+  if(!coop || !nome) return;
+  if(coop.tagName==='SELECT'){
+    let o = [...coop.options].find(o=>o.value.toUpperCase()===nome.toUpperCase());
+    if(!o){ o=document.createElement('option'); o.value=nome; o.textContent=nome+' (fora do cadastro)'; coop.appendChild(o); }
+    coop.value = o.value;
+  } else coop.value = nome;
+}
+function cpZeroKm(){
+  const ck = $('cpZeroKm'), inp = $('cpPlaca'); if(!ck || !inp) return;
+  if(ck.checked){ inp.value = '0KM'; inp.readOnly = true; }
+  else { if(cpNormPlaca(inp.value)==='0KM') inp.value = ''; inp.readOnly = false; }
+  cpPlacaBusca(true);
+}
+function cpZeroKmSync(){
+  const ck = $('cpZeroKm'), inp = $('cpPlaca'); if(!ck || !inp) return;
+  ck.checked = cpNormPlaca(inp.value)==='0KM'; inp.readOnly = ck.checked;
+}
+let CP_ASSOC_OPS = [];
+/* Ao digitar o associado (sem placa ou com 0KM): preenche cooperativa e voluntário pela base.
+   marcar0km: placa em branco e o associado só tem veículo 0km na base → marca 0km sozinho. */
+function cpAssocBusca(preencher, marcar0km){
+  const info = $('cpPlacaInfo'), ass = $('cpAssoc'); if(!info || !ass) return;
+  const p = cpNormPlaca($('cpPlaca') && $('cpPlaca').value);
+  if(p && p!=='0KM') return;   // com placa, os dados vêm da placa
+  const nome = ass.value.trim();
+  if(!nome){ info.innerHTML = p==='0KM' ? '<span class="cp-sub">Veículo 0km: digite o associado para puxar cooperativa e voluntário.</span>' : ''; return; }
+  const base = ASSOCS[state.empresa];
+  if(!base || !base.size){ info.innerHTML = '<span class="cp-sub">Base de placas ainda não importada.</span>'; return; }
+  const ops = CP_ASSOC_OPS = cpAssocOpcoes(nome);
+  if(!ops.length){ info.innerHTML = '<span class="status-badge st-pend">Associado não encontrado na base</span> <span class="cp-sub">Confira o nome ou preencha cooperativa e voluntário à mão.</span>'; return; }
+  // só veículo(s) 0km na base e placa em branco: marca 0km
+  if(!p && marcar0km && ops.every(o=>o.veiculos.every(v=>v==='0km')) && $('cpZeroKm')){ $('cpPlaca').value='0KM'; cpZeroKmSync(); }
+  const vei = o=>o.veiculos.length+' veículo(s): '+o.veiculos.slice(0,4).join(', ')+(o.veiculos.length>4?'…':'');
+  if(ops.length===1){
+    if(preencher){ cpAssocAplicar(0); return; }
+    const o = ops[0], up=v=>cpNormNome(v);
+    const difere = up($('cpCoop')&&$('cpCoop').value)!==up(o.cooperativa) || up($('cpVol')&&$('cpVol').value)!==up(o.voluntario);
+    info.innerHTML = difere
+      ? '<span class="status-badge st-pend">Diferente da base</span> <span class="cp-sub">Base (associado): '+esc(o.voluntario||'—')+' · '+esc(o.cooperativa||'—')+'.</span> <button type="button" class="btn sm ghost" onclick="cpAssocAplicar(0)">Usar os dados da base</button>'
+      : '<span class="status-badge st-pago">Confere com a base (pelo associado)</span>';
+    return;
+  }
+  info.innerHTML = '<span class="status-badge st-pend">Associado com dados diferentes na base</span> <span class="cp-sub">Escolha:</span> '+
+    ops.map((o,i)=>'<button type="button" class="btn sm ghost" title="'+esc(vei(o)).replace(/"/g,'&quot;')+'" onclick="cpAssocAplicar('+i+')">'+esc(o.cooperativa||'—')+' · '+esc(o.voluntario||'—')+'</button>').join(' ');
+}
+function cpAssocAplicar(i){
+  const o = CP_ASSOC_OPS[i]; if(!o) return;
+  cpSetCoop($('cpCoop'), o.cooperativa); if(o.cooperativa) cpVolSug();
+  if($('cpVol') && o.voluntario) $('cpVol').value = o.voluntario;
+  if($('cpAssoc')) $('cpAssoc').value = o.associado;
+  $('cpPlacaInfo').innerHTML = '<span class="status-badge st-pago">Preenchido pelo associado</span> <span class="cp-sub">Matrícula '+esc(o.matricula||'—')+' · '+o.veiculos.length+' veículo(s) na base: '+esc(o.veiculos.slice(0,4).join(', '))+'. Pode corrigir à mão se precisar.</span>';
+  cpObrigUI();
 }
 /* Ao digitar a placa: preenche associado, voluntário e cooperativa pela base.
    preencher=false só mostra a situação (ao abrir uma despesa já salva). */
@@ -4981,7 +5060,8 @@ function cpPlacaBusca(preencher){
   const info = $('cpPlacaInfo'), inp = $('cpPlaca'); if(!info || !inp) return;
   const base = PLACAS[state.empresa];
   const p = cpNormPlaca(inp.value);
-  if(!p){ info.innerHTML=''; return; }
+  cpZeroKmSync();
+  if(!p || p==='0KM'){ cpAssocBusca(preencher); return; }
   if(!base || !base.size){ info.innerHTML = '<span class="cp-sub">Base de placas ainda não importada.</span>'; return; }
   if(p.length < 7){ info.innerHTML=''; return; }
   const r = base.get(p);
@@ -5001,14 +5081,7 @@ function cpPlacaBusca(preencher){
 function cpPlacaAplicar(p){
   const r = PLACAS[state.empresa] && PLACAS[state.empresa].get(p); if(!r) return;
   const coop=$('cpCoop'), vol=$('cpVol'), ass=$('cpAssoc');
-  if(coop && r.cooperativa){
-    if(coop.tagName==='SELECT' && ![...coop.options].some(o=>o.value.toUpperCase()===r.cooperativa.toUpperCase())){
-      const o=document.createElement('option'); o.value=r.cooperativa; o.textContent=r.cooperativa+' (fora do cadastro)'; coop.appendChild(o);
-    }
-    if(coop.tagName==='SELECT'){ const o=[...coop.options].find(o=>o.value.toUpperCase()===r.cooperativa.toUpperCase()); coop.value=o.value; }
-    else coop.value = r.cooperativa;
-    cpVolSug();
-  }
+  if(coop && r.cooperativa){ cpSetCoop(coop, r.cooperativa); cpVolSug(); }
   if(vol && r.voluntario) vol.value = r.voluntario;
   if(ass && r.associado) ass.value = r.associado;
   if($('cpPlaca')) $('cpPlaca').value = p;
@@ -5030,9 +5103,10 @@ function cpCamposCoopHtml(t, x){
   h += '<div id="cpUnicoBox">';
   h += f2(fld('cpPlaca','<span data-ob="placa">Placa</span>', x.placa||'').replace('id="cpPlaca"','id="cpPlaca" autocomplete="off" oninput="cpPlacaBusca(true)"'), '<div class="field" id="cpCoopBox"><label><span data-ob="cooperativa">Cooperativa</span></label>'+cpCoopSelect('cpCoop', t?t.coop:'', 'onchange="cpVolSug()"')+'</div>');
   h += f2('<div class="field"><label><span data-ob="voluntario">Voluntário</span></label><input type="text" id="cpVol" list="cpVolDL" autocomplete="off" value="'+esc(x.voluntario||'').replace(/"/g,'&quot;')+'"></div>',
-          fld('cpAssoc','<span data-ob="associado">Associado</span>', x.associado||''));
+          fld('cpAssoc','<span data-ob="associado">Associado</span>', x.associado||'').replace('id="cpAssoc"','id="cpAssoc" list="cpAssocDL" autocomplete="off" oninput="cpAssocSugerir(this)" onchange="cpAssocBusca(true,true)"'));
+  h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:-4px 0 8px;cursor:pointer"><input type="checkbox" id="cpZeroKm" onchange="cpZeroKm()"'+(cpNormPlaca(x.placa)==='0KM'?' checked':'')+'> Veículo 0km (ainda sem placa): cooperativa e voluntário vêm pelo associado</label>';
   h += '<div id="cpPlacaInfo" style="margin:-4px 0 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"></div></div>';
-  h += '<datalist id="cpVolDL">'+vols.map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
+  h += '<datalist id="cpAssocDL"></datalist><datalist id="cpVolDL">'+vols.map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
   if(!(COOPS[state.empresa]||[]).length) h += '<div class="cp-sub" style="margin:-4px 0 10px">Nenhuma cooperativa cadastrada ainda: o campo fica livre. Cadastre em "Cooperativas, voluntários e placas" para padronizar.</div>';
   h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0 8px;cursor:pointer"><input type="checkbox" id="cpRatOn" onchange="cpRatToggle()"> Ratear o valor (entre cooperativas ou por placa — NF com várias placas)</label>';
   h += '<div id="cpRatBox" style="display:none"></div>';
@@ -5096,17 +5170,23 @@ function cpRatpHtml(){
   let h = '<table class="tbl cp-pg"><thead><tr><th style="width:110px">Placa</th><th>Cooperativa</th><th>Associado</th><th class="num" style="width:120px">Valor (R$)</th><th></th></tr></thead><tbody>';
   CP_RATP.forEach((r,i)=>{
     const p = cpNormPlaca(r.placa), b = p && base ? base.get(p) : null;
+    const ops = p==='0KM' && r.associado ? cpAssocOpcoes(r.associado) : [];
     const info = !p ? '' : !base || !base.size ? '<span class="cp-sub">Base de placas não importada</span>'
+      : p==='0KM' ? (!r.associado ? '<span class="cp-sub">0km: digite o associado</span>'
+          : !ops.length ? '<span class="status-badge st-pend">Associado fora da base</span>'
+          : ops.length>1 ? '<span class="status-badge st-pend">Associado com dados diferentes na base: confira a cooperativa</span>'
+          : '<span class="status-badge st-pago">0km · pelo associado</span>')
       : !b ? '<span class="status-badge st-pend">Fora da base (terceiro?)</span>'
       : !b.ativa ? '<span class="status-badge st-pend">Inativa na base</span>' : '';
-    h += '<tr><td><input type="text" style="width:100px" autocomplete="off" value="'+esc(r.placa||'').replace(/"/g,'&quot;')+'" onchange="cpRatpPlaca('+i+',this.value)" placeholder="ABC1D23"></td>'+
+    h += '<tr><td><input type="text" style="width:100px" autocomplete="off" value="'+esc(r.placa||'').replace(/"/g,'&quot;')+'" onchange="cpRatpPlaca('+i+',this.value)" placeholder="ABC1D23 ou 0KM" title="Veículo 0km (sem placa): escreva 0KM, ou deixe vazio e digite o associado"></td>'+
       '<td>'+cpCoopSelect('cpRatpC'+i, r.cooperativa, 'onchange="CP_RATP['+i+'].cooperativa=this.value;cpRatpResumo()" style="width:100%"')+'</td>'+
-      '<td><input type="text" style="width:100%" value="'+esc(r.associado||'').replace(/"/g,'&quot;')+'" onchange="CP_RATP['+i+'].associado=this.value.trim()">'+(info?'<div style="margin-top:3px">'+info+'</div>':'')+'</td>'+
+      '<td><input type="text" style="width:100%" list="cpAssocDL" autocomplete="off" value="'+esc(r.associado||'').replace(/"/g,'&quot;')+'" oninput="cpAssocSugerir(this)" onchange="cpRatpAssoc('+i+',this.value)">'+(info?'<div style="margin-top:3px">'+info+'</div>':'')+'</td>'+
       '<td class="num"><input type="text" style="width:110px;text-align:right" value="'+(Number(r.valor)>0?Number(r.valor).toFixed(2).replace('.',','):'')+'" onchange="cpRatpValor('+i+',this.value)"></td>'+
       '<td><button type="button" class="btn sm ghost" title="Remover" onclick="CP_RATP.splice('+i+',1);cpRatRender()">'+icon('x',12)+'</button></td></tr>';
   });
   h += '</tbody></table><div class="cp-inline" style="margin:6px 0 4px;gap:8px;flex-wrap:wrap">'+
     '<button type="button" class="btn sm ghost" onclick="CP_RATP.push({placa:\'\',cooperativa:\'\',associado:\'\',voluntario:\'\',valor:0});cpRatRender()">'+icon('plus',12)+' Placa</button>'+
+    '<span class="cp-sub">Veículo 0km: deixe a placa vazia (ou 0KM) e digite o associado.</span>'+
     (tot && Math.abs(dif)>0.005 && CP_RATP.length ? '<button type="button" class="btn sm ghost" onclick="cpRatpCompletar()">Completar a última com a diferença</button>' : '')+
     '<span class="cp-sub" style="margin-left:auto">Placas: <b style="color:'+(!tot||Math.abs(dif)>0.005?'var(--neg)':'inherit')+'">'+cpMoney(soma)+'</b>'+(tot?' de '+cpMoney(tot)+(Math.abs(dif)>0.005?' (falta '+cpMoney(dif)+')':''):' — informe o valor da despesa')+'</span></div>'+
     '<div class="cp-sub" id="cpRatpResumo"></div>'+
@@ -5125,7 +5205,21 @@ function cpRatpPlaca(i, v, semRender){
   r.placa = p;
   const b = p && PLACAS[state.empresa] ? PLACAS[state.empresa].get(p) : null;
   if(b){ r.cooperativa = b.cooperativa||r.cooperativa; r.associado = b.associado||''; r.voluntario = b.voluntario||''; }
-  else { r.associado = ''; r.voluntario = ''; }
+  else if(p==='0KM' && r.associado){ cpRatpAssoc(i, r.associado, true); }
+  else if(p!=='0KM'){ r.associado = ''; r.voluntario = ''; }
+  if(!semRender) cpRatRender();
+}
+/* Linha do rateio sem placa (0km): cooperativa e voluntário pelo associado. Com placa da base, a placa manda. */
+function cpRatpAssoc(i, v, semRender){
+  const r = CP_RATP[i]; if(!r) return;
+  r.associado = String(v||'').trim();
+  const p = cpNormPlaca(r.placa);
+  if(!p || p==='0KM'){
+    if(!p && r.associado) r.placa = '0KM';
+    const ops = r.associado ? cpAssocOpcoes(r.associado) : [];
+    if(ops.length){ const o = ops[0]; r.associado = o.associado; r.voluntario = o.voluntario||''; if(o.cooperativa) r.cooperativa = o.cooperativa; }
+    else r.voluntario = '';
+  }
   if(!semRender) cpRatRender();
 }
 function cpRatpValor(i, v){ const n=parseValorBR(v); CP_RATP[i].valor = n>0 ? Math.round(n*100)/100 : 0; cpRatRender(); }
@@ -5195,13 +5289,14 @@ let CP_PLACAS_IMP = null;
 async function cpPlacasAbaHtml(emp){
   const base = PLACAS[emp] || new Map();
   const ativas = [...base.values()].filter(p=>p.ativa).length;
+  const zk = [...((ASSOCS[emp]||new Map()).values())].flat().filter(p=>!p.placa && p.ativa).length;
   const ult = await sb.from('importacoes').select('arquivo,created_at,novos,atualizados,rejeitados')
     .eq('empresa_id', EMPRESA_IDS[emp]).eq('abas','Base de placas (SGA)').order('created_at',{ascending:false}).limit(1);
   const u = ult.data && ult.data[0];
-  let h = '<div class="cp-sub" style="margin-bottom:10px;line-height:1.5">Ao digitar a placa na despesa, o sistema preenche <b>associado, voluntário e cooperativa</b> por esta base (busca exata). '+
-          ativas+' placa(s) ativa(s)'+(base.size>ativas?' e '+(base.size-ativas)+' inativa(s)':'')+'.'+
+  let h = '<div class="cp-sub" style="margin-bottom:10px;line-height:1.5">Ao digitar a placa na despesa, o sistema preenche <b>associado, voluntário e cooperativa</b> por esta base (busca exata). Veículo 0km (sem placa): digite o associado e ele preenche cooperativa e voluntário. '+
+          ativas+' placa(s) ativa(s)'+(base.size>ativas?' e '+(base.size-ativas)+' inativa(s)':'')+(zk?' e '+zk+' veículo(s) 0km (sem placa, achados pelo associado)':'')+'.'+
           (u?' Última importação: '+esc(u.arquivo)+' em '+new Date(u.created_at).toLocaleString('pt-BR')+'.':' Nenhuma importação ainda.')+'</div>';
-  h += '<div class="field"><label>Consultar placa</label><input type="text" id="cadPlacaBusca" placeholder="ABC1D23" autocomplete="off" oninput="cpPlacaConsulta()"></div><div id="cadPlacaRes" style="margin:-4px 0 14px"></div>';
+  h += '<div class="field"><label>Consultar placa ou associado</label><input type="text" id="cadPlacaBusca" placeholder="ABC1D23 ou nome do associado" autocomplete="off" oninput="cpPlacaConsulta()"></div><div id="cadPlacaRes" style="margin:-4px 0 14px"></div>';
   h += '<div class="cp-sec">Importar / atualizar a base</div>';
   h += '<div class="cp-sub" style="margin-bottom:8px">Relatório do SGA com as colunas Nome, Matrícula Associado, Placa, Voluntário e Cooperativa (.xls, .xlsx ou .csv). Antes de gravar aparece uma prévia. Cooperativas e voluntários novos entram no cadastro.</div>';
   h += '<input type="file" id="cadPlacaArq" accept=".xls,.xlsx,.csv,.htm,.html" onchange="cpPlacasLer(this.files[0])">';
@@ -5209,7 +5304,13 @@ async function cpPlacasAbaHtml(emp){
   return h;
 }
 function cpPlacaConsulta(){
-  const p = cpNormPlaca($('cadPlacaBusca').value), box=$('cadPlacaRes');
+  const txt = $('cadPlacaBusca').value, p = cpNormPlaca(txt), box=$('cadPlacaRes');
+  if(/\s/.test(txt.trim()) || p.length>8){
+    const l = (ASSOCS[state.empresa] && ASSOCS[state.empresa].get(cpNormNome(txt))) || [];
+    box.innerHTML = !l.length ? '<span class="status-badge st-pend">Associado não encontrado (busca pelo nome completo)</span>' :
+      l.map(r=>'<div class="cp-li"><span>'+esc(r.placa||'0km')+(r.ativa?'':' (inativa)')+'</span><span>'+esc(r.voluntario||'—')+' · '+esc(r.cooperativa||'—')+' (matr. '+esc(r.matricula||'—')+')</span></div>').join('');
+    return;
+  }
   if(p.length<7){ box.innerHTML=''; return; }
   const r = PLACAS[state.empresa] && PLACAS[state.empresa].get(p);
   box.innerHTML = !r ? '<span class="status-badge st-pend">Placa não encontrada</span>' :
@@ -5257,7 +5358,9 @@ async function cpPlacasPrevia(){
   h += li('Placas novas', r.novas) + li('Placas alteradas', r.alteradas) + li('Sem mudança', r.iguais);
   h += li('Na base, mas não no arquivo', r.ausentes);
   h += li('Cooperativas novas no cadastro', r.cooperativas_novas) + li('Voluntários novos no cadastro', r.voluntarios_novos);
-  if(r.sem_placa) h += li('Linhas sem placa (ficam de fora)', r.sem_placa, 'neg');
+  if(r.zero_km) h += li('Veículos 0km (sem placa, achados pelo associado)', r.zero_km+(r.zero_km_novos?' ('+r.zero_km_novos+' novo(s))':'')+(r.amostra_zero_km&&r.amostra_zero_km.length?': '+esc(r.amostra_zero_km.slice(0,5).join(', '))+(r.zero_km>5?'…':''):''));
+  if(r.zero_km_ausentes) h += li('Veículos 0km na base, mas não no arquivo', r.zero_km_ausentes+(inativar?' (serão inativados)':''));
+  if(r.sem_placa) h += li('Linhas sem placa e sem nome (ficam de fora)', r.sem_placa, 'neg');
   if(r.conflitantes) h += li('Placas repetidas com dados diferentes (ficam de fora)', r.conflitantes+': '+esc(r.amostra_conflitantes.join(', ')), 'neg');
   if(r.formato_estranho) h += li('Placas fora do padrão (entram, confira)', esc(r.amostra_formato.join(', ')));
   if(r.amostra_alteradas.length) h += '<div class="cp-sub" style="margin:8px 0 4px">Exemplos de alteração:</div>'+r.amostra_alteradas.slice(0,8).map(a=>
@@ -5273,7 +5376,7 @@ async function cpPlacasConfirmar(){
   const { data:r, error } = await sb.rpc('placas_importar', {p_empresa:EMPRESA_IDS[state.empresa], p_arquivo:imp.arquivo, p_linhas:imp.linhas, p_simular:false, p_inativar_ausentes:inativar});
   if(error){ cpRpcErro(error); if(btn){ btn.disabled=false; btn.textContent='Confirmar importação'; } return; }
   CP_PLACAS_IMP = null;
-  toast('Base de placas atualizada: '+r.novas+' nova(s), '+r.alteradas+' alterada(s)');
+  toast('Base de placas atualizada: '+r.novas+' nova(s), '+r.alteradas+' alterada(s)'+(r.zero_km?', '+r.zero_km+' veículo(s) 0km':''));
   await cpCarregarCoops(state.empresa, true);
   cpCadastros('placa');
 }
@@ -5656,12 +5759,13 @@ async function cpSalvar(uid, confirmarDup, escopoEscolhido){
   if(valor===null || isNaN(valor) || valor<=0){ toast('Valor inválido'); return; }
   const porPlaca = cpRatAtivo() && CP_RAT_MODO==='placa';
   const rat = !cpRatAtivo() ? null : porPlaca
-    ? CP_RATP.map(r=>({placa:cpNormPlaca(r.placa), cooperativa:String(r.cooperativa||'').trim(), associado:r.associado||'', voluntario:r.voluntario||'', valor:Math.round((Number(r.valor)||0)*100)/100}))
+    ? CP_RATP.map(r=>({placa:cpNormPlaca(r.placa) || (String(r.associado||'').trim() ? '0KM' : ''), cooperativa:String(r.cooperativa||'').trim(), associado:r.associado||'', voluntario:r.voluntario||'', valor:Math.round((Number(r.valor)||0)*100)/100}))
     : CP_RAT.map(r=>({cooperativa:r.cooperativa, pct:Math.round(Number(r.pct)*10000)/10000}));
   if(porPlaca){
     if(rat.length<2){ toast('O rateio por placa precisa de pelo menos duas placas'); return; }
-    if(rat.some(r=>!r.placa)){ toast('Rateio por placa: informe a placa de cada linha'); return; }
-    if(new Set(rat.map(r=>r.placa)).size!==rat.length){ toast('Rateio por placa: placa repetida'); return; }
+    if(rat.some(r=>!r.placa)){ toast('Rateio por placa: informe a placa (ou o associado, se for 0km) de cada linha'); return; }
+    if(rat.some(r=>r.placa==='0KM' && !String(r.associado||'').trim())){ toast('Rateio por placa: na linha 0KM, informe o associado'); return; }
+    if(new Set(rat.map(r=>r.placa==='0KM' ? '0KM|'+cpNormNome(r.associado) : r.placa)).size!==rat.length){ toast('Rateio por placa: placa (ou associado 0km) repetida'); return; }
     if(rat.some(r=>!r.cooperativa)){ toast('Rateio por placa: informe a cooperativa de cada placa'); return; }
     if(rat.some(r=>!(r.valor>0))){ toast('Rateio por placa: informe o valor de cada placa'); return; }
     const sv = Math.round(rat.reduce((a,r)=>a+r.valor,0)*100)/100;
