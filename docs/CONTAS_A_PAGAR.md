@@ -265,6 +265,13 @@ Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramen
 - Saldo inicial da HUB: zero, desde o primeiro envio (28/09/2026). Em 15/12 todos os envios desde setembro (e os programados de dezembro) passaram para 4.1.02, sem rateio, com datas e valores mantidos. Os de set–nov são lançamentos antigos (sem `pagar_pagamentos`): a tela Conta HUB os conta pela data e pelo valor pagos do próprio título.
 - Gastos da HUB: lançados a partir da planilha "Controle Pagamentos à Vista" (origem `hub_planilha`), um título por guincho, 2.2.01, competência e data de pagamento = data de conclusão, placa/cooperativa da base (100%), NF anexada como comprovante quando existe (pasta Drive "05 - Notas Hub", por mês).
 
+## Recibo de pagamento
+- Botão **Gerar recibo** na tela da despesa (ações à direita) e no detalhe. Só administrador, só Agibens, e não aparece em despesa cancelada.
+- Baixa um PDF no modelo do recibo da Agibens: "Eu, NOME, CPF/CNPJ…, declaro que recebi de AGIBENS…", valor por extenso, Discriminação (descrição da despesa) e Pagamentos recebidos (cada pagamento não estornado: data, forma e banco da conta, valor), local e data, linha de assinatura com nome e CPF/CNPJ.
+- Despesa ainda não paga: sai com o vencimento e o valor previsto, depois de um aviso. Fornecedor sem CPF/CNPJ também avisa antes.
+- **Número** `R2026-NNN` (`pagar_recibo_numero`, tabela `pagar_recibos`): um por despesa, reservado na primeira geração e repetido nas seguintes. Continua depois do maior número já usado no ano, inclusive dos recibos feitos à mão que estão no Drive (`pagar_documentos_drive`), e reinicia em janeiro.
+- Nome do arquivo no padrão do Drive (`AAAA-MM-DD_Nome_Valor_Recibo_R2026-NNN_Descricao.pdf`), para o recibo assinado se ligar sozinho à despesa.
+
 ## Banco de dados (migrations em `supabase/migrations`)
 
 | Arquivo | Conteúdo |

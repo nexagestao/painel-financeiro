@@ -4414,6 +4414,133 @@ function cpBaixaAviso(uid){
     ? '<div class="cp-alert">'+icon('alert',14)+'<span>Para fazer PIX pela Hinova Pay, o favorecido precisa estar cadastrado lá. '+(f?'Este fornecedor não está marcado como cadastrado na Hinova.':'Fornecedor sem cadastro.')+'</span></div>' : '';
 }
 
+/* ---------- Recibo de pagamento (modelo Agibens, numerado R2026-NNN, um por despesa) ---------- */
+const RECIBO_EMITENTE = {
+  AGIBENS: { nome:'AGIBENS BENEFÍCIOS E AJUDA MÚTUA', cnpj:'42.037.228/0001-04',
+    endereco:'Rua Professor Patrocínio Filho, 293, Palmares, Belo Horizonte/MG', cidade:'Belo Horizonte/MG' }
+};
+function valorPorExtenso(v){
+  const U=['','um','dois','três','quatro','cinco','seis','sete','oito','nove','dez','onze','doze','treze','quatorze','quinze','dezesseis','dezessete','dezoito','dezenove'];
+  const D=['','','vinte','trinta','quarenta','cinquenta','sessenta','setenta','oitenta','noventa'];
+  const C=['','cento','duzentos','trezentos','quatrocentos','quinhentos','seiscentos','setecentos','oitocentos','novecentos'];
+  const ate999 = n=>{
+    if(n===100) return 'cem';
+    const c=Math.floor(n/100), r=n%100, p=[];
+    if(c) p.push(C[c]);
+    if(r<20){ if(r) p.push(U[r]); } else { p.push(D[Math.floor(r/10)]+(r%10?' e '+U[r%10]:'')); }
+    return p.join(' e ');
+  };
+  const inteiro = n=>{
+    if(n===0) return 'zero';
+    const g=[[1e9,'bilhão','bilhões'],[1e6,'milhão','milhões'],[1e3,'mil','mil'],[1,'','']];
+    const partes=[]; let resto=n;
+    g.forEach(([b,s,pl])=>{
+      const q=Math.floor(resto/b); resto%=b; if(!q) return;
+      partes.push({q, txt: b===1e3&&q===1 ? 'mil' : ate999(q)+(s?' '+(q>1?pl:s):'')});
+    });
+    // "e" antes do último grupo quando ele é < 100 ou centena redonda (ex.: mil e cem, dois mil e cinquenta)
+    return partes.map((p,i)=>{
+      if(i===0) return p.txt;
+      const ult = i===partes.length-1 && (p.q<100 || p.q%100===0);
+      return (ult?' e ':', ')+p.txt;
+    }).join('');
+  };
+  const cents = Math.round(Math.abs(Number(v)||0)*100), r=Math.floor(cents/100), c=cents%100;
+  let txt = '';
+  if(r) txt = inteiro(r) + ((r%1e6===0)?' de':'') + (r===1?' real':' reais');
+  if(c) txt += (r?' e ':'') + inteiro(c) + (c===1?' centavo':' centavos');
+  return txt || 'zero reais';
+}
+function cpReciboDados(t){
+  const f = cpFornDoTitulo(t), x = t.x||{};
+  const contas = (BANCOS_REAL[state.empresa]||{}).contas||[];
+  const pgs = (t.pagamentos||[]).filter(g=>!g.estornado).sort((a,b)=>String(a.data_pagamento).localeCompare(String(b.data_pagamento)));
+  const formaTxt = (forma, contaId)=>{
+    const c = contas.find(k=>k.id===contaId);
+    const fm = forma ? (/^pix$/i.test(forma)?'Pix':forma) : '';
+    return [fm, c?c.banco:''].filter(Boolean).join(' – ') || '—';
+  };
+  const linhas = pgs.length
+    ? pgs.map(g=>({data:parseYMD(g.data_pagamento), forma:formaTxt(g.forma_pagamento, g.conta_bancaria_id), valor:Number(g.valor_total)}))
+    : [{data:t.venc, forma:formaTxt(f&&f.recebe_por&&f.recebe_por!=='Boleto'?f.recebe_por:'', x.conta_bancaria_id), valor:Number(t.vprev)}];
+  const total = linhas.reduce((a,l)=>a+l.valor,0);
+  const desc = (t.desc && t.desc!==t.forn) ? t.desc : (acc(t.conta)?acc(t.conta).n:'Pagamento');
+  const dataRecibo = linhas[linhas.length-1].data || hojeReal();
+  return { nome:(t.forn||'').trim(), documento:f&&f.documento||'', desc, linhas, total, dataRecibo, pago:!!pgs.length };
+}
+function cpReciboBotao(t){
+  return t && t.ctrl && t.status!=='Cancelado' && RECIBO_EMITENTE[state.empresa] && cpPodeOperar();
+}
+async function cpGerarRecibo(uid){
+  const t = cpByUid(uid), em = RECIBO_EMITENTE[state.empresa]; if(!t || !em) return;
+  if(!FORNECEDORES[state.empresa]) await cpCarregarFornecedores(state.empresa);
+  if(!BANCOS_REAL[state.empresa]) await loadBancosReal(state.empresa);
+  const d = cpReciboDados(t);
+  const seguir = async ()=>{
+    const { data:numero, error } = await sb.rpc('pagar_recibo_numero', {p_titulo: uid});
+    if(error){ toast('Não foi possível numerar o recibo: '+error.message); return; }
+    cpReciboPdf(d, em, numero);
+    toast('Recibo '+numero+' gerado');
+  };
+  const avisos = [];
+  if(!d.documento) avisos.push('o fornecedor está sem CPF/CNPJ no cadastro');
+  if(!d.pago) avisos.push('a despesa ainda não foi paga, então o recibo sai com o vencimento e o valor previsto');
+  if(avisos.length){
+    confirmDialog({title:'Gerar recibo', msg:'Atenção: '+avisos.join('; ')+'. Quer gerar mesmo assim?', confirmLabel:'Gerar recibo', danger:false, onConfirm: seguir});
+    return;
+  }
+  await seguir();
+}
+function cpReciboPdf(d, em, numero){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({unit:'pt', format:'a4'});
+  const W = doc.internal.pageSize.getWidth(), M = 56, LW = W-2*M;
+  const br = v=>Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2, maximumFractionDigits:2});
+  const dt = v=>v ? v.toLocaleDateString('pt-BR') : '';
+  let y = 60;
+  doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(30);
+  doc.text(em.nome, M, y);
+  doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90);
+  doc.text('CNPJ '+em.cnpj+'  ·  '+em.endereco, M, y+13);
+  doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(30);
+  doc.text('Nº '+numero, W-M, y, {align:'right'});
+  doc.setDrawColor(200); doc.line(M, y+24, W-M, y+24);
+  y += 64;
+  doc.setFontSize(16); doc.text('RECIBO', W/2, y, {align:'center'});
+  y += 30;
+  doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.setTextColor(30);
+  const docTxt = d.documento ? ', '+(String(d.documento).replace(/\D/g,'').length>11?'CNPJ ':'CPF ')+d.documento : '';
+  const corpo = 'Eu, '+d.nome.toUpperCase()+docTxt+', declaro que recebi de '+em.nome+', inscrita no CNPJ '+em.cnpj+
+    ', com sede na '+em.endereco+', a importância de R$ '+br(d.total)+' ('+valorPorExtenso(d.total)+'), conforme discriminado abaixo.';
+  const linhasCorpo = doc.splitTextToSize(corpo, LW);
+  doc.text(linhasCorpo, M, y, {lineHeightFactor:1.5}); y += linhasCorpo.length*10.5*1.5 + 14;
+  const tabela = (titulo, head, body, foot)=>{
+    doc.setFont('helvetica','bold'); doc.setFontSize(10.5); doc.text(titulo, M, y); y += 6;
+    doc.autoTable({startY:y, margin:{left:M, right:M}, head:[head], body, foot: foot?[foot]:undefined,
+      theme:'grid', styles:{fontSize:9.5, cellPadding:5, textColor:30, lineColor:200, lineWidth:0.5},
+      headStyles:{fillColor:[240,242,246], textColor:30, fontStyle:'bold'}, footStyles:{fillColor:[255,255,255], textColor:30, fontStyle:'bold'},
+      columnStyles:{[head.length-1]:{cellWidth:90}}, showFoot:'lastPage',
+      didParseCell: c=>{ if(c.column.index===head.length-1) c.cell.styles.halign='right'; }});
+    y = doc.lastAutoTable.finalY + 20;
+  };
+  tabela('Discriminação', ['Descrição','Valor (R$)'], [[d.desc, br(d.total)]]);
+  tabela('Pagamentos recebidos', ['Data','Forma de pagamento','Valor (R$)'], d.linhas.map(l=>[dt(l.data), l.forma, br(l.valor)]),
+    d.linhas.length>1 ? ['Total','',br(d.total)] : null);
+  doc.setFont('helvetica','normal'); doc.setFontSize(10.5);
+  const fecho = doc.splitTextToSize('Para clareza e como prova do pagamento, firmo o presente recibo, dando plena e geral quitação dos valores acima.', LW);
+  doc.text(fecho, M, y, {lineHeightFactor:1.5}); y += fecho.length*10.5*1.5 + 10;
+  const dr = d.dataRecibo;
+  doc.text(em.cidade+', '+dr.getDate()+' de '+['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'][dr.getMonth()]+' de '+dr.getFullYear()+'.', M, y);
+  y += 80;
+  doc.setDrawColor(60); doc.line(W/2-130, y, W/2+130, y);
+  doc.setFont('helvetica','bold'); doc.text(d.nome.toUpperCase(), W/2, y+15, {align:'center'});
+  if(d.documento){ doc.setFont('helvetica','normal'); doc.text((String(d.documento).replace(/\D/g,'').length>11?'CNPJ ':'CPF ')+d.documento, W/2, y+29, {align:'center'}); }
+  const iso = dr.getFullYear()+'-'+String(dr.getMonth()+1).padStart(2,'0')+'-'+String(dr.getDate()).padStart(2,'0');
+  const nomeArq = (d.nome.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
+    .split(' ').map(s=>s.charAt(0).toUpperCase()+s.slice(1)).join('_')) || 'Recibo';
+  const descArq = d.desc.normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40);
+  doc.save(iso+'_'+nomeArq+'_'+br(d.total)+'_Recibo_'+numero+(descArq?'_'+descArq:'')+'.pdf');
+}
 /* ---------- detalhe ---------- */
 function cpDetalhe(uid){
   const t = cpByUid(uid); if(!t) return;
@@ -4482,6 +4609,7 @@ function cpDetalhe(uid){
   if(op){
     if(!t.pagamentos.some(g=>!g.estornado)) h+='<button class="btn" onclick="cpCancelar(\''+t.uid+'\')">Cancelar despesa</button>';
     if(!x.serie_id) h+='<button class="btn" onclick="cpSerieForm(\''+t.uid+'\')">'+icon('repeat',14)+' Criar repetição</button>';
+    if(cpReciboBotao(t)) h+='<button class="btn" onclick="cpGerarRecibo(\''+t.uid+'\')">'+icon('file',14)+' Gerar recibo</button>';
     h+='<button class="btn" onclick="cpForm(\''+t.uid+'\')">Editar</button>';
     if(t.saldo>0) h+='<button class="btn primary" onclick="cpBaixa(\''+t.uid+'\')">Registrar pagamento</button>';
   } else h+='<button class="btn" onclick="closeDrawer()">Fechar</button>';
@@ -4739,6 +4867,7 @@ async function cpForm(uid){
     if(t){
       if(t.saldo>0) h += ac('zap','Pagar agora',"cpBaixa('"+t.uid+"')");
       h += ac('copy','Duplicar',"cpDuplicar('"+t.uid+"')");
+      if(cpReciboBotao(t)) h += ac('file','Gerar recibo',"cpGerarRecibo('"+t.uid+"')");
       if(!x.serie_id) h += ac('repeat','Criar repetição',"cpSerieForm('"+t.uid+"')");
       h += ac('paperclip','Anexos',"cpoAba('det');$('cpAnexo').focus()");
       h += ac('history','Histórico',"cpoAba('div');cpHistorico('"+t.uid+"')");
