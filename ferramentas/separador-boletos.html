@@ -74,6 +74,12 @@ tr.total td{font-weight:700;background:var(--sunk)}
 button{font:inherit;cursor:pointer;border-radius:10px}
 .btn{border:1px solid var(--line);background:var(--surface);color:var(--fg);padding:7px 13px;font-weight:600;font-size:13px;border-radius:10px;box-shadow:0 1px 2px rgba(15,27,45,.04)}
 .btn:hover{border-color:var(--accent);color:var(--accent)}
+.wa-cell{display:flex;gap:6px;align-items:center;justify-content:flex-end}
+.wa-in{width:150px}
+.btn-wa{display:inline-flex;align-items:center;gap:5px;color:#128C4B;border-color:#BFE6CF}
+.btn-wa:hover{color:#0B6B38;border-color:#25D366}
+.btn-wa svg{width:16px;height:16px;flex:none}
+.btn-wa.off{opacity:.55}
 .btn.primary{background:linear-gradient(135deg,var(--accent-2),var(--accent));border-color:transparent;color:#fff;padding:9px 16px;font-size:13.5px;box-shadow:0 4px 12px -4px rgba(14,107,126,.5)}
 .btn.primary:hover{color:#fff}
 .btn.primary:hover{filter:brightness(1.05)}
@@ -753,6 +759,16 @@ function renderCfg() {
       <td class="num"><input type="number" min="0" max="100" step="0.5" data-f="pct" value="${x.cfg.pct || 0}" aria-label="% ganhos"></td></tr>`).join("")
     : `<tr><td colspan="4" class="note">Nenhuma cooperativa marcada para separar por voluntário.</td></tr>`;
 }
+/* ---------- envio do relatório pelo WhatsApp Web ---------- */
+const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm.01 18.15h-.01a8.23 8.23 0 0 1-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.18 8.18 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.23 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.16.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.01-.38.11-.51.11-.11.25-.29.37-.43.13-.15.17-.25.25-.42.08-.16.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.41-.42-.56-.43h-.48c-.17 0-.43.06-.66.31-.23.25-.86.85-.86 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.52.59.19 1.13.16 1.56.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.29z"/></svg>';
+function waCfgOf(g) { return g.vol ? cfg.vols[g.vol] : cfg.coops[g.coop]; }
+function waMsg(g) {
+  const nome = (g.nome || "").replace(/\s*\(GERAL\)\s*/i, "").trim();
+  const kind = g.set.venc ? g.set.kind.toLowerCase() : "boletos em aberto";
+  let t = `Olá, ${nome}! Segue o relatório de ${kind} da sua carteira (posição do SGA de ${data.pos || data.posDate || ""}): ${g.rows.length} boleto${g.rows.length > 1 ? "s" : ""}, somando ${brl(g.total)}.`;
+  if (g.pct > 0) t += ` Se você receber esses valores, os seus ganhos serão de ${brl(g.total * g.pct / 100)}.`;
+  return t + " O PDF vai em anexo.";
+}
 function renderOut() {
   groups = buildGroups();
   const out = document.getElementById("out"), zipBtn = document.getElementById("zipBtn");
@@ -761,11 +777,13 @@ function renderOut() {
   const totIn = groups.filter(g => !(g.vol && cfg.coops[g.coop].geral) ).reduce((s, g) => s + g.total, 0);
   document.getElementById("outAside").textContent = `${groups.length} PDFs`;
   out.innerHTML = `<div class="tablebox"><table>
-    <thead><tr><th>Arquivo</th><th class="num">Boletos</th><th class="num">Valor em aberto</th><th class="num">Ganhos</th><th></th></tr></thead>
+    <thead><tr><th>Arquivo</th><th class="num">Boletos</th><th class="num">Valor em aberto</th><th class="num">Ganhos</th><th class="num">WhatsApp do consultor</th><th></th></tr></thead>
     <tbody>${groups.map((g, i) => `<tr>
       <td><span class="kind ${g.set.venc ? "venc" : ""}">${g.set.venc ? "VENC" : "INAD"}</span><span class="fname">${esc(g.file)}</span></td>
       <td class="num">${g.rows.length}</td><td class="num">${brl(g.total)}</td>
       <td class="num">${g.pct > 0 ? `<span class="gain">${brl(g.total * g.pct / 100)}</span><span class="sub">${String(g.pct).replace(".", ",")}%</span>` : "—"}</td>
+      <td class="num"><div class="wa-cell"><input type="text" class="wa-in" data-wa-in="${i}" value="${esc(waCfgOf(g).wa || "")}" placeholder="(31) 99999-9999" aria-label="WhatsApp de ${esc(g.nome)}">
+        <button class="btn btn-wa${waNumber(waCfgOf(g).wa || "") ? "" : " off"}" type="button" data-wa="${i}" title="Baixar o PDF e abrir o WhatsApp Web de ${esc(g.nome)}">${WA_ICON}<span>Enviar</span></button></div></td>
       <td class="num" style="white-space:nowrap"><button class="btn" type="button" data-pdf="${i}">PDF</button> <button class="btn" type="button" data-xls="${i}">Excel</button></td></tr>`).join("")}</tbody></table></div>
     <p class="note" id="bolNote" hidden>Com “Incluir os boletos em PDF”, o zip vem com uma pasta por voluntário e a lista dos boletos. Extraia o zip em Downloads e dê dois cliques no atalho “BAIXAR BOLETOS” da sua Área de Trabalho (ou no que vem dentro da pasta, quando o Windows extrair): cada boleto vai para a pasta do voluntário, ao lado do relatório. Só entram os boletos que ainda podem ser pagos (vencidos há até o número de dias escolhido).</p>
     <p class="note">Arquivos “GERAL” repetem os boletos dos voluntários daquela cooperativa. Boletos com veículos de cooperativas diferentes entram no arquivo de cada uma.</p>`;
@@ -951,7 +969,25 @@ document.getElementById("volRows").addEventListener("change", e => {
 document.getElementById("resetBtn").addEventListener("click", () => {
   cfg = JSON.parse(JSON.stringify(DEFAULTS)); saveCfg(); renderCfg(); renderOut();
 });
+document.getElementById("out").addEventListener("change", e => {
+  const inp = e.target.closest("[data-wa-in]"); if (!inp) return;
+  const g = groups[+inp.dataset.waIn]; waCfgOf(g).wa = inp.value.trim(); saveCfg(); renderOut();
+});
 document.getElementById("out").addEventListener("click", async e => {
+  const w = e.target.closest("[data-wa]");
+  if (w) {
+    const g = groups[+w.dataset.wa];
+    const inp = document.querySelector(`[data-wa-in="${w.dataset.wa}"]`);
+    if (inp && inp.value.trim() !== (waCfgOf(g).wa || "")) { waCfgOf(g).wa = inp.value.trim(); saveCfg(); }
+    const num = waNumber(waCfgOf(g).wa || "");
+    const msg = document.getElementById("dlMsg");
+    if (!num) { msg.className = "msg bad"; msg.textContent = `Digite o WhatsApp de ${g.nome} na linha do arquivo para enviar.`; if (inp) inp.focus(); return; }
+    const blob = makePdf(g);
+    window.open(`https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(g))}`, "nexa-whatsapp");
+    await saveFile(g.file, blob);
+    msg.className = "msg ok"; msg.textContent = `PDF baixado e WhatsApp Web aberto na conversa de ${g.nome}. Arraste o arquivo “${g.file}” para a conversa e envie.`;
+    return;
+  }
   const b = e.target.closest("[data-pdf],[data-xls]"); if (!b) return;
   if (b.dataset.pdf != null) { const g = groups[+b.dataset.pdf]; await saveFile(g.file, makePdf(g)); }
   else { const g = groups[+b.dataset.xls]; await saveFile(g.file.replace(/\.pdf$/, ".xlsx"), await makeXlsx(g)); }
