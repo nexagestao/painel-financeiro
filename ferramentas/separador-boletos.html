@@ -787,15 +787,21 @@ function waMsg(gs) {
                                          : (g.set.sections || []).filter(d => g.rows.some(r => r.vo === d))))]
                  .sort((a, b) => parseDate(a) - parseDate(b));
   const temGeral = gs.some(g => !g.set.venc && g.rows.some(r => !(g.set.sections || []).includes(r.vo)));
-  const prazo = d => { const lim = parseDate(d); lim.setDate(lim.getDate() + DIAS_PRAZO);
+  const limite = d => { const lim = parseDate(d); lim.setDate(lim.getDate() + DIAS_PRAZO); return lim; };
+  const prazo = d => { const lim = limite(d);
     return lim.getTime() === hoje.getTime() ? `HOJE, ${fmtD(lim).slice(0, 5)}` : fmtD(lim).slice(0, 5); };
+  // datas cujo prazo sem revistoria já terminou não são oferecidas como "pode pagar"
+  const vencidas = datas.filter(d => limite(d) < hoje), abertas = datas.filter(d => limite(d) >= hoje);
   const partes = ["Olá!"];
+  if (vencidas.length)
+    partes.push(`Segue o relatório de inadimplência com vencimento em ${vencidas.map(ddmm).join(", ").replace(/, ([^,]*)$/, " e $1")}. O prazo para pagamento sem revistoria terminou em ${vencidas.map(d => fmtD(limite(d)).slice(0, 5)).join(", ").replace(/, ([^,]*)$/, " e $1")}, então esses associados já precisam passar por revistoria para atualizar o boleto e reativar a placa.`);
+  datas.length = 0; datas.push(...abertas);
   if (datas.length === 1)
     partes.push(`Segue o relatório de inadimplência com vencimento em ${ddmm(datas[0])}. Os associados com essa data de vencimento poderão realizar o pagamento até ${prazo(datas[0])}, sem necessidade de revistoria.`);
   else if (datas.length > 1)
     partes.push(`Segue o relatório de inadimplência com vencimento em ${datas.map(ddmm).join(", ").replace(/, ([^,]*)$/, " e $1")}. Os associados com essas datas de vencimento poderão realizar o pagamento sem necessidade de revistoria até: ${datas.map(d => `${ddmm(d)} → ${prazo(d)}`).join("; ")}.`);
   if (temGeral)
-    partes.push(`${datas.length ? "Encaminho também" : "Segue"} o relatório de inadimplência geral, que contempla os associados que já precisam passar por revistoria para atualização do boleto e reativação da placa.`);
+    partes.push(`${datas.length || vencidas.length ? "Encaminho também" : "Segue"} o relatório de inadimplência geral, que contempla os associados que já precisam passar por revistoria para atualização do boleto e reativação da placa.`);
   partes.push("Caso algum associado solicite a reativação da placa, me encaminhem por aqui para que eu possa enviar o link de revistoria.");
   partes.push("Qualquer dúvida, estou à disposição!");
   return partes.join("\n\n");
