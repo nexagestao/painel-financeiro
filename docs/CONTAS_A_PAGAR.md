@@ -115,7 +115,7 @@ No detalhe de uma despesa sem repetição aparece o botão **"Criar repetição"
 ## Base de placas (relatório do SGA)
 - Tabela `placas`: placa (só letras e números, maiúsculas), matrícula, associado, voluntário, cooperativa e `ativa`. Só o administrador lê, porque há dados pessoais. A escrita é feita só pela função `placas_importar`.
 - **Importar ou atualizar:** em Contas a Pagar › "Cooperativas, voluntários e placas" › aba **Placas**, escolha o relatório do SGA (.xls, que é uma tabela HTML, .xlsx ou .csv) com as colunas Nome, Matrícula Associado, Placa, Voluntário e Cooperativa.
-  - Sempre aparece uma **prévia** antes de gravar: novas, alteradas, iguais, ausentes, sem placa, repetidas com dados diferentes e fora do padrão.
+  - Sempre aparece uma **prévia** antes de gravar: novas, alteradas, iguais, ausentes, veículos 0km, sem placa e sem nome, repetidas com dados diferentes e fora do padrão.
   - Opção de inativar as placas que não vieram no relatório.
   - Cooperativas e voluntários novos entram no cadastro com a grafia do SGA (sem espaço duplo). O voluntário fica ligado à cooperativa em que mais aparece.
   - Cada importação fica registrada em `importacoes` (abas = "Base de placas (SGA)"). Alterações e inativações ficam na `auditoria`.
@@ -124,6 +124,12 @@ No detalhe de uma despesa sem repetição aparece o botão **"Criar repetição"
   - Placa inativa → aviso, e só preenche se você clicar em "Usar mesmo assim".
   - Ao abrir uma despesa já salva, a tela mostra se os dados conferem com a base ou estão diferentes (com o botão "Usar os dados da base").
   - Tudo pode ser corrigido à mão, e a alteração fica no histórico da despesa.
+- **Veículo 0km (ainda sem placa):** os dados vêm pelo **nome do associado** (migration 29).
+  - Na importação, as linhas do SGA sem placa e com nome entram como veículo 0km (`placas.placa` vazia, uma por associado + matrícula). Só ficam de fora as linhas sem placa e sem nome. "0KM" escrito na coluna Placa também conta como 0km.
+  - Na despesa, marque "Veículo 0km": a placa fica gravada como `0KM` e vale como placa preenchida nas categorias 2.1, 2.2 e 2.3. O campo Associado sugere nomes da base; ao escolher, cooperativa e voluntário são preenchidos. Busca exata pelo nome (sem acento, maiúsculas, espaço simples), em todos os veículos do associado, com e sem placa.
+  - Se o associado tiver cooperativa ou voluntário diferentes entre os veículos, a tela mostra as opções para escolher.
+  - Com placa preenchida (e na base), quem manda é a placa.
+  - Rateio por placa: a linha aceita placa vazia (ou `0KM`) com o associado. Linhas 0KM não podem repetir o associado.
 - Placa repetida no arquivo com dados diferentes **não entra**: o sistema não escolhe sozinho.
 
 ## Documentos do Drive (só banco, tela ainda não feita)
@@ -300,6 +306,7 @@ Menu **Cobrança › Separador de Boletos**, para todos os perfis. É a ferramen
 | `20261208_22_fornecedor_dispensa_dados_veiculo.sql` | `fornecedores.dispensa_dados_veiculo`: o fornecedor marcado (HUB) dispensa placa, cooperativa, voluntário e associado mesmo em sinistro, assistência e rastreador (`pagar_salvar` e a tela). |
 | `20261208_23_pagar_rateio_placa.sql` | `pagar_salvar` aceita rateio por placa (`{placa, cooperativa, valor}` por linha): valida placas distintas, cooperativa cadastrada em cada linha e soma = valor da despesa; calcula o `pct`. |
 | `20261208_24_conta_hub.sql` | `contas_bancarias.tipo` (banco/adiantamento), conta 4.1.02 Adiantamentos à HUB, conta "HUB — Adiantamentos" e trava em `pagar_registrar_pagamento` (envio não sai da própria conta HUB). |
+| `20261216_29_associado_0km.sql` | Veículo 0km: `placas.placa` aceita vazio (índice único por associado + matrícula); `placas_importar` guarda as linhas sem placa com nome e informa `zero_km`; `pagar_salvar` aceita linha `0KM` + associado no rateio por placa. |
 | `20261206_10_cap_criar_serie.sql` | `pagar_criar_serie`: transforma um lançamento solto em repetição, aproveitando os lançamentos soltos já existentes nas datas seguintes (com prévia). |
 
 Todas as funções de escrita conferem a permissão no banco. A tela só esconde botões, o que não é segurança.
