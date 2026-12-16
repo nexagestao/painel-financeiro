@@ -126,9 +126,9 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
     <div class="step-h"><span class="n">ETAPA 1</span><h2 id="s1">Relatório do SGA</h2><span class="aside">Relatório de Boletos → exportar Excel</span></div>
     <div class="drop" id="drop" tabindex="0" role="button" aria-label="Escolher arquivo do SGA">
       <strong>Arraste o arquivo .xls aqui ou clique para escolher</strong>
-      <span>O arquivo é lido só no seu navegador; nada é enviado para fora.</span>
+      <span>Pode soltar mais de um, por exemplo o de vencidos e o de a vencer. O arquivo é lido só no seu navegador; nada é enviado para fora.</span>
     </div>
-    <input type="file" id="file" accept=".xls,.html,.htm" hidden>
+    <input type="file" id="file" accept=".xls,.html,.htm" multiple hidden>
     <div class="status" id="status"></div>
   </section>
 
@@ -517,8 +517,9 @@ function makePdf(G) {
       headStyles: {fontStyle: "bold", lineWidth: {bottom: 0.5}, lineColor: 20},
       columnStyles: data.hasLink ? {0: {cellWidth: 52}, 4: {halign: "right"}, 5: {cellWidth: 40}, 6: {cellWidth: 40}}
                                  : {0: {cellWidth: 58}, 4: {halign: "right"}, 5: {cellWidth: 46}, 6: {cellWidth: 46}},
-      didParseCell: d => { if (d.section === "body" && d.column.index === linkCol && sec.rows[d.row.index].link) { d.cell.styles.textColor = [29, 78, 216]; d.cell.styles.fontStyle = "bold"; } },
-      didDrawCell: d => { if (d.section === "body" && d.column.index === linkCol) { const u = sec.rows[d.row.index].link; if (u) doc.link(d.cell.x, d.cell.y, d.cell.width, d.cell.height, {url: u}); } },
+      rowPageBreak: "avoid",
+      didParseCell: d => { const rr = sec.rows[d.row.index]; if (d.section === "body" && d.column.index === linkCol && rr && rr.link) { d.cell.styles.textColor = [29, 78, 216]; d.cell.styles.fontStyle = "bold"; } },
+      didDrawCell: d => { const rr = sec.rows[d.row.index]; if (d.section === "body" && d.column.index === linkCol && rr && rr.link) doc.link(d.cell.x, d.cell.y, d.cell.width, d.cell.height, {url: rr.link}); },
     });
     y = doc.lastAutoTable.finalY + 7;
   }
@@ -698,14 +699,14 @@ function renderStatus() {
   if (!data) { el.innerHTML = ""; return; }
   const all = data.rows, ab = all.filter(r => r.sit === "ABERTO");
   const sum = all.reduce((s, r) => s + r.v, 0);
-  const R = data.resumo;
-  const okQ = R.qtd == null || R.qtd === all.length, okV = R.valor == null || Math.abs(R.valor - sum) < 0.01;
+  const R = data.resumo, multi = (data.files || []).length > 1;
+  const okQ = multi ? data.files.every(f => f.ok) : (R.qtd == null || R.qtd === all.length), okV = multi ? true : (R.valor == null || Math.abs(R.valor - sum) < 0.01);
   const others = all.length - ab.length;
   el.innerHTML = `
-    <span class="pill">${esc(data.fileName)}</span>
+    <span class="pill">${multi ? `${data.files.length} arquivos: ` : ""}${esc(data.fileName)}</span>
     ${data.pos ? `<span class="pill">Posição do SGA: ${esc(data.pos)}</span>` : ""}
     <span class="pill">${ab.length} boletos em aberto · ${brl(ab.reduce((s, r) => s + r.v, 0))}</span>
-    <span class="pill ${okQ && okV ? "ok" : "bad"}">${okQ && okV ? "Confere com o resumo do SGA" : `Não confere com o resumo do SGA (${R.qtd} boletos · ${brl(R.valor || 0)})`}</span>
+    <span class="pill ${okQ && okV ? "ok" : "bad"}">${okQ && okV ? "Confere com o resumo do SGA" : (multi ? `Não confere com o resumo do SGA em: ${esc(data.files.filter(f => !f.ok).map(f => f.name).join(", "))}` : `Não confere com o resumo do SGA (${R.qtd} boletos · ${brl(R.valor || 0)})`)}</span>
     ${others ? `<span class="pill warn">${others} boletos pagos/cancelados ignorados</span>` : ""}
     ${data.hasLink ? `<span class="pill ok">Link do boleto em ${ab.filter(r => r.link).length} de ${ab.length} boletos</span>` : `<span class="pill">Sem coluna “2ª Via Boleto”: os relatórios saem sem link</span>`}`;
 }
@@ -766,7 +767,7 @@ function renderOut() {
       <td class="num">${g.rows.length}</td><td class="num">${brl(g.total)}</td>
       <td class="num">${g.pct > 0 ? `<span class="gain">${brl(g.total * g.pct / 100)}</span><span class="sub">${String(g.pct).replace(".", ",")}%</span>` : "—"}</td>
       <td class="num" style="white-space:nowrap"><button class="btn" type="button" data-pdf="${i}">PDF</button> <button class="btn" type="button" data-xls="${i}">Excel</button></td></tr>`).join("")}</tbody></table></div>
-    <p class="note" id="bolNote" hidden>Com “Incluir os boletos em PDF”, o zip vem com uma pasta por voluntário e a lista dos boletos. Extraia o zip em Downloads e dê dois cliques em “BAIXAR BOLETOS” (dentro da pasta extraída): cada boleto vai para a pasta do voluntário, ao lado do relatório. Só entram os boletos que ainda podem ser pagos (vencidos há até o número de dias escolhido).</p>
+    <p class="note" id="bolNote" hidden>Com “Incluir os boletos em PDF”, o zip vem com uma pasta por voluntário e a lista dos boletos. Extraia o zip em Downloads e dê dois cliques no atalho “BAIXAR BOLETOS” da sua Área de Trabalho (ou no que vem dentro da pasta, quando o Windows extrair): cada boleto vai para a pasta do voluntário, ao lado do relatório. Só entram os boletos que ainda podem ser pagos (vencidos há até o número de dias escolhido).</p>
     <p class="note">Arquivos “GERAL” repetem os boletos dos voluntários daquela cooperativa. Boletos com veículos de cooperativas diferentes entram no arquivo de cada uma.</p>`;
   zipBtn.disabled = false; document.getElementById("bookBtn").disabled = false;
   document.getElementById("incBol").disabled = !data.hasLink;
@@ -835,7 +836,12 @@ function renderAt() {
             <button class="btn" type="button" data-act="copy">Copiar mensagem</button>
             <a class="btn primary" data-act="wa" href="#" target="_blank" rel="noopener" style="padding:6px 12px;font-size:13px">Abrir no WhatsApp</a>
           </div>
-          ${st.k === "re" ? `<div class="react"><input type="text" data-act="react" placeholder="Cole aqui o link de reativação gerado no site da ${esc(EMP.nome)}" aria-label="Link de reativação"></div>` : ""}
+          ${st.k === "re" ? `<div class="react">
+              <button class="btn" type="button" data-act="cp" data-v="${esc(r.nome)}">Copiar nome</button>
+              <button class="btn" type="button" data-act="cp" data-v="${esc(r.placas[0] || "")}">Copiar placa</button>
+              ${EMP.k === "AGIBENS" ? `<a class="btn" href="https://grupoaliabrasil.com.br/admin" target="_blank" rel="noopener">Abrir Vistoria (Agibens)</a>` : ""}
+              <input type="text" data-act="react" placeholder="Cole aqui o link de reativação gerado no site da ${esc(EMP.nome)}" aria-label="Link de reativação"></div>
+              ${EMP.k === "AGIBENS" ? `<p class="note" style="grid-column:1/-1;margin:0">No painel da Agibens: Vistoria → Revistoria → Revistoria AUTO → nome e placa (clique na lupa) → Vistoria feita por: Associado → Criar e Gerar Link → copie o link na linha da lista e cole acima.</p>` : ""}` : ""}
           <textarea aria-label="Mensagem">${esc(msgFor(r, st, ""))}</textarea>
         </div>`; }).join("")}
     </div>`;
@@ -857,21 +863,38 @@ drop.addEventListener("click", () => file.click());
 drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); file.click(); } });
 drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
 drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
-file.addEventListener("change", () => { if (file.files[0]) load(file.files[0]); file.value = ""; });
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files.length) load([...e.dataTransfer.files]); });
+file.addEventListener("change", () => { if (file.files.length) load([...file.files]); file.value = ""; });
 
-function load(f) {
+function readText(f) { return new Promise((ok, bad) => { const rd = new FileReader(); rd.onload = () => ok(rd.result); rd.onerror = bad; rd.readAsText(f, "utf-8"); }); }
+async function load(files) {
   const st = document.getElementById("status");
-  if (/\.pdf$/i.test(f.name)) { st.innerHTML = `<span class="pill bad">Este é um PDF. Exporte o Relatório de Boletos do SGA em Excel (.xls) e solte aqui.</span>`; return; }
-  const rd = new FileReader();
-  rd.onload = () => {
-    try {
-      data = parseSGA(rd.result); data.fileName = f.name; sepDates = new Set();
-      document.getElementById("posDate").value = data.posDate || new Date().toLocaleDateString("pt-BR");
-      renderAll();
-    } catch (err) { data = null; st.innerHTML = `<span class="pill bad">${esc(err.message)}</span>`; }
-  };
-  rd.readAsText(f, "utf-8");
+  const pdf = files.find(f => /\.pdf$/i.test(f.name));
+  if (pdf) { st.innerHTML = `<span class="pill bad">${esc(pdf.name)} é um PDF. Exporte o Relatório de Boletos do SGA em Excel (.xls) e solte aqui.</span>`; return; }
+  try {
+    const parts = [];
+    for (const f of files) {
+      const d = parseSGA(await readText(f));
+      const sum = d.rows.reduce((a, r) => a + r.v, 0);
+      d.ok = (d.resumo.qtd == null || d.resumo.qtd === d.rows.length) && (d.resumo.valor == null || Math.abs(d.resumo.valor - sum) < 0.01);
+      d.fileName = f.name; parts.push(d);
+    }
+    if (parts.length === 1) { data = parts[0]; data.files = [{name: data.fileName, ok: data.ok}]; }
+    else {
+      const seen = new Set(), rows = [];
+      for (const d of parts) for (const r of d.rows) {
+        const k = r.link || `${r.nome}|${r.vo}|${r.v}|${r.placas.join(",")}`;
+        if (seen.has(k)) continue; seen.add(k); rows.push(r);
+      }
+      const latest = parts.slice().sort((a, b) => (parseDate(b.posDate) || 0) - (parseDate(a.posDate) || 0))[0];
+      data = {rows, resumo: {}, pos: latest.pos, posDate: latest.posDate, user: latest.user,
+              hasVd: parts.some(d => d.hasVd), hasLink: parts.some(d => d.hasLink),
+              fileName: parts.map(d => d.fileName).join(" + "), files: parts.map(d => ({name: d.fileName, ok: d.ok}))};
+    }
+    sepDates = new Set();
+    document.getElementById("posDate").value = data.posDate || new Date().toLocaleDateString("pt-BR");
+    renderAll();
+  } catch (err) { data = null; st.innerHTML = `<span class="pill bad">${esc(err.message)}</span>`; }
 }
 document.getElementById("dates").addEventListener("click", e => {
   const b = e.target.closest(".chip"); if (!b) return;
@@ -899,6 +922,8 @@ document.getElementById("atOut").addEventListener("input", e => {
   updWa(el);
 });
 document.getElementById("atOut").addEventListener("click", async e => {
+  const c = e.target.closest('[data-act="cp"]');
+  if (c) { const t0 = c.textContent; try { await navigator.clipboard.writeText(c.dataset.v); c.textContent = "Copiado!"; } catch (err) { c.textContent = c.dataset.v; } setTimeout(() => { c.textContent = t0; }, 1800); return; }
   const b = e.target.closest('[data-act="copy"]'); if (!b) return;
   const ta = b.closest(".bol").querySelector("textarea");
   try { await navigator.clipboard.writeText(ta.value); b.textContent = "Copiado!"; }
@@ -974,7 +999,7 @@ document.getElementById("zipBtn").addEventListener("click", async () => {
     if (withBol) {
       msg.className = "msg";
       msg.textContent = list.length
-        ? `Zip pronto, com ${list.length} boletos para baixar (vencidos há até ${dias} dias). Extraia o zip em Downloads e dê dois cliques em “BAIXAR BOLETOS”, dentro da pasta extraída.`
+        ? `Zip pronto, com ${list.length} boletos para baixar (vencidos há até ${dias} dias). Extraia o zip em Downloads e dê dois cliques no atalho “BAIXAR BOLETOS ${EMP.up}” da Área de Trabalho. (Se o Windows tiver extraído o “BAIXAR BOLETOS” de dentro da pasta, ele também serve.)`
         : `Zip pronto só com os relatórios: nenhum boleto vencido há até ${dias} dias.`;
     }
   } finally { btn.disabled = false; btn.textContent = "Baixar tudo (.zip)"; }
