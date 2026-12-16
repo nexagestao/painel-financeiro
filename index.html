@@ -10747,7 +10747,7 @@ function renderSeparador(){
   const emp = state.empresa;
   const q = 'emp='+encodeURIComponent(emp)+'&nome='+encodeURIComponent(EMPRESAS[emp].curto)+(BRAND[emp]&&BRAND[emp].logoUrl?'&logo='+encodeURIComponent(BRAND[emp].logoUrl):'');
   $('content').innerHTML = pageHead('Separador de Boletos', 'Solte o relatório de boletos exportado do SGA (.xls) e baixe um PDF por consultor, com o nome dele no início do arquivo. O arquivo é lido só no seu navegador.')+
-    '<iframe class="sep-frame" title="Separador de Boletos" src="ferramentas/separador-boletos.html?'+q+'"></iframe>';
+    '<iframe class="sep-frame" title="Separador de Boletos" src="ferramentas/separador-boletos.html?'+q+'&v='+Date.now()+'"></iframe>';  // v= evita abrir a versão antiga guardada pelo navegador
 }
 /* =========================== ROTINA (atividades da equipe) =========================== */
 /* Divisão de atividades e calendário de cobrança da Agibens (tabelas rotina_atividades,
