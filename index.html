@@ -10977,6 +10977,7 @@ function render(){
 const SUPABASE_URL = 'https://vrmyhpnouuiskdwovdnc.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZybXlocG5vdXVpc2tkd292ZG5jIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU1NTE0NTQsImV4cCI6MjEwMTEyNzQ1NH0.teuD7j3-20c10IC7KV9EMpXGrYt4Dy5TSzvR4jmmEEw';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+window.sb = sb;  // ferramentas em iframe (Separador de Boletos) usam o mesmo login para baixar os boletos
 let currentUser = null;
 const HYDRATED = {};
 function temBaseReal(emp){ return !!HYDRATED[emp||state.empresa]; }
