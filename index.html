@@ -1244,7 +1244,11 @@ const NAV = [
     {id:'rec_negociacoes', n:'Negociações', ic:'file'}]},
   {sec:'Administração', items:[{id:'admin', n:'Administração', ic:'settings'}]}
 ];
-function podeVer(id){ if(id==='rh_painel') return !!(typeof RH!=='undefined' && RH.pode); if(String(id).startsWith('rec_')) return !!(typeof REC!=='undefined' && REC.papel); return PERFIS[state.role].mods.includes(id); }
+/* Módulos liberados a um usuário específico, além do perfil dele (só vale no perfil real, não na simulação). */
+const MODS_EXTRA_USUARIO = {
+  'b6fc2005-21b4-49eb-bb83-8e54607dcf86': ['pagar']   // Urania Maulaz (Diretoria) — Contas a Pagar
+};
+function podeVer(id){ if(id==='rh_painel') return !!(typeof RH!=='undefined' && RH.pode); if(String(id).startsWith('rec_')) return !!(typeof REC!=='undefined' && REC.papel); if(PERFIS[state.role].mods.includes(id)) return true; return !!(currentUser && state.role===currentUser.perfil && (MODS_EXTRA_USUARIO[currentUser.id]||[]).includes(id)); }
 function renderSidebar(){
   const e=EMPRESAS[state.empresa];
   const multiEmpresa=((currentUser&&currentUser.empresas)||[]).length>1;
