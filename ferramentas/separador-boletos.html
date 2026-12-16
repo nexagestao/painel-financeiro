@@ -182,8 +182,8 @@ details.adv[open]{padding-bottom:18px}
         <div class="chips" id="dates" style="margin-top:8px"></div>
         <div class="row" style="margin-top:10px">
           <div class="seg" role="radiogroup" aria-label="Vencimento vigente no relatório" id="modeSeg">
-            <button type="button" role="radio" data-mode="junto" aria-checked="true">Junto com a inadimplência, num PDF só</button>
-            <button type="button" role="radio" data-mode="separado" aria-checked="false">Em PDF separado</button>
+            <button type="button" role="radio" data-mode="separado" aria-checked="true">Dois PDFs: vencimento e inadimplência geral</button>
+            <button type="button" role="radio" data-mode="junto" aria-checked="false">Tudo num PDF só</button>
           </div>
           <span class="note" id="modeNote"></span>
         </div>
@@ -270,7 +270,11 @@ let LOGO = null, LOGO_FMT = "PNG", LOGO_RATIO = 360 / 133;
     const b = await (await fetch(EMP.logo)).blob();
     const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(b); });
     const img = new Image(); await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
-    LOGO = url; LOGO_FMT = /jpe?g/i.test(b.type) ? "JPEG" : "PNG"; LOGO_RATIO = (img.naturalWidth || 360) / (img.naturalHeight || 133);
+    LOGO_RATIO = (img.naturalWidth || 360) / (img.naturalHeight || 133);
+    const k = Math.min(1, 260 / Math.max(img.naturalWidth, img.naturalHeight)), cv = document.createElement("canvas");
+    cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+    const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    LOGO = cv.toDataURL("image/jpeg", 0.9); LOGO_FMT = "JPEG";
     const el = document.getElementById("logoImg"); el.src = url; el.alt = EMP.nome; el.hidden = false;
   } catch (e) { document.getElementById("empNome").hidden = false; }
 })();
@@ -282,7 +286,7 @@ const brl = v => "R$ " + v.toLocaleString("pt-BR", {minimumFractionDigits: 2, ma
 const num2 = v => v.toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const parseDate = s => { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(s || ""); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
-const safeName = s => s.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
+const safeName = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
 const upperName = s => (s || "").toUpperCase();
 
 /* ---------- ajustes (salvos no navegador) ---------- */
@@ -357,12 +361,12 @@ function volCfg(key, allKeys) {
 /* ---------- leitura do .xls (HTML exportado pelo SGA) ---------- */
 let data = null;          // {rows, pos, user, resumo, hasVd}
 let sepDates = new Set(); // vencimentos destacados
-const MODE_KEY = "separador-modo2-" + EMP.k;
-let mode = "junto";
+const MODE_KEY = "separador-modo3-" + EMP.k;
+let mode = "separado";
 const FMT_KEY = "separador-formato-" + EMP.k;
 let fmt = "pdf";
 try { fmt = localStorage.getItem(FMT_KEY) || "pdf"; } catch (e) {}
-try { mode = localStorage.getItem(MODE_KEY) || "junto"; } catch (e) {}
+try { mode = localStorage.getItem(MODE_KEY) || "separado"; } catch (e) {}
 
 function cellLines(td) {
   const tmp = document.createElement("div");
@@ -454,9 +458,9 @@ function buildGroups() {
   if (mode === "junto") {
     sets = [{tag: `Inadimplentes ${dLabel}`.trim(), kind: "Inadimplentes" + datesSorted.map(d => ` + Venc ${d}`).join(""), venc: false, rows, sections: datesSorted}];
   } else {
-    sets = [{tag: `Inadimplentes ${dLabel}`.trim(), kind: "Inadimplentes", venc: false, rows: rows.filter(r => !sepDates.has(r.vo))}];
+    sets = [{tag: `Inadimplência geral ${dLabel}`.trim(), kind: "Inadimplência geral (precisa de revistoria)", venc: false, rows: rows.filter(r => !sepDates.has(r.vo))}];
     datesSorted.forEach(d =>
-      sets.push({tag: `Venc ${d.replace(/\//g, "-")}`, kind: `Vencimento ${d}`, venc: true, rows: rows.filter(r => r.vo === d)}));
+      sets.push({tag: `Vencimento ${d.replace(/\//g, "-")}`, kind: `Vencimento ${d}`, venc: true, rows: rows.filter(r => r.vo === d)}));
   }
   const groups = [];
   for (const S of sets) {
@@ -685,7 +689,7 @@ async function makeBook(list) {
   ["Aba", "Arquivo", "Boletos", "Valor em aberto", "Ganhos"].forEach((h, i) => { const c = ix.getCell(1, i + 1); c.value = h; c.font = {bold: true}; c.border = {bottom: {style: "medium"}}; });
   const used = new Set(["RESUMO"]);
   list.forEach((G, i) => {
-    let nm = (G.nome + (G.set.venc ? " " + G.set.tag.replace(/^Venc /, "V ") : "")).replace(/[\[\]:*?\/\\]/g, "-").slice(0, 31);
+    let nm = (G.nome + (G.set.venc ? " " + G.set.tag.replace(/^Vencimento /, "V ") : "")).replace(/[\[\]:*?\/\\]/g, "-").slice(0, 31);
     let base = nm, k = 2; while (used.has(nm.toUpperCase())) nm = (base.slice(0, 28) + " " + k++);
     used.add(nm.toUpperCase());
     fillSheet(wb.addWorksheet(nm), G);
@@ -847,7 +851,7 @@ function renderOut() {
   const vn = document.getElementById("vigNote"), ds = [...sepDates].sort((a, b) => parseDate(a) - parseDate(b));
   vn.hidden = false;
   vn.innerHTML = ds.length
-    ? `Vencimento vigente: <b>${ds.map(d => `${d.slice(0, 5)} (paga até ${prazoTxt(d)})`).join(", ")}</b>. Cada envio leva um PDF com esse vencimento e a inadimplência geral, mais os boletos do vencimento vigente.`
+    ? `Vencimento vigente: <b>${ds.map(d => `${d.slice(0, 5)} (paga até ${prazoTxt(d)})`).join(", ")}</b>. Cada envio baixa o relatório desse vencimento, o relatório de inadimplência geral e os boletos do vencimento vigente.`
     : `Nenhum vencimento dentro dos ${DIAS_PRAZO} dias sem revistoria: o envio leva só a inadimplência geral. Para escolher uma data, abra “Ajustes”.`;
   if (!groups.length) { out.innerHTML = `<div class="empty">Nenhum boleto em aberto neste arquivo.</div>`; zipBtn.disabled = true; document.getElementById("bookBtn").disabled = true; return; }
   const m = new Map();
