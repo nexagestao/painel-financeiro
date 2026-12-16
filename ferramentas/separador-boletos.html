@@ -206,7 +206,7 @@ details.adv[open]{padding-bottom:18px}
         </div>
       </div>
       <div>
-        <strong>Cooperativas e voluntários</strong> <span class="note">Desmarque “Ativo” para tirar da lista quem saiu da base. Aqui também ficam os nomes nos arquivos, a separação por voluntário e o % de ganhos (0 = não mostra o quadro de ganhos no PDF). Fica salvo neste navegador. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></span>
+        <strong>Cooperativas e voluntários</strong> <span class="note">Desmarque “Ativo” para tirar da lista quem saiu da base. Aqui também ficam os nomes nos arquivos, a separação por voluntário e o % de ganhos (0 = não mostra o quadro de ganhos no PDF). Fica salvo no Nexa para todos os usuários da empresa. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></span>
         <h4 class="sub-h">Cooperativas</h4>
         <div class="tablebox"><table>
           <thead><tr><th class="c">Ativo</th><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th></tr></thead>
@@ -339,7 +339,33 @@ function loadCfg() {
   if (saved && saved.vols) Object.assign(base.vols, saved.vols);
   return base;
 }
-function saveCfg() { try { localStorage.setItem(STORE, JSON.stringify(cfg)); } catch (e) {} }
+/* Os ajustes (WhatsApp dos consultores, nomes, ativos, % de ganhos) ficam também no Supabase, na tabela
+   separador_config, para todos os usuários da empresa verem os mesmos. O navegador guarda uma cópia. */
+const EMP_IDS = {AGIBENS: "afa74427-da67-4f1b-9789-bd8d7937284e", DUNORTE: "d375aabf-a539-45c6-bf39-16ea736cad9c"};
+let pushTimer = null;
+function saveCfg() {
+  try { localStorage.setItem(STORE, JSON.stringify(cfg)); } catch (e) {}
+  clearTimeout(pushTimer); pushTimer = setTimeout(pushCfg, 600);
+}
+async function pushCfg() {
+  if (!SB || !EMP_IDS[EMP.k]) return;
+  const {error} = await SB.from("separador_config").upsert({empresa_id: EMP_IDS[EMP.k], cfg, atualizado_em: new Date().toISOString()});
+  if (error) console.error("Separador: não salvou os ajustes no Nexa", error);
+}
+function faltaNoRemoto(local, remoto) {
+  return ["coops", "vols"].some(sec => Object.entries(local[sec] || {}).some(([k, v]) => {
+    const r = (remoto[sec] || {})[k]; return !r || Object.keys(v).some(f => !(f in r)); }));
+}
+async function syncCfg() {
+  if (!SB || !EMP_IDS[EMP.k]) return;
+  const {data: row, error} = await SB.from("separador_config").select("cfg").eq("empresa_id", EMP_IDS[EMP.k]).maybeSingle();
+  if (error) { console.error("Separador: não leu os ajustes do Nexa", error); return; }
+  const remoto = (row && row.cfg) || {};
+  for (const sec of ["coops", "vols"]) for (const [k, v] of Object.entries(remoto[sec] || {})) cfg[sec][k] = Object.assign({}, cfg[sec][k], v);
+  try { localStorage.setItem(STORE, JSON.stringify(cfg)); } catch (e) {}
+  if (!row || faltaNoRemoto(cfg, remoto)) pushCfg();
+  renderCfg(); renderOut();
+}
 
 function coopCfg(key, raw) {
   if (!cfg.coops[key]) {
@@ -1071,7 +1097,12 @@ document.getElementById("volRows").addEventListener("change", e => {
   saveCfg(); renderOut();
 });
 document.getElementById("resetBtn").addEventListener("click", () => {
-  cfg = JSON.parse(JSON.stringify(DEFAULTS)); saveCfg(); renderCfg(); renderOut();
+  const novo = JSON.parse(JSON.stringify(DEFAULTS));
+  for (const sec of ["coops", "vols"]) for (const [k, v] of Object.entries(cfg[sec])) {
+    const keep = {}; if (v.wa) keep.wa = v.wa; if (v.inativo) keep.inativo = true;
+    if (Object.keys(keep).length) novo[sec][k] = Object.assign(novo[sec][k] || {nome: v.nome, pct: 0}, keep);
+  }
+  cfg = novo; saveCfg(); renderCfg(); renderOut();
 });
 document.getElementById("out").addEventListener("change", e => {
   const inp = e.target.closest("[data-wa-in]"); if (!inp) return;
@@ -1224,6 +1255,7 @@ document.getElementById("bookBtn").addEventListener("click", async () => {
 });
 
 renderCfg(); renderMode(); renderFmt(); renderAt();
+syncCfg();
 try { if (localStorage.getItem("separador-aba-" + EMP.k) === "at") document.querySelector('#tabs [data-tab="at"]').click(); } catch (e) {}
 
 (() => { const el = document.getElementById("prazoDias"); if (!el) return; el.value = DIAS_PRAZO;
