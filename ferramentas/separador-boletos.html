@@ -777,12 +777,28 @@ function renderCfg() {
 /* ---------- envio do relatório pelo WhatsApp Web ---------- */
 const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm.01 18.15h-.01a8.23 8.23 0 0 1-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.18 8.18 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.23 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.16.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.01-.38.11-.51.11-.11.25-.29.37-.43.13-.15.17-.25.25-.42.08-.16.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.41-.42-.56-.43h-.48c-.17 0-.43.06-.66.31-.23.25-.86.85-.86 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.52.59.19 1.13.16 1.56.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.29z"/></svg>';
 function waCfgOf(g) { return g.vol ? cfg.vols[g.vol] : cfg.coops[g.coop]; }
-function waMsg(g) {
-  const nome = (g.nome || "").replace(/\s*\(GERAL\)\s*/i, "").trim();
-  const kind = g.set.venc ? g.set.kind.toLowerCase() : "boletos em aberto";
-  let t = `Olá, ${nome}! Segue o relatório de ${kind} da sua carteira (posição do SGA de ${data.pos || data.posDate || ""}): ${g.rows.length} boleto${g.rows.length > 1 ? "s" : ""}, somando ${brl(g.total)}.`;
-  if (g.pct > 0) t += ` Se você receber esses valores, os seus ganhos serão de ${brl(g.total * g.pct / 100)}.`;
-  return t + " O PDF vai em anexo.";
+/* mensagem padrão enviada junto com os relatórios do consultor */
+function waGrupos(g) { const c = waCfgOf(g); return groups.filter(x => waCfgOf(x) === c); }
+function waMsg(gs) {
+  const ddmm = d => d.slice(0, 5);
+  const hoje = today0();
+  // datas de vencimento destacadas que aparecem nos arquivos deste consultor
+  const datas = [...new Set(gs.flatMap(g => g.set.venc ? [g.set.kind.replace("Vencimento ", "")]
+                                         : (g.set.sections || []).filter(d => g.rows.some(r => r.vo === d))))]
+                 .sort((a, b) => parseDate(a) - parseDate(b));
+  const temGeral = gs.some(g => !g.set.venc && g.rows.some(r => !(g.set.sections || []).includes(r.vo)));
+  const prazo = d => { const lim = parseDate(d); lim.setDate(lim.getDate() + DIAS_PRAZO);
+    return lim.getTime() === hoje.getTime() ? `HOJE, ${fmtD(lim).slice(0, 5)}` : fmtD(lim).slice(0, 5); };
+  const partes = ["Olá!"];
+  if (datas.length === 1)
+    partes.push(`Segue o relatório de inadimplência com vencimento em ${ddmm(datas[0])}. Os associados com essa data de vencimento poderão realizar o pagamento até ${prazo(datas[0])}, sem necessidade de revistoria.`);
+  else if (datas.length > 1)
+    partes.push(`Segue o relatório de inadimplência com vencimento em ${datas.map(ddmm).join(", ").replace(/, ([^,]*)$/, " e $1")}. Os associados com essas datas de vencimento poderão realizar o pagamento sem necessidade de revistoria até: ${datas.map(d => `${ddmm(d)} → ${prazo(d)}`).join("; ")}.`);
+  if (temGeral)
+    partes.push(`${datas.length ? "Encaminho também" : "Segue"} o relatório de inadimplência geral, que contempla os associados que já precisam passar por revistoria para atualização do boleto e reativação da placa.`);
+  partes.push("Caso algum associado solicite a reativação da placa, me encaminhem por aqui para que eu possa enviar o link de revistoria.");
+  partes.push("Qualquer dúvida, estou à disposição!");
+  return partes.join("\n\n");
 }
 function renderOut() {
   groups = buildGroups();
@@ -798,7 +814,7 @@ function renderOut() {
       <td class="num">${g.rows.length}</td><td class="num">${brl(g.total)}</td>
       <td class="num">${g.pct > 0 ? `<span class="gain">${brl(g.total * g.pct / 100)}</span><span class="sub">${String(g.pct).replace(".", ",")}%</span>` : "—"}</td>
       <td class="num"><div class="wa-cell"><input type="text" class="wa-in" data-wa-in="${i}" value="${esc(waCfgOf(g).wa || "")}" placeholder="(31) 99999-9999" aria-label="WhatsApp de ${esc(g.nome)}">
-        <button class="btn btn-wa${waNumber(waCfgOf(g).wa || "") ? "" : " off"}" type="button" data-wa="${i}" title="Baixar o PDF e abrir o WhatsApp Web de ${esc(g.nome)}">${WA_ICON}<span>Enviar</span></button></div></td>
+        <button class="btn btn-wa${waNumber(waCfgOf(g).wa || "") ? "" : " off"}" type="button" data-wa="${i}" title="Baixar os relatórios de ${esc(g.nome)} e abrir o WhatsApp Web com a mensagem padrão">${WA_ICON}<span>Enviar</span></button></div></td>
       <td class="num" style="white-space:nowrap"><button class="btn" type="button" data-pdf="${i}">PDF</button> <button class="btn" type="button" data-xls="${i}">Excel</button></td></tr>`).join("")}</tbody></table></div>
     <p class="note" id="bolNote" hidden>Com “Incluir os boletos em PDF”, o zip vem com uma pasta por voluntário e a lista dos boletos. Extraia o zip em Downloads e dê dois cliques no atalho “BAIXAR BOLETOS” da sua Área de Trabalho (ou no que vem dentro da pasta, quando o Windows extrair): cada boleto vai para a pasta do voluntário, ao lado do relatório. Só entram os boletos que ainda podem ser pagos (vencidos há até o número de dias escolhido).</p>
     <p class="note">Arquivos “GERAL” repetem os boletos dos voluntários daquela cooperativa. Boletos com veículos de cooperativas diferentes entram no arquivo de cada uma.</p>`;
@@ -1008,10 +1024,12 @@ document.getElementById("out").addEventListener("click", async e => {
     const num = waNumber(waCfgOf(g).wa || "");
     const msg = document.getElementById("dlMsg");
     if (!num) { msg.className = "msg bad"; msg.textContent = `Digite o WhatsApp de ${g.nome} na linha do arquivo para enviar.`; if (inp) inp.focus(); return; }
-    const blob = makePdf(g);
-    window.open(`https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(g))}`, "nexa-whatsapp");
-    await saveFile(g.file, blob);
-    msg.className = "msg ok"; msg.textContent = `PDF baixado e WhatsApp Web aberto na conversa de ${g.nome}. Arraste o arquivo “${g.file}” para a conversa e envie.`;
+    const gs = waGrupos(g);                                   // inadimplência geral + vencimento do dia deste consultor
+    const blobs = gs.map(x => [x.file, makePdf(x)]);
+    window.open(`https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(gs))}`, "nexa-whatsapp");
+    for (const [nm, bl] of blobs) { await saveFile(nm, bl); await new Promise(r => setTimeout(r, 400)); }
+    msg.className = "msg ok";
+    msg.textContent = `${blobs.length > 1 ? blobs.length + " PDFs baixados" : "PDF baixado"} e WhatsApp Web aberto na conversa de ${g.nome}. Arraste ${blobs.length > 1 ? "os arquivos" : "o arquivo"} para a conversa e envie: ${blobs.map(x => "“" + x[0] + "”").join(" e ")}.`;
     return;
   }
   const b = e.target.closest("[data-pdf],[data-xls]"); if (!b) return;
