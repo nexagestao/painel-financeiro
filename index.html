@@ -351,6 +351,31 @@ td.clickv:hover{background:var(--accent-soft);color:var(--accent)}
 .cfg-item .mv button:hover{color:var(--accent);border-color:var(--accent)}
 .mini-sel{padding:3px 6px;border:1px solid var(--border);border-radius:6px;font-size:11px;background:var(--surface);color:var(--text2)}
 .perm-check{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+/* ---------- Rotina (atividades e calendário de cobrança) ---------- */
+.rot-topo{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;align-items:start}
+@media(max-width:900px){.rot-topo{grid-template-columns:1fr}}
+.rot-lista{display:flex;flex-direction:column;gap:12px;max-height:290px;overflow:auto}
+.rot-li{display:flex;gap:10px;align-items:flex-start;cursor:pointer;font-size:13px}
+.rot-li input{width:17px;height:17px;margin-top:1px;accent-color:var(--pos);flex:none}
+.rot-tx small,.rot-at small{display:block;color:var(--text2);font-size:11.5px;margin-top:2px}
+.rot-atr{color:var(--neg);font-weight:600}
+.rot-tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap;flex:none}
+.rot-rel{background:#EDE4FB;color:#4C2A85}.rot-c1{background:#FDF0BF;color:#6B4E00}.rot-c2{background:#FFDDBF;color:#7A3A00}.rot-c3{background:#FBD5D5;color:#8A1C1C}
+.rot-scroll{overflow-x:auto}
+.rot-cal{display:grid;grid-template-columns:repeat(7,minmax(118px,1fr));border-top:1px solid var(--border)}
+.rot-dow{padding:8px 10px;font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border)}
+.rot-dia{min-height:104px;padding:6px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
+.rot-dia.fds,.rot-dia.vazio{background:var(--bg)}
+.rot-n{font-size:12px;font-weight:600;color:var(--text2);width:22px;height:22px;display:flex;align-items:center;justify-content:center}
+.rot-dia.hoje .rot-n{background:var(--accent);color:#fff;border-radius:50%}
+.rot-ev{text-align:left;border-radius:7px;padding:4px 7px;font-size:11.5px;line-height:1.3;border:1.5px solid transparent}
+.rot-ev b{display:block;font-weight:600}.rot-ev span{font-size:11px}
+.rot-ev:hover{filter:brightness(.97)}.rot-ev:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.rot-ev.atr{border-color:var(--neg)}
+.rot-ev.ok{background:#D5F2DF;color:#14532D}
+.rot-leg{padding:12px 16px;font-size:12px;color:var(--text2);line-height:2}
+.rot-tbl td.rot-at{white-space:normal;min-width:280px}.rot-tbl td.rot-pz{white-space:normal;min-width:120px}
+.rot-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rot-f{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--text2)}.rot-f.full{grid-column:1/-1}.rot-f .select{width:100%;font-family:inherit}
 @media print{#sidebar,#topbar,.page-actions{display:none}}
 /* ---------- Borderô de Pagamentos ---------- */
 .st-bdagu{color:#B45309;background:#FEF3C7}
@@ -949,8 +974,8 @@ const USUARIOS = [
 const MODULOS_PERM = ['Dashboard','Fluxo de Caixa','DRE','Indicadores','Contas a Pagar','Borderô de Pagamentos','Contas a Receber','Administração'];
 const ACOES_PERM = ['visualizar','exportar','importar','configurar','operar'];
 const PERFIS = {
-  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','conciliacao','cap_hub','receber','dividas','admin','cob_separador'], importar:true, configurar:true, exportar:true},
-  'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','cap_hub','receber','dividas','cob_separador'], importar:true, configurar:false, exportar:true},
+  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','conciliacao','cap_hub','receber','dividas','admin','cob_separador','rotina'], importar:true, configurar:true, exportar:true},
+  'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','cap_hub','receber','dividas','cob_separador','rotina'], importar:true, configurar:false, exportar:true},
   'Diretoria':     {mods:['dashboard','reports','fluxo','dre','cooperativas','dividas','cob_separador'], importar:false, configurar:false, exportar:true},
   'Cliente':       {mods:['dashboard','dre','cooperativas','indicadores','cob_separador'], importar:false, configurar:false, exportar:true},
   'Visualização':  {mods:['dashboard','cob_separador'], importar:false, configurar:false, exportar:false},
@@ -1218,6 +1243,7 @@ function legend(items){
 /* =========================== SHELL: SIDEBAR / TOPBAR =========================== */
 const NAV = [
   {sec:'Visão Geral', items:[{id:'dashboard', n:'Dashboard', ic:'home'},{id:'reports', n:'Reports', ic:'report'}]},
+  {sec:'Equipe', items:[{id:'rotina', n:'Rotina', ic:'calendar'}]},
   {sec:'Análises gerenciais', items:[
     {id:'fluxo', n:'Fluxo de Caixa', ic:'flow'},
     {id:'dre', n:'DRE', ic:'file'},
@@ -1248,7 +1274,7 @@ const NAV = [
 const MODS_EXTRA_USUARIO = {
   'b6fc2005-21b4-49eb-bb83-8e54607dcf86': ['pagar']   // Urania Maulaz (Diretoria) — Contas a Pagar
 };
-function podeVer(id){ if(id==='rh_painel') return !!(typeof RH!=='undefined' && RH.pode); if(String(id).startsWith('rec_')) return !!(typeof REC!=='undefined' && REC.papel); if(PERFIS[state.role].mods.includes(id)) return true; return !!(currentUser && state.role===currentUser.perfil && (MODS_EXTRA_USUARIO[currentUser.id]||[]).includes(id)); }
+function podeVer(id){ if(id==='rotina' && state.empresa!=='AGIBENS') return false; if(id==='rh_painel') return !!(typeof RH!=='undefined' && RH.pode); if(String(id).startsWith('rec_')) return !!(typeof REC!=='undefined' && REC.papel); if(PERFIS[state.role].mods.includes(id)) return true; return !!(currentUser && state.role===currentUser.perfil && (MODS_EXTRA_USUARIO[currentUser.id]||[]).includes(id)); }
 function renderSidebar(){
   const e=EMPRESAS[state.empresa];
   const multiEmpresa=((currentUser&&currentUser.empresas)||[]).length>1;
@@ -10719,6 +10745,153 @@ function renderSeparador(){
   $('content').innerHTML = pageHead('Separador de Boletos', 'Solte o relatório de boletos exportado do SGA (.xls) e baixe um PDF por consultor, com o nome dele no início do arquivo. O arquivo é lido só no seu navegador.')+
     '<iframe class="sep-frame" title="Separador de Boletos" src="ferramentas/separador-boletos.html?'+q+'"></iframe>';
 }
+/* =========================== ROTINA (atividades da equipe) =========================== */
+/* Divisão de atividades e calendário de cobrança da Agibens (tabelas rotina_atividades e
+   rotina_registros). O calendário é calculado pela regra abaixo; o banco guarda só o que foi
+   feito: uma linha por vencimento e tarefa, com quem marcou e quando. */
+const ROT = {emp:null, ativ:[], reg:{}, erro:null, aba:'cal', mes:null, resp:'', ocupado:{}};
+const ROT_INICIO = '2026-12-10';  // primeiro vencimento controlado (antes disso nada conta como atrasado)
+const ROT_TAREFAS = [
+  {tipo:'relatorio_1', d:1, n:'Relatório + boleto', k:'rel', quem:'Consultores', msg:'Enviar aos consultores o relatório e os boletos do vencimento.'},
+  {tipo:'relatorio_2', d:4, n:'Relatório + boleto', k:'rel', quem:'Consultores', msg:'Enviar aos consultores o relatório e os boletos do vencimento.'},
+  {tipo:'cobranca_1',  d:4, n:'1ª cobrança', k:'c1', quem:'Associados', msg:'Avisar que amanhã é o último dia para pagar sem revistoria.'},
+  {tipo:'relatorio_3', d:5, n:'Relatório + boleto', k:'rel', quem:'Consultores', msg:'Enviar aos consultores o relatório e os boletos do vencimento.'},
+  {tipo:'cobranca_2',  d:5, n:'2ª cobrança', k:'c2', quem:'Associados', msg:'Avisar que hoje é o último dia para pagar sem revistoria.'},
+  {tipo:'cobranca_3',  d:6, n:'3ª cobrança', k:'c3', quem:'Associados', msg:'Avisar que agora precisa de revistoria e oferecer o link.'}
+];
+const ROT_FREQ = ['Diária','Semanal','Por vencimento','Mensal','Sob demanda','Uma vez'];
+const ROT_STATUS = {'A fazer':'st-neutro','Em andamento':'st-aberto','Feito':'st-ok','Travado':'st-erro'};
+const rotAttr = s=>esc(s==null?'':s).replace(/"/g,'&quot;');
+async function rotCarregar(){
+  const emp = state.empresa, id = EMPRESA_IDS[emp];
+  const [a,b] = await Promise.all([
+    sb.from('rotina_atividades').select('*').eq('empresa_id', id).order('ordem').order('created_at'),
+    sb.from('rotina_registros').select('vencimento,tipo,feito_por_nome,feito_em').eq('empresa_id', id).order('vencimento',{ascending:false}).range(0,999)
+  ]);
+  if(state.empresa!==emp) return;
+  ROT.erro = a.error || b.error || null;
+  if(ROT.erro) console.error(ROT.erro);
+  ROT.ativ = a.data || []; ROT.reg = {};
+  (b.data||[]).forEach(r=>{ ROT.reg[r.vencimento+'|'+r.tipo] = r; });
+  ROT.emp = emp;
+}
+/* Vencimentos 05, 10, 15, 20, 25 e 30; em fevereiro o dia 30 vira o último dia do mês. */
+function rotEhVencimento(dt){
+  const dia = dt.getDate(), ult = new Date(dt.getFullYear(), dt.getMonth()+1, 0).getDate();
+  return dia%5===0 || (dt.getMonth()===1 && dia===ult);
+}
+function rotTarefasDia(dt){
+  return ROT_TAREFAS.map(t=>{ const v = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()-t.d);
+    return rotEhVencimento(v) ? {t, venc:isoDate(v), dia:isoDate(dt)} : null; }).filter(Boolean);
+}
+const rotFeito = x=>ROT.reg[x.venc+'|'+x.t.tipo];
+async function rotMarcar(venc, tipo){
+  const k = venc+'|'+tipo; if(ROT.ocupado[k]) return;
+  ROT.ocupado[k] = true;
+  const id = EMPRESA_IDS[ROT.emp];
+  try{
+    if(ROT.reg[k]){
+      const {data, error} = await sb.from('rotina_registros').delete().eq('empresa_id', id).eq('vencimento', venc).eq('tipo', tipo).select('id');
+      if(error || !data.length) throw error || new Error('nada apagado');
+      delete ROT.reg[k];
+    } else {
+      const {data, error} = await sb.from('rotina_registros').insert({empresa_id:id, vencimento:venc, tipo}).select('vencimento,tipo,feito_por_nome,feito_em').single();
+      if(error && error.code==='23505'){ await rotCarregar(); toast('Já estava marcado por outra pessoa'); }
+      else if(error) throw error;
+      else ROT.reg[k] = data;
+    }
+  }catch(e){ console.error(e); toast('Não foi possível salvar. Tente de novo.'); }
+  delete ROT.ocupado[k];
+  if(state.view==='rotina') render();
+}
+function rotMes(passo){
+  ROT.mes = passo ? new Date(ROT.mes.getFullYear(), ROT.mes.getMonth()+passo, 1) : null; render();
+}
+async function renderRotina(){
+  if(ROT.emp!==state.empresa){
+    $('content').innerHTML = pageHead('Rotina')+'<div class="card" style="padding:28px;text-align:center;color:var(--text2)">Carregando…</div>';
+    try{ await rotCarregar(); }catch(e){ console.error(e); ROT.erro = e; ROT.emp = state.empresa; }
+    if(state.view!=='rotina') return;
+  }
+  const abas = '<div class="seg">'+[['cal','Calendário de cobrança'],['ativ','Atividades']].map(([k,n])=>'<button class="'+(ROT.aba===k?'on':'')+'" onclick="ROT.aba=\''+k+'\';render()">'+n+'</button>').join('')+'</div>';
+  if(ROT.erro){ $('content').innerHTML = pageHead('Rotina')+'<div class="card"><div class="empty" style="padding:40px"><div class="t1">Não foi possível carregar a rotina</div><button class="btn sm" style="margin-top:12px" onclick="ROT.emp=null;render()">Tentar de novo</button></div></div>'; return; }
+  $('content').innerHTML = pageHead('Rotina', '', abas)+(ROT.aba==='ativ' ? rotAtividadesHtml() : rotCalendarioHtml());
+}
+function rotLinha(x, atrasada){
+  const f = rotFeito(x);
+  return '<label class="rot-li"><input type="checkbox"'+(f?' checked':'')+' onchange="rotMarcar(\''+x.venc+'\',\''+x.t.tipo+'\')"><span class="rot-tag rot-'+x.t.k+'">'+x.t.n+'</span>'+
+    '<span class="rot-tx"><b>Vencimento '+x.venc.slice(8,10)+'/'+x.venc.slice(5,7)+'</b> · '+x.t.quem+(atrasada?' · <span class="rot-atr">era para '+x.dia.slice(8,10)+'/'+x.dia.slice(5,7)+'</span>':'')+
+    '<small>'+(f?'Feito por '+esc(f.feito_por_nome||'—')+' em '+new Date(f.feito_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):x.t.msg)+'</small></span></label>';
+}
+function rotCalendarioHtml(){
+  const hoje = hojeReal(), hojeIso = isoDate(hoje);
+  if(!ROT.mes) ROT.mes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+  const doDia = rotTarefasDia(hoje), atras = [];
+  for(let i=1;i<=30;i++) rotTarefasDia(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()-i)).forEach(x=>{ if(x.venc>=ROT_INICIO && !rotFeito(x)) atras.push(x); });
+  const bloco = (tit, L, vazio, atr)=>'<div class="card"><div class="card-head"><div class="card-title">'+tit+'</div></div><div class="card-body rot-lista">'+(L.length?L.map(x=>rotLinha(x,atr)).join(''):'<div class="t2" style="color:var(--text2);font-size:12.5px">'+vazio+'</div>')+'</div></div>';
+  let h = '<div class="rot-topo">'+bloco('Hoje · '+fdate(hoje), doDia, 'Nenhum envio ou cobrança programado para hoje.')+bloco('Atrasadas'+(atras.length?' · '+atras.length:''), atras, 'Nada atrasado.', true)+'</div>';
+  const a = ROT.mes.getFullYear(), m = ROT.mes.getMonth(), ult = new Date(a,m+1,0).getDate(), ini = (new Date(a,m,1).getDay()+6)%7;
+  h += '<div class="card"><div class="card-head" style="padding-bottom:12px"><div class="card-title" style="flex:1">'+MESES_LONG[m]+' de '+a+'</div>'+
+    '<button class="btn sm" onclick="rotMes(-1)" title="Mês anterior" aria-label="Mês anterior">‹</button><button class="btn sm" onclick="rotMes(0)">Hoje</button><button class="btn sm" onclick="rotMes(1)" title="Próximo mês" aria-label="Próximo mês">›</button></div>'+
+    '<div class="rot-scroll"><div class="rot-cal">'+['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map(n=>'<div class="rot-dow">'+n+'</div>').join('')+'<div class="rot-dia vazio"></div>'.repeat(ini);
+  for(let d=1; d<=ult; d++){
+    const dt = new Date(a,m,d), iso = isoDate(dt), fds = dt.getDay()===0||dt.getDay()===6;
+    h += '<div class="rot-dia'+(iso===hojeIso?' hoje':'')+(fds?' fds':'')+'"><div class="rot-n">'+d+'</div>'+rotTarefasDia(dt).map(x=>{
+      const f = rotFeito(x), atr = !f && iso<hojeIso && x.venc>=ROT_INICIO;
+      return '<button class="rot-ev rot-'+x.t.k+(f?' ok':'')+(atr?' atr':'')+'" aria-pressed="'+!!f+'" title="'+rotAttr(x.t.msg+(f?' — feito por '+(f.feito_por_nome||'—'):' — clique para marcar como feito'))+'" onclick="rotMarcar(\''+x.venc+'\',\''+x.t.tipo+'\')"><b>'+(f?'✓ ':'')+x.t.n+'</b><span>venc. '+x.venc.slice(8,10)+'/'+x.venc.slice(5,7)+'</span></button>'; }).join('')+'</div>';
+  }
+  h += '</div></div><div class="rot-leg"><span class="rot-tag rot-rel">Relatório + boleto</span> consultores, 1, 4 e 5 dias depois <span class="rot-tag rot-c1">1ª</span> 4 dias: amanhã é o último dia <span class="rot-tag rot-c2">2ª</span> 5 dias: hoje é o último dia <span class="rot-tag rot-c3">3ª</span> 6 dias: já precisa de revistoria. Contorno vermelho: atrasada.</div></div>';
+  return h;
+}
+function rotAtividadesHtml(){
+  const resp = [...new Set(ROT.ativ.map(x=>x.responsavel))];
+  if(ROT.resp && !resp.includes(ROT.resp)) ROT.resp='';
+  const L = ROT.ativ.filter(x=>!ROT.resp || x.responsavel===ROT.resp);
+  let h = '<div class="tit-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><div class="seg">'+[['','Todos',ROT.ativ.length]].concat(resp.map(r=>[r,r,ROT.ativ.filter(x=>x.responsavel===r).length])).map(([k,n,q],i)=>'<button class="'+(ROT.resp===k?'on':'')+'" onclick="rotFiltro('+(i-1)+')">'+esc(n)+' · '+q+'</button>').join('')+'</div>'+
+    '<button class="btn primary sm" style="margin-left:auto" onclick="rotEditar()">'+icon('plus',14)+' Nova atividade</button></div>';
+  h += '<div class="card"><div class="tbl-wrap"><table class="tbl rot-tbl"><thead><tr><th>Atividade</th><th>Responsável</th><th>Frequência</th><th>Prazo</th><th>Status</th><th>Área</th><th>Onde</th></tr></thead><tbody>'+
+    (L.length?L.map(x=>'<tr class="hoverable" onclick="rotEditar(\''+x.id+'\')"><td class="rot-at">'+esc(x.atividade)+(x.observacao?'<small>'+esc(x.observacao)+'</small>':'')+'</td><td>'+esc(x.responsavel)+'</td><td>'+esc(x.frequencia)+'</td><td class="rot-pz">'+esc(x.prazo||'—')+'</td>'+
+      '<td onclick="event.stopPropagation()"><select class="select" aria-label="Status" onchange="rotStatus(\''+x.id+'\',this.value)">'+Object.keys(ROT_STATUS).map(s=>'<option'+(s===x.status?' selected':'')+'>'+s+'</option>').join('')+'</select></td>'+
+      '<td>'+esc(x.area||'—')+'</td><td class="rot-pz">'+esc(x.onde||'—')+'</td></tr>').join(''):'<tr><td colspan="7" style="color:var(--text2)">Nenhuma atividade cadastrada.</td></tr>')+'</tbody></table></div></div>';
+  return h;
+}
+function rotFiltro(i){ ROT.resp = i<0 ? '' : [...new Set(ROT.ativ.map(x=>x.responsavel))][i]; render(); }
+async function rotStatus(id, status){
+  const {data, error} = await sb.from('rotina_atividades').update({status}).eq('id', id).select().single();
+  if(error){ console.error(error); toast('Não foi possível salvar o status'); render(); return; }
+  Object.assign(ROT.ativ.find(x=>x.id===id), data); toast('Status atualizado');
+}
+function rotEditar(id){
+  const x = id ? ROT.ativ.find(a=>a.id===id) : {responsavel:ROT.resp||'', frequencia:'Diária', status:'A fazer'};
+  if(!x) return;
+  const campo = (k,n,ph)=>'<label class="rot-f"><span>'+n+'</span><input id="rot_'+k+'" class="select" value="'+rotAttr(x[k])+'" placeholder="'+(ph||'')+'"></label>';
+  const lista = (k,n,op)=>'<label class="rot-f"><span>'+n+'</span><select id="rot_'+k+'" class="select">'+op.map(o=>'<option'+(o===x[k]?' selected':'')+'>'+o+'</option>').join('')+'</select></label>';
+  openModal('<div class="modal-head"><div class="drawer-title">'+(id?'Editar atividade':'Nova atividade')+'</div></div><div class="modal-body"><div class="rot-form">'+
+    '<label class="rot-f full"><span>Atividade</span><textarea id="rot_atividade" class="select" rows="2">'+esc(x.atividade||'')+'</textarea></label>'+
+    campo('responsavel','Responsável','Kenia ou Gabi')+lista('frequencia','Frequência',ROT_FREQ)+campo('prazo','Prazo')+lista('status','Status',Object.keys(ROT_STATUS))+campo('area','Área')+campo('onde','Onde')+
+    '<label class="rot-f full"><span>Observação</span><textarea id="rot_observacao" class="select" rows="2">'+esc(x.observacao||'')+'</textarea></label></div></div>'+
+    '<div class="modal-foot">'+(id?'<button class="btn sm ghost" style="margin-right:auto;color:var(--neg)" onclick="rotExcluir(\''+id+'\')">Excluir</button>':'')+
+    '<button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" id="rotSalvarBtn" onclick="rotSalvar('+(id?'\''+id+'\'':'')+')">Salvar</button></div>');
+}
+async function rotSalvar(id){
+  const r = {}; ['atividade','responsavel','frequencia','prazo','status','area','onde','observacao'].forEach(k=>{ r[k] = $('rot_'+k).value.trim()||null; });
+  if(!r.atividade || !r.responsavel){ toast('Preencha a atividade e o responsável'); return; }
+  const btn = $('rotSalvarBtn'); btn.disabled = true;
+  const q = id ? sb.from('rotina_atividades').update(r).eq('id', id)
+    : sb.from('rotina_atividades').insert({...r, empresa_id:EMPRESA_IDS[ROT.emp], ordem:Math.max(0,...ROT.ativ.map(x=>x.ordem))+1});
+  const {data, error} = await q.select().single();
+  if(error){ console.error(error); btn.disabled = false; toast('Não foi possível salvar'); return; }
+  if(id) Object.assign(ROT.ativ.find(x=>x.id===id), data); else ROT.ativ.push(data);
+  closeModal(); toast('Atividade salva'); render();
+}
+function rotExcluir(id){
+  const x = ROT.ativ.find(a=>a.id===id);
+  confirmDialog({title:'Excluir atividade', msg:'Excluir "'+x.atividade+'"? Não dá para desfazer.', confirmLabel:'Excluir', onConfirm:async()=>{
+    const {data, error} = await sb.from('rotina_atividades').delete().eq('id', id).select('id');
+    if(error || !data.length){ toast('Não foi possível excluir'); throw error || new Error('nada apagado'); }
+    ROT.ativ = ROT.ativ.filter(a=>a.id!==id); render();
+  }});
+}
 function render(){
   if(currentUser && !empresaAutorizada(state.empresa)){
     const primeira = (currentUser.empresas||[])[0];
@@ -10741,7 +10914,7 @@ function render(){
       '<div class="t2">Buscando os títulos a pagar e a receber no banco de dados.</div></div>';
     return;
   }
-  const views={rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, cob_separador:renderSeparador, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
+  const views={rotina:renderRotina, rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, cob_separador:renderSeparador, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
     indicadores:renderIndicadores, pagar:()=>renderTitulos('pagar'),
     receber:()=>renderTitulos('receber'), bordero:renderBordero, conciliacao:renderConciliacao, cap_hub:renderContaHub, dividas:renderDividas, admin:renderAdmin};
   (views[state.view]||renderDashboard)();
