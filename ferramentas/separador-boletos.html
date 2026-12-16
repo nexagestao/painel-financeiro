@@ -121,6 +121,7 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 @media (max-width:640px){.bol{grid-template-columns:1fr}.bol .acts{justify-content:flex-start}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 details.adv{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:12px 20px}
+tr.inat td{color:var(--text3)} tr.inat input[type=text]{opacity:.6}
 details.adv summary{font-size:13.5px;color:var(--text2)}
 details.adv[open]{padding-bottom:18px}
 .adv-body{display:flex;flex-direction:column;gap:18px}
@@ -205,16 +206,16 @@ details.adv[open]{padding-bottom:18px}
         </div>
       </div>
       <div>
-        <strong>Cooperativas e voluntários</strong> <span class="note">Nomes nos arquivos, separação por voluntário e % de ganhos (0 = não mostra o quadro de ganhos no PDF). Fica salvo neste navegador. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></span>
+        <strong>Cooperativas e voluntários</strong> <span class="note">Desmarque “Ativo” para tirar da lista quem saiu da base. Aqui também ficam os nomes nos arquivos, a separação por voluntário e o % de ganhos (0 = não mostra o quadro de ganhos no PDF). Fica salvo neste navegador. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></span>
         <h4 class="sub-h">Cooperativas</h4>
         <div class="tablebox"><table>
-          <thead><tr><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th></tr></thead>
+          <thead><tr><th class="c">Ativo</th><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th></tr></thead>
           <tbody id="coopRows"></tbody>
         </table></div>
         <div id="volBox">
         <h4 class="sub-h">Voluntários das cooperativas separadas</h4>
         <div class="tablebox"><table>
-          <thead><tr><th>Voluntário</th><th>Cooperativa</th><th>Nome no arquivo</th><th class="num">% ganhos</th></tr></thead>
+          <thead><tr><th class="c">Ativo</th><th>Voluntário</th><th>Cooperativa</th><th>Nome no arquivo</th><th class="num">% ganhos</th></tr></thead>
           <tbody id="volRows"></tbody>
         </table></div>
         </div>
@@ -446,7 +447,9 @@ function rowCoops(r) {
   return out;
 }
 
+let inativosOcultos = new Set();
 function buildGroups() {
+  inativosOcultos = new Set();
   if (!data) return [];
   const sitOk = r => r.sit === "ABERTO";
   const rows = data.rows.filter(sitOk);
@@ -485,6 +488,7 @@ function buildGroups() {
     for (const x of g.values()) {
       const cc = cfg.coops[x.coop];
       const vc = x.vol ? volCfg(x.vol, allVolKeys) : null;
+      if ((x.vol ? vc : cc).inativo) { inativosOcultos.add(x.vol ? vc.nome : cc.nome); continue; }
       const nome = x.vol ? vc.nome : cc.nome;
       const pct = (x.vol ? vc.pct : cc.pct) || 0;
       const total = x.rows.reduce((s, r) => s + r.v, 0);
@@ -766,7 +770,8 @@ function renderCfg() {
   document.getElementById("coopRows").innerHTML = coops.map(k => {
     const raw = data ? (data.rows.find(r => r.coops.includes(k)).coopsRaw[0]) : k;
     const c = coopCfg(k, raw);
-    return `<tr data-k="${esc(k)}">
+    return `<tr data-k="${esc(k)}"${c.inativo ? ' class="inat"' : ""}>
+      <td class="c"><input type="checkbox" data-f="ativo" ${c.inativo ? "" : "checked"} aria-label="Consultor ativo"></td>
       <td>${esc(upperName(k))}</td>
       <td><input type="text" data-f="nome" value="${esc(c.nome)}" aria-label="Nome no arquivo"></td>
       <td><input type="text" data-f="rotulo" value="${esc(c.rotulo)}" aria-label="Rótulo"></td>
@@ -786,11 +791,12 @@ function renderCfg() {
     vrows = Object.entries(cfg.vols).map(([v, c]) => ({c: "", v, raw: v, cfg: c}));
   }
   vrows.sort((a, b) => (a.c + a.raw).localeCompare(b.c + b.raw));
-  document.getElementById("volRows").innerHTML = vrows.length ? vrows.map(x => `<tr data-v="${esc(x.v)}">
+  document.getElementById("volRows").innerHTML = vrows.length ? vrows.map(x => `<tr data-v="${esc(x.v)}"${x.cfg.inativo ? ' class="inat"' : ""}>
+      <td class="c"><input type="checkbox" data-f="ativo" ${x.cfg.inativo ? "" : "checked"} aria-label="Voluntário ativo"></td>
       <td>${esc(x.raw)}</td><td>${esc(x.c ? cfg.coops[x.c].rotulo : "")}</td>
       <td><input type="text" data-f="nome" value="${esc(x.cfg.nome)}" aria-label="Nome no arquivo"></td>
       <td class="num"><input type="number" min="0" max="100" step="0.5" data-f="pct" value="${x.cfg.pct || 0}" aria-label="% ganhos"></td></tr>`).join("")
-    : `<tr><td colspan="4" class="note">Nenhuma cooperativa marcada para separar por voluntário.</td></tr>`;
+    : `<tr><td colspan="5" class="note">Nenhuma cooperativa marcada para separar por voluntário.</td></tr>`;
 }
 /* ---------- envio do relatório pelo WhatsApp Web ---------- */
 const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm.01 18.15h-.01a8.23 8.23 0 0 1-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.18 8.18 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.23 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.16.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.01-.38.11-.51.11-.11.25-.29.37-.43.13-.15.17-.25.25-.42.08-.16.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.41-.42-.56-.43h-.48c-.17 0-.43.06-.66.31-.23.25-.86.85-.86 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.52.59.19 1.13.16 1.56.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.29z"/></svg>';
@@ -858,7 +864,7 @@ function renderOut() {
   for (const g of groups) { const c = waCfgOf(g); if (!m.has(c)) m.set(c, {cfg: c, nome: g.nome, rotulo: cfg.coops[g.coop].rotulo + (g.vol ? "" : (cfg.coops[g.coop].porVol ? " · geral da cooperativa" : "")), gs: []}); m.get(c).gs.push(g); }
   consultores = [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   const env = enviados();
-  document.getElementById("outAside").textContent = `${consultores.length} consultores`;
+  document.getElementById("outAside").textContent = `${consultores.length} consultores` + (inativosOcultos.size ? ` · ${inativosOcultos.size} inativo${inativosOcultos.size > 1 ? "s" : ""} fora da lista (${[...inativosOcultos].join(", ")})` : "");
   out.innerHTML = `<div class="tablebox"><table>
     <thead><tr><th>Consultor</th><th>O que vai no envio</th><th class="num">WhatsApp do consultor</th><th></th></tr></thead>
     <tbody>${consultores.map((C, i) => {
@@ -1051,6 +1057,7 @@ document.getElementById("modeSeg").addEventListener("click", e => {
 document.getElementById("coopRows").addEventListener("change", e => {
   const tr = e.target.closest("tr"), f = e.target.dataset.f; if (!tr || !f) return;
   const c = cfg.coops[tr.dataset.k];
+  if (f === "ativo") { c.inativo = !e.target.checked; saveCfg(); renderCfg(); renderOut(); return; }
   c[f] = e.target.type === "checkbox" ? e.target.checked : e.target.type === "number" ? (parseFloat(e.target.value) || 0) : e.target.value.trim();
   if (f === "porVol" && !c.porVol) c.geral = false;
   saveCfg(); renderCfg(); renderOut();
@@ -1058,6 +1065,7 @@ document.getElementById("coopRows").addEventListener("change", e => {
 document.getElementById("volRows").addEventListener("change", e => {
   const tr = e.target.closest("tr"), f = e.target.dataset.f; if (!tr || !f) return;
   const v = cfg.vols[tr.dataset.v];
+  if (f === "ativo") { v.inativo = !e.target.checked; saveCfg(); renderCfg(); renderOut(); return; }
   v[f] = e.target.type === "number" ? (parseFloat(e.target.value) || 0) : e.target.value.trim();
   saveCfg(); renderOut();
 });
