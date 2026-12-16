@@ -259,7 +259,7 @@ body.modo-apres .tbl-wrap{max-height:calc(100vh - 110px) !important}
 body.modo-apres .tbl-dre{font-size:14.5px}
 body.modo-apres .tbl-dre td,body.modo-apres .tbl-dre th{padding-top:9px;padding-bottom:9px}
 body.modo-apres .kpi-grid{display:none}
-/* Resultado por Cooperativa: cabeçalho de uma linha só (a DRE tem duas) */
+/* Performance Comercial: cabeçalho de uma linha só (a DRE tem duas) */
 .tbl-coop thead tr:last-child th{top:0}
 .tbl-coop thead tr:last-child th:first-child{left:0;z-index:3;box-shadow:2px 0 4px -2px rgba(16,24,40,.12)}
 body.dark .tbl-dre tr.row-result td:first-child{background:#123138 !important}
@@ -1257,7 +1257,7 @@ const NAV = [
   {sec:'Análises gerenciais', items:[
     {id:'fluxo', n:'Fluxo de Caixa', ic:'flow'},
     {id:'dre', n:'DRE', ic:'file'},
-    {id:'cooperativas', n:'Resultado por Cooperativa', ic:'users'}
+    {id:'cooperativas', n:'Performance Comercial', ic:'users'}
     /* Indicadores oculto por enquanto (pedido em 26/11/2026) — renderIndicadores segue no código */]},
   {sec:'Financeiro', items:[
     {id:'pagar', n:'Contas a Pagar', ic:'payUp'},
@@ -5160,7 +5160,7 @@ function cpRatRender(){
     '<button type="button" class="btn sm ghost" onclick="cpRatIgual()">Dividir igualmente</button>'+
     ((COOPS[state.empresa]||[]).some(c=>c.ativa)?'<button type="button" class="btn sm ghost" onclick="cpRatTodas()">Todas as ativas</button>':'')+
     '<span class="cp-sub" style="margin-left:auto">Total: <b style="color:'+(Math.abs(soma-100)>0.05?'var(--neg)':'inherit')+'">'+fmtPct(soma)+'</b>'+(tot?' · '+cpMoney(tot*soma/100):'')+'</span></div>'+
-    '<div class="cp-sub">O valor pago continua um só. No "Resultado por Cooperativa", cada cooperativa recebe a sua parte. Com rateio, placa, voluntário e associado não são exigidos.</div>';
+    '<div class="cp-sub">O valor pago continua um só. Na "Performance Comercial", cada cooperativa recebe a sua parte. Com rateio, placa, voluntário e associado não são exigidos.</div>';
   box.innerHTML = h;
 }
 /* Rateio por placa: cada linha é uma placa da NF com o valor dela. Cooperativa, associado e voluntário
@@ -5191,7 +5191,7 @@ function cpRatpHtml(){
     (tot && Math.abs(dif)>0.005 && CP_RATP.length ? '<button type="button" class="btn sm ghost" onclick="cpRatpCompletar()">Completar a última com a diferença</button>' : '')+
     '<span class="cp-sub" style="margin-left:auto">Placas: <b style="color:'+(!tot||Math.abs(dif)>0.005?'var(--neg)':'inherit')+'">'+cpMoney(soma)+'</b>'+(tot?' de '+cpMoney(tot)+(Math.abs(dif)>0.005?' (falta '+cpMoney(dif)+')':''):' — informe o valor da despesa')+'</span></div>'+
     '<div class="cp-sub" id="cpRatpResumo"></div>'+
-    '<div class="cp-sub" style="margin-bottom:10px">A soma das placas precisa fechar o valor da despesa. O valor pago continua um só; no "Resultado por Cooperativa", cada cooperativa recebe o valor das suas placas.</div>';
+    '<div class="cp-sub" style="margin-bottom:10px">A soma das placas precisa fechar o valor da despesa. O valor pago continua um só; na "Performance Comercial", cada cooperativa recebe o valor das suas placas.</div>';
   setTimeout(cpRatpResumo, 0);
   return h;
 }
@@ -8042,7 +8042,7 @@ button:focus-visible,a:focus-visible,.side-link:focus-visible,.admin-card:focus-
 /* =====================================================================
    NEXA DESIGN SYSTEM v2 — fase 2: módulos financeiros (só visual)
    ===================================================================== */
-/* ---------- DRE e Resultado por Cooperativa: tabela calma ---------- */
+/* ---------- DRE e Performance Comercial: tabela calma ---------- */
 .tbl-dre{font-size:12.5px}
 .tbl-dre th,.tbl-dre td{border-bottom:1px solid var(--line)}
 .tbl-dre thead th{color:var(--text3);font-weight:500;background:#F7F9FB;border-bottom:1px solid var(--border)}
@@ -10979,7 +10979,7 @@ function renderContaHub(){
     kpi('(−) Gasto pela HUB', cpMoney(P.totGas), null, P.gastos.length+' despesa(s) paga(s)', 'neg')+
     kpi('(=) Saldo final', cpMoney(P.saldoFim), null, 'deve bater com o saldo informado pela HUB', P.saldoFim<-0.005?'neg':'')+'</div>';
   h += '<div class="cp-sub" style="margin:4px 0 14px">Envio para a HUB (e caução): lance no Contas a Pagar com a categoria <b>4.1.02 Adiantamentos à HUB</b> e dê baixa pelo banco de onde saiu — fica fora da DRE. '+
-       'Gasto feito pela HUB: lance a despesa normal (categoria, placa, cooperativa) e dê baixa escolhendo a conta <b>HUB — Adiantamentos</b> — esse é o custo que entra na DRE e no Resultado por Cooperativa.</div>';
+       'Gasto feito pela HUB: lance a despesa normal (categoria, placa, cooperativa) e dê baixa escolhendo a conta <b>HUB — Adiantamentos</b> — esse é o custo que entra na DRE e na Performance Comercial.</div>';
   const tab = (titulo, cols, linhas, vazio)=>'<div class="card" style="margin-top:14px"><div class="card-head"><div class="card-title">'+titulo+'</div></div><div class="tbl-wrap"><table class="tbl"><thead><tr>'+
     cols.map(c=>'<th'+(c.n?' class="num"':'')+'>'+c.t+'</th>').join('')+'</tr></thead><tbody>'+(linhas.length?linhas.join(''):'<tr><td colspan="'+cols.length+'" style="color:var(--text2)">'+vazio+'</td></tr>')+'</tbody></table></div></div>';
   const lk = x=>'<tr style="cursor:pointer" onclick="cpDetalhe(\''+x.t.uid+'\')">';
