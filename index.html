@@ -2430,6 +2430,7 @@ const MOV_SIT = [['todas','Todas'],['nao','Não conciliado'],['conc','Conciliado
 const MOV_FORN_BANCO = [[/hinova/i,'HINOVA PAYMENTS MEIOS DE PAGAMENTO S/A'],[/asaas/i,'ASAAS GESTAO FINANCEIRA S.A.'],[/ita[uú]/i,'ITAU UNIBANCO S.A.']];
 function movBancoForn(contaId){ const c = ((BANCOS_REAL[state.empresa]||{}).contas||[]).find(k=>k.id===contaId); const m = c && MOV_FORN_BANCO.find(x=>x[0].test(c.banco||'')); return m ? m[1] : (c?c.banco:''); }
 function movCat(code){ const p = PLANO.find(x=>x.c===code); return p ? p.n : (code||''); }
+function movCatsHtml(){ return '<datalist id="movAssocDL"></datalist>'; }   // categorias: seletor com busca (catOptsHtml)
 function movNome(l){
   const h = String(l.historico||'').replace(/\s+/g,' ').trim();
   let m;
@@ -2466,9 +2467,47 @@ function movSugestao(l, sugMap){
   return {acao:'classificar', tipo:'despesa', conta:'', nome:movNome(l)};
 }
 function movEd(l, s){   // escolha atual (sugestão + o que a pessoa mudou)
-  const e = MOV_ED[l.id] || {};
-  return {tipo: l.valor>0?'receita':'despesa', conta: e.conta!=null ? e.conta : (s.conta||''), nome: e.nome!=null ? e.nome : (s.nome||''),
-    placa: s.placa||'', coop: s.coop||'', assoc: s.assoc||''};
+  const e = MOV_ED[l.id] || {}, d = (k, v)=> e[k]!=null ? e[k] : (v||'');
+  return {tipo: l.valor>0?'receita':'despesa', conta: d('conta', s.conta), nome: d('nome', s.nome),
+    placa: d('placa', s.placa), coop: d('coop', s.coop), assoc: d('assoc', s.assoc), vol: d('vol', s.vol), multi: e.multi||null};
+}
+/* Recuperação de sinistro (entrada em conta redutora do 2.1 Sinistro): placa obrigatória.
+   Veículo 0km: placa 0KM e o associado; cooperativa e voluntário vêm da base pelo associado. */
+const MOV_RECUP = ['2.1.06','2.1.99'];
+function movRecupFalta(e){ return MOV_RECUP.includes(e.conta) && (!e.placa || (e.placa==='0KM' && !String(e.assoc||'').trim())); }
+function movPlacaEd(id, v){
+  const ed = MOV_ED[id] = MOV_ED[id]||{}, p = cpNormPlaca(v), b = p && p!=='0KM' && PLACAS[state.empresa] ? PLACAS[state.empresa].get(p) : null;
+  ed.placa = p; ed.multi = null;
+  if(b){ ed.coop = b.cooperativa||''; ed.assoc = b.associado||''; ed.vol = b.voluntario||''; }
+  else if(p==='0KM' && ed.assoc){ movAssocEd(id, ed.assoc); return; }
+  else { ed.coop = ''; ed.vol = ''; if(p!=='0KM') ed.assoc = ''; }
+  render();
+}
+function movAssocEd(id, v){
+  const ed = MOV_ED[id] = MOV_ED[id]||{};
+  ed.assoc = String(v||'').trim(); ed.multi = null;
+  if(!ed.placa && ed.assoc) ed.placa = '0KM';
+  if(ed.placa==='0KM'){
+    const ops = ed.assoc ? cpAssocOpcoes(ed.assoc) : [];
+    if(ops.length===1){ ed.assoc = ops[0].associado; ed.coop = ops[0].cooperativa; ed.vol = ops[0].voluntario; }
+    else { ed.coop = ''; ed.vol = ''; if(ops.length>1) ed.multi = ops; }
+  }
+  render();
+}
+function movAssocOp(id, i){
+  const ed = MOV_ED[id]; if(!ed || !ed.multi || !ed.multi[i]) return;
+  const o = ed.multi[i]; ed.assoc = o.associado; ed.coop = o.cooperativa; ed.vol = o.voluntario; ed.multi = null; render();
+}
+function movRecupHtml(id, e){
+  const v = x=>esc(x||'').replace(/"/g,'&quot;');
+  let h = '<div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">'+
+    '<input class="select" style="width:84px" placeholder="Placa/0KM" title="Veículo 0km (sem placa): 0KM, ou deixe vazio e digite o associado" value="'+v(e.placa)+'" onchange="movPlacaEd(\''+id+'\',this.value)">'+
+    '<input class="select" style="width:150px" placeholder="Associado" list="movAssocDL" autocomplete="off" value="'+v(e.assoc)+'" oninput="cpAssocSugerir(this,\'movAssocDL\')" onchange="movAssocEd(\''+id+'\',this.value)"></div>';
+  if(e.multi) h += '<div class="cp-sub">Associado com dados diferentes: '+e.multi.map((o,i)=>'<button type="button" class="btn sm ghost" onclick="movAssocOp(\''+id+'\','+i+')">'+esc(o.cooperativa||'—')+' · '+esc(o.voluntario||'—')+'</button>').join(' ')+'</div>';
+  else if(movRecupFalta(e)) h += '<div class="cp-sub" style="color:var(--neg)">Recuperação de sinistro: informe a placa (ou 0km e o associado)</div>';
+  else if(e.placa && !e.coop) h += '<div class="cp-sub">'+(e.placa==='0KM' ? 'Associado fora da base' : 'Placa fora da base')+': cooperativa fica em branco</div>';
+  else if(e.coop) h += '<div class="cp-sub">'+esc(e.coop)+(e.vol?' · '+esc(e.vol):'')+'</div>';
+  return h;
 }
 /* conciliado: quem é e qual categoria */
 function movInfo(l){
@@ -2580,7 +2619,7 @@ function renderMovimentacao(head){
       (x.banco!=null && Math.abs(x.banco-x.saldo)>0.005 ? ' <span style="color:var(--neg)">· banco '+cpMoney(x.banco)+' (dif. '+cpMoney(x.saldo-x.banco)+')</span>' : '')+'</td><td></td><td class="num">'+cpMoney(x.saldo)+'</td><td></td></tr>';
     else rows += movRowHtml(x, op, corV);
   });
-  h += '<div class="card" style="padding:0"><div class="tbl-wrap" style="max-height:70vh"><table class="tbl mov-tbl"><thead><tr><th></th><th>Situação</th><th>Data</th><th>Cliente ou fornecedor</th><th>Conta</th><th>Categoria</th><th class="num">Valor (R$)</th><th class="num">Saldo (R$)</th><th>Opções</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+  h += movCatsHtml()+'<div class="card" style="padding:0"><div class="tbl-wrap" style="max-height:70vh"><table class="tbl mov-tbl"><thead><tr><th></th><th>Situação</th><th>Data</th><th>Cliente ou fornecedor</th><th>Conta</th><th>Categoria</th><th class="num">Valor (R$)</th><th class="num">Saldo (R$)</th><th>Opções</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
   if(!C.linhas.length) h += '<div class="card"><div class="empty"><div class="t1">Nenhum extrato importado</div><div class="t2">Use "Importar extrato".</div></div></div>';
   $('content').innerHTML = h;
 }
@@ -2602,8 +2641,9 @@ function movRowHtml(x, op, corV){
   else if(s.acao==='conferir'){ nome = 'Entradas do dia'; cat = '<span class="cp-sub">dia já tem receitas do relatório: só conferir</span>'; btn = 'Conferir'; }
   else { const e = movEd(l, s);
     nome = op ? '<input class="select" style="width:150px" value="'+esc(e.nome)+'" onchange="movEdit(\''+l.id+'\',\'nome\',this.value)">' : esc(e.nome);
-    if(e.placa) nome += '<div class="cp-sub">placa '+esc(e.placa)+(e.coop?' · '+esc(e.coop):'')+'</div>';
-    cat = op ? '<select class="select" data-cat style="width:200px" onchange="movEdit(\''+l.id+'\',\'conta\',this.value)">'+catOptsHtml(e.conta||'', x.valor>0 ? (a=>/^receita/i.test(a.cls||'')) : (a=>!/^receita/i.test(a.cls||'')), [['','Escolha a categoria…']])+'</select>' : esc(movCat(e.conta));
+    if(op && MOV_RECUP.includes(e.conta)) nome += movRecupHtml(l.id, e);
+    else if(e.placa) nome += '<div class="cp-sub">placa '+esc(e.placa)+(e.coop?' · '+esc(e.coop):'')+'</div>';
+    cat = op ? '<select class="select" data-cat style="width:200px" onchange="movEdit(\''+l.id+'\',\'conta\',this.value);if(MOV_RECUP.includes(this.value))render()">'+catOptsHtml(e.conta||'', x.valor>0 ? (a=>/^receita/i.test(a.cls||'') || MOV_RECUP.includes(a.c)) : (a=>!/^receita/i.test(a.cls||'')), [['','Escolha a categoria…']])+'</select>' : esc(movCat(e.conta));
     btn = 'Conciliar'; }
   return '<tr><td>'+chk+'</td><td>'+sitB+'</td><td>'+concDataBR(x.data)+'</td><td>'+nome+hist+'</td><td>'+conta+'</td><td>'+cat+'</td>'+
     '<td class="num" style="color:'+corV(x.valor)+'">'+cpMoney(x.valor)+'</td><td class="num">'+cpMoney(x.saldo)+'</td>'+
@@ -2619,7 +2659,7 @@ function movConciliarSel(){ movConciliar(Object.keys(MOV_SEL)); }
 function movPlano(ids){
   const C = CONC[state.empresa], byId = P_BYID(), set = new Set(ids);
   const sugMap = new Map(); concSugerir().forEach(g=>g.linhas.forEach(id=>sugMap.set(id, g)));
-  const grupos = [], gUsados = new Set(), confer = {}, itens = {}, faltam = [];
+  const grupos = [], gUsados = new Set(), confer = {}, itens = {}, faltam = [], semPlaca = [];
   ids.forEach(id=>{
     const l = byId[id]; if(!l || l.status!=='pendente' || l.grupo) return;
     const s = movSugestao(l, sugMap);
@@ -2628,23 +2668,26 @@ function movPlano(ids){
     if(s.acao==='conferir'){ const k = l.conta_bancaria_id+'|'+l.data; (confer[k]=confer[k]||[]).push(l.id); return; }
     const e = movEd(l, s);
     if(!e.conta){ faltam.push(l); return; }
+    if(movRecupFalta(e)){ semPlaca.push(l); return; }
     // tarifas e boletos do mesmo dia, mesma conta, mesma categoria e nome viram um lançamento só
     const junta = /^(5\.03|3\.4\.01)$/.test(e.conta) || e.nome==='Boletos Hinova Pay';
     const k = junta ? [e.tipo,e.conta,e.nome,l.conta_bancaria_id,l.data,e.placa].join('|') : l.id;
-    if(!itens[k]) itens[k] = {linhas:[], tipo:e.tipo, conta:e.conta, nome:e.nome, placa:e.placa, cooperativa:e.coop, associado:e.assoc, valor:0};
+    if(!itens[k]) itens[k] = {linhas:[], tipo:e.tipo, conta:e.conta, nome:e.nome, placa:e.placa, cooperativa:e.coop, associado:e.assoc, voluntario:e.vol, valor:0};
     itens[k].linhas.push(l.id); itens[k].valor += Number(l.valor);
   });
   Object.values(confer).forEach(ls=>grupos.push({vinculo:'recebimento', linhas:ls, titulos:[]}));
-  return {grupos, itens:Object.values(itens), faltam};
+  return {grupos, itens:Object.values(itens), faltam, semPlaca};
 }
 function movConciliar(ids){
   const p = movPlano(ids);
+  if(p.semPlaca.length && !p.grupos.length && !p.itens.length) return toast('Recuperação de sinistro: informe a placa (ou 0km e o associado)');
   if(p.faltam.length && !p.grupos.length && !p.itens.length) return toast('Escolha a categoria antes de conciliar');
   const rec = p.itens.filter(i=>i.tipo==='receita'), des = p.itens.filter(i=>i.tipo==='despesa');
   const msg = [p.grupos.length ? p.grupos.length+' vínculo(s) com lançamentos que já existem / entradas conferidas' : '',
     des.length ? des.length+' despesa(s) paga(s) nova(s): '+cpMoney(-des.reduce((s,i)=>s+i.valor,0)) : '',
     rec.length ? rec.length+' receita(s) recebida(s) nova(s): '+cpMoney(rec.reduce((s,i)=>s+i.valor,0))+' (entram na DRE)' : '',
-    p.faltam.length ? p.faltam.length+' linha(s) sem categoria ficam de fora' : ''].filter(Boolean).join(' · ');
+    p.faltam.length ? p.faltam.length+' linha(s) sem categoria ficam de fora' : '',
+    p.semPlaca.length ? p.semPlaca.length+' recuperação(ões) de sinistro sem placa ficam de fora' : ''].filter(Boolean).join(' · ');
   if(!p.grupos.length && !p.itens.length) return toast('Nada para conciliar');
   confirmDialog({title:'Conciliar '+ids.length+' linha(s)', danger:false, confirmLabel:'Conciliar',
     msg: msg+'. Data e valor vêm do extrato; o banco confere cada um antes de gravar.',
@@ -2652,7 +2695,7 @@ function movConciliar(ids){
       let ok = 0, rec = [];
       if(p.grupos.length){ const { data, error } = await sb.rpc('conc_vincular_grupos', {p_empresa:EMPRESA_IDS[state.empresa], p_grupos:p.grupos, p_auto:false});
         if(error){ cpRpcErro(error); throw error; } ok += (data&&data.criados)||0; rec = rec.concat((data&&data.recusados)||[]); }
-      if(p.itens.length){ const { data, error } = await sb.rpc('conc_classificar', {p_empresa:EMPRESA_IDS[state.empresa], p_itens:p.itens.map(i=>({linhas:i.linhas, tipo:i.tipo, conta:i.conta, nome:i.nome, placa:i.placa||null, cooperativa:i.cooperativa||null, associado:i.associado||null}))});
+      if(p.itens.length){ const { data, error } = await sb.rpc('conc_classificar', {p_empresa:EMPRESA_IDS[state.empresa], p_itens:p.itens.map(i=>({linhas:i.linhas, tipo:i.tipo, conta:i.conta, nome:i.nome, placa:i.placa||null, cooperativa:i.cooperativa||null, associado:i.associado||null, voluntario:i.voluntario||null}))});
         if(error){ cpRpcErro(error); throw error; } ok += (data&&data.criados)||0; rec = rec.concat((data&&data.recusados)||[]); }
       ids.forEach(id=>{ delete MOV_SEL[id]; delete MOV_ED[id]; });
       toast((ok||0)+' conciliado(s)'+(rec.length?' · '+rec.length+' recusado(s): '+rec[0].motivo:''));
@@ -5161,8 +5204,8 @@ function cpAssocOpcoes(nome){
   });
   return [...m.values()];
 }
-function cpAssocSugerir(inp){
-  const dl = $('cpAssocDL'), base = ASSOCS[state.empresa]; if(!dl || !base) return;
+function cpAssocSugerir(inp, dlId){
+  const dl = $(dlId||'cpAssocDL'), base = ASSOCS[state.empresa]; if(!dl || !base) return;
   const q = cpNormNome(inp.value); if(q.length < 3){ dl.innerHTML=''; return; }
   const ini = [], meio = [];
   for(const [k, l] of base){ if(k.startsWith(q)) ini.push(l[0].associado); else if(k.includes(q)) meio.push(l[0].associado); if(ini.length>=30) break; }
@@ -11623,7 +11666,7 @@ async function carregarEmpresaReal(emp){
     fetchAllRows(o=>sb.from('titulos_receber').select(COLS_RECEBER, o).eq('empresa_id', EMP_ID).order('id')),
     sb.from('contas_bancarias').select('*').eq('empresa_id', EMP_ID).eq('ativa', true),
     sb.from('saldos_bancarios').select('*').eq('empresa_id', EMP_ID).order('data',{ascending:false}),
-    // rateio_categorias vem da migração 30; enquanto ela não estiver no banco, lê sem a coluna
+    // rateio_categorias vem da migração 31; enquanto ela não estiver no banco, lê sem a coluna
     fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL, o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id'))
       .catch(()=>fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL.replace(',rateio_categorias',''), o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')))
       .catch(e=>{ console.error(e); return []; }),
