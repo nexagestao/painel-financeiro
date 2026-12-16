@@ -803,7 +803,7 @@ const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="current
 function waCfgOf(g) { return g.vol ? cfg.vols[g.vol] : cfg.coops[g.coop]; }
 /* mensagem padrão enviada junto com os relatórios do consultor */
 function waGrupos(g) { const c = waCfgOf(g); return groups.filter(x => waCfgOf(x) === c); }
-function waMsg(gs) {
+function waMsg(gs, nome) {
   const ddmm = d => d.slice(0, 5);
   const hoje = today0();
   // datas de vencimento destacadas que aparecem nos arquivos deste consultor
@@ -816,7 +816,8 @@ function waMsg(gs) {
     return lim.getTime() === hoje.getTime() ? `HOJE, ${fmtD(lim).slice(0, 5)}` : fmtD(lim).slice(0, 5); };
   // datas cujo prazo sem revistoria já terminou não são oferecidas como "pode pagar"
   const vencidas = datas.filter(d => limite(d) < hoje), abertas = datas.filter(d => limite(d) >= hoje);
-  const partes = ["Olá!"];
+  nome = (nome || "").replace(/\s*\(.*?\)\s*/g, " ").trim();   // "Barbara (GERAL)" → "Barbara"
+  const partes = [nome ? `Olá, ${nome}!` : "Olá!"];
   if (vencidas.length)
     partes.push(`Segue o relatório de inadimplência com vencimento em ${vencidas.map(ddmm).join(", ").replace(/, ([^,]*)$/, " e $1")}. O prazo para pagamento sem revistoria terminou em ${vencidas.map(d => fmtD(limite(d)).slice(0, 5)).join(", ").replace(/, ([^,]*)$/, " e $1")}, então esses associados já precisam passar por revistoria para atualizar o boleto e reativar a placa.`);
   datas.length = 0; datas.push(...abertas);
@@ -1086,7 +1087,7 @@ document.getElementById("out").addEventListener("click", async e => {
   const num = waNumber(C.cfg.wa || "");
   const msg = document.getElementById("dlMsg");
   if (!num) { msg.className = "msg bad"; msg.textContent = `Digite o WhatsApp de ${C.nome} para enviar.`; if (inp) inp.focus(); return; }
-  const url = `https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(C.gs))}`;
+  const url = `https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(C.gs, C.nome))}`;
   const t0 = w.innerHTML; w.disabled = true; st.className = "sent"; st.textContent = "";
   try {
     // 1) relatório (vencimento vigente + inadimplência geral)
