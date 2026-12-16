@@ -2602,7 +2602,7 @@ function renderMovimentacao(head){
     '<input class="tit-busca" placeholder="Buscar nome, histórico ou valor…" value="'+esc(f.busca||'')+'" onchange="state.conc.busca=this.value;render()">'+
     '<div style="margin-left:auto;display:flex;gap:8px">'+
       '<button class="btn sm" onclick="movExportar()">'+icon('download',13)+' Excel</button>'+
-      (op ? '<button class="btn sm" onclick="sgaImportar()">'+icon('upload',13)+' Relatório SGA</button>' : '')+
+      (op ? '<button class="btn sm" onclick="bolImportar()">'+icon('upload',13)+' Boletos SGA + MGF</button>' : '')+
       (op ? '<button class="btn sm primary" id="movBtnSel" onclick="movConciliarSel()" '+(Object.keys(MOV_SEL).length?'':'disabled')+'>'+icon('check',13)+' Conciliar selecionadas ('+Object.keys(MOV_SEL).length+')</button>' : '')+
     '</div></div>';
   const L = movLinhas(), movs = L.filter(x=>x.tipo==='mov');
@@ -2806,6 +2806,132 @@ async function sgaEnviar(simular){
     (data.por_dia||[]).map(d=>'<tr><td>'+concDataBR(d.data)+'</td><td class="num">'+cpMoney(d.sga)+'</td><td class="num">'+cpMoney(d.extrato)+'</td><td class="num" style="color:'+(Math.abs(d.diferenca)>0.005?'var(--neg)':'var(--text2)')+'">'+cpMoney(d.diferenca)+'</td></tr>').join('')+
     '</tbody></table></div></div>';
   $('sgaImpBtn').disabled = false;
+}
+
+/* ---------- receita de boletos: relatório SGA + relatório MGF (Resultado), cruzados ----------
+   O SGA traz matrícula, placa(s), cooperativa e voluntário; o MGF ("visão extrato") traz nosso número,
+   tarifa e parcela. A tela cruza os dois (associado + valor + data de crédito) e mostra o que não bate.
+   Só as linhas que batem vão para receber_importar_boletos, que grava a receita na DATA DE CRÉDITO,
+   remove o lançamento antigo do mesmo boleto feito pela data de pagamento (carga MGF) e concilia
+   sozinho os dias em que a soma bate com as entradas de boleto do extrato da Hinova Pay. */
+let BOL_IMP = null;
+function bolImportar(){
+  if(!cpPodeOperar()) return toast('Apenas o administrador da Agibens importa os relatórios');
+  BOL_IMP = {sga:null, mgf:null};
+  openModal('<div class="modal-head"><div class="drawer-title">Receita de boletos: SGA + MGF</div></div><div class="modal-body">'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'+
+      '<div class="field"><label>Relatório de boletos do SGA (.xls)</label><input type="file" accept=".xls,.xlsx,.csv,.html" onchange="bolLer(this,\'sga\')"><div class="cp-sub" id="bolInfo_sga"></div></div>'+
+      '<div class="field"><label>Relatório / Resultado do MGF (.xlsx)</label><input type="file" accept=".xls,.xlsx,.csv" onchange="bolLer(this,\'mgf\')"><div class="cp-sub" id="bolInfo_mgf"></div></div>'+
+    '</div>'+
+    '<div id="bolRes" style="font-size:12.5px;color:var(--text2);line-height:1.6">Suba os dois relatórios do mesmo período. A tela confere boleto a boleto (associado, valor e data de crédito). '+
+    'Cada boleto que bate vira receita recebida na <b>data de crédito no banco</b>; o mesmo boleto lançado antes pela data de pagamento (carga MGF) é trocado, sem duplicar. '+
+    'Os dias em que a soma bate com as entradas de boleto do extrato da Hinova Pay ficam conciliados.</div>'+
+    '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm" id="bolSimBtn" disabled onclick="bolEnviar(true)">Simular</button><button class="btn sm primary" id="bolImpBtn" disabled onclick="bolEnviar(false)">Importar e conciliar</button></div>');
+  $('modalCard').classList.add('wide');
+}
+function bolNorm(v){ return String(v==null?'':v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim(); }
+async function bolLinhas(f){
+  const buf = await f.arrayBuffer();
+  let txt; try{ txt = new TextDecoder('utf-8',{fatal:true}).decode(buf); }catch(e){ txt = new TextDecoder('iso-8859-1').decode(buf); }
+  if(/^\s*</.test(txt)){   // .xls do SGA é uma tabela HTML
+    const doc = new DOMParser().parseFromString(txt,'text/html');
+    doc.querySelectorAll('br').forEach(b=>b.replaceWith('\n'));   // célula com vários veículos: um valor por linha, sem repetir
+    return [...doc.querySelectorAll('tr')].map(tr=>[...tr.querySelectorAll('th,td')].map(c=>
+      [...new Set(c.textContent.split('\n').map(x=>x.replace(/\s+/g,' ').trim()).filter(Boolean))].join(' / ')));
+  }
+  const wb = XLSX.read(buf, {type:'array', cellDates:true});
+  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:null});
+}
+async function bolLer(inp, tipoCampo){
+  const f = inp.files && inp.files[0], info = $('bolInfo_'+tipoCampo); if(!f){ BOL_IMP[tipoCampo] = null; return bolCruzar(); }
+  info.textContent = 'Lendo…';
+  try{
+    const L = await bolLinhas(f);
+    const hi = L.findIndex(r=>{ const c = (r||[]).map(bolNorm); return c.includes('NOSSO NUMERO') || (c.includes('NOME') && c.some(x=>x.startsWith('DATA CREDITO'))); });
+    if(hi<0) throw new Error('Não reconheci o relatório (esperava o de boletos do SGA ou o Relatório / Resultado do MGF).');
+    const cab = L[hi].map(bolNorm), col = (...ns)=>{ for(const n of ns){ const i = cab.findIndex(c=>c===n || c.startsWith(n)); if(i>=0) return i; } return -1; };
+    const tipo = cab.includes('NOSSO NUMERO') ? 'mgf' : 'sga';
+    const ix = tipo==='mgf'
+      ? {nome:col('ASSOCIADO CLIENTE','ASSOCIADO','CLIENTE'), nn:col('NOSSO NUMERO'), dp:col('DATA PAGAMENTO'), dc:col('DATA CREDITO'), valor:col('VALOR PAGAMENTO','VALOR'),
+         tarifa:col('TARIFA'), modulo:col('MODULO'), parcela:col('PARCELA BOLETO')}
+      : {matricula:col('MATRICULA'), nome:col('NOME'), placas:col('PLACAS','PLACA'), coop:col('COOPERATIVA'), vol:col('VOLUNTARIO'),
+         dc:col('DATA CREDITO'), venc:col('DATA VENCIMENTO'), dp:col('DATA PAGAMENTO'), valor:col('VALOR PAGAMENTO','VALOR')};
+    const g = (r,k)=>ix[k]>=0 && r[ix[k]]!=null && r[ix[k]]!=='' ? r[ix[k]] : null;
+    const regs = L.slice(hi+1).map((r,i)=>({r:r||[], n:hi+2+i})).map(({r,n})=>{
+      const o = {linha:String(n), associado:g(r,'nome')!=null?String(g(r,'nome')).trim():null, valor:rhNum(g(r,'valor')),
+                 data_credito:sgaData(g(r,'dc')), data_pagamento:sgaData(g(r,'dp'))};
+      if(tipo==='mgf') Object.assign(o, {nosso_numero:g(r,'nn')!=null?String(g(r,'nn')):null, tarifa:rhNum(g(r,'tarifa'))||0,
+                                         parcela:g(r,'parcela')!=null?String(g(r,'parcela')):null, modulo:g(r,'modulo')});
+      else Object.assign(o, {matricula:g(r,'matricula')!=null?String(g(r,'matricula')):null, placas:g(r,'placas'), cooperativa:g(r,'coop'),
+                             voluntario:g(r,'vol'), vencimento:sgaData(g(r,'venc'))});
+      return o;
+    }).filter(o=>o.associado && o.data_credito && o.valor>0);
+    if(!regs.length) throw new Error('Nenhum boleto com data de crédito e valor.');
+    if(tipo!==tipoCampo && BOL_IMP[tipo]==null) toast('Esse arquivo é o relatório do '+tipo.toUpperCase()+'; usei como tal.');
+    BOL_IMP[tipo] = {arquivo:f.name, regs};
+    $('bolInfo_'+tipo).textContent = f.name+' · '+regs.length+' boleto(s) · '+cpMoney(regs.reduce((s,o)=>s+o.valor,0));
+    if(tipo!==tipoCampo) info.textContent = '';
+  }catch(e){ console.error(e); info.innerHTML = '<span style="color:var(--neg)">'+esc(e.message||e)+'</span>'; BOL_IMP[tipoCampo] = null; }
+  bolCruzar();
+}
+function bolCruzar(){
+  const o = BOL_IMP; $('bolSimBtn').disabled = true; $('bolImpBtn').disabled = true;
+  if(!o.sga || !o.mgf) return;
+  const chave = r=>bolNorm(r.associado)+'|'+r.valor.toFixed(2)+'|'+r.data_credito, filas = {};
+  o.mgf.regs.forEach(m=>{ (filas[chave(m)] = filas[chave(m)]||[]).push(m); });
+  const ok = [], soSga = [];
+  o.sga.regs.forEach(s=>{ const m = (filas[chave(s)]||[]).shift(); if(m) ok.push({s, m}); else soSga.push(s); });
+  const soMgf = Object.values(filas).flat();
+  o.ok = ok; o.soSga = soSga; o.soMgf = soMgf;
+  const datas = ok.map(x=>x.s.data_credito).sort();
+  o.ini = datas[0] || null; o.fim = datas[datas.length-1] || null;
+  const soma = a=>a.reduce((s,x)=>s+(x.valor!=null?x.valor:x.s.valor),0);
+  const div = soSga.map(x=>['Só no SGA',x]).concat(soMgf.map(x=>['Só no MGF',x]));
+  $('bolRes').innerHTML =
+    '<div class="cp-li"><span>Batem nos dois relatórios</span><span><b>'+ok.length+'</b> · '+cpMoney(soma(ok))+' · tarifa '+cpMoney(ok.reduce((s,x)=>s+(x.m.tarifa||0),0))+'</span></div>'+
+    '<div class="cp-li"><span>Só no SGA</span><span'+(soSga.length?' style="color:var(--neg)"':'')+'>'+soSga.length+' · '+cpMoney(soma(soSga))+'</span></div>'+
+    '<div class="cp-li"><span>Só no MGF</span><span'+(soMgf.length?' style="color:var(--neg)"':'')+'>'+soMgf.length+' · '+cpMoney(soma(soMgf))+'</span></div>'+
+    (div.length ? '<div style="font-weight:600;margin:10px 0 4px;color:var(--neg)">Não batem (ficam de fora da importação)</div>'+
+      '<div class="tbl-wrap" style="max-height:180px"><table class="tbl"><thead><tr><th>Onde</th><th>Associado</th><th>Crédito</th><th>Pagamento</th><th class="num">Valor</th></tr></thead><tbody>'+
+      div.map(([w,x])=>'<tr><td>'+w+'</td><td>'+esc(x.associado)+'</td><td>'+concDataBR(x.data_credito)+'</td><td>'+concDataBR(x.data_pagamento||'')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>').join('')+
+      '</tbody></table></div>' : '<div style="margin:8px 0"><span class="status-badge st-pago">SGA e MGF batem boleto a boleto</span></div>')+
+    '<div style="margin-top:10px;display:flex;gap:12px;align-items:center">Período (data de crédito): <input type="date" class="select" value="'+(o.ini||'')+'" onchange="BOL_IMP.ini=this.value"> a <input type="date" class="select" value="'+(o.fim||'')+'" onchange="BOL_IMP.fim=this.value"></div>'+
+    '<div id="bolSim"></div>';
+  $('bolSimBtn').disabled = !ok.length;
+}
+function bolRegistros(){
+  return BOL_IMP.ok.map(({s,m})=>({linha:s.linha, data_credito:s.data_credito, data_pagamento:s.data_pagamento||m.data_pagamento, vencimento:s.vencimento,
+    valor:s.valor, tarifa:m.tarifa, associado:s.associado, matricula:s.matricula, placas:s.placas, cooperativa:s.cooperativa, voluntario:s.voluntario,
+    nosso_numero:m.nosso_numero, parcela:m.parcela}));
+}
+async function bolEnviar(simular){
+  const o = BOL_IMP; if(!o || !o.ok) return;
+  if(!o.ini || !o.fim) return toast('Informe o período');
+  const btn = $(simular?'bolSimBtn':'bolImpBtn'); btn.disabled = true;
+  const { data, error } = await sb.rpc('receber_importar_boletos', {p_empresa:EMPRESA_IDS[state.empresa], p_arquivo:o.sga.arquivo+' + '+o.mgf.arquivo,
+    p_ini:o.ini, p_fim:o.fim, p_linhas:bolRegistros(), p_simular:simular});
+  btn.disabled = false;
+  if(error) return cpRpcErro(error);
+  if(!simular){
+    closeModal(); toast(data.inseridas+' receita(s) de boleto · '+data.dias_conciliados+' dia(s) conciliado(s)'+(data.gemeos_removidos?' · '+data.gemeos_removidos+' lançamento(s) antigo(s) trocado(s)':''));
+    await recarregarBaseReal(state.empresa); await concAtualizar(); return;
+  }
+  const li = (k,v)=>'<div class="cp-li"><span>'+k+'</span><span>'+v+'</span></div>', s = data.substituir||{}, gm = data.gemeos||{};
+  const dias = data.por_dia||[], nb = dias.filter(d=>!d.bate).length;
+  $('bolSim').innerHTML = '<div style="margin-top:12px">'+
+    (data.conta_hinova ? '' : '<div class="cp-alert">Não achei a conta Hinova Pay desta empresa: a receita entra, mas nada é conciliado.</div>')+
+    li('Receitas a gravar (data de crédito)', data.linhas+' · '+cpMoney(data.valor)+' · tarifa '+cpMoney(data.tarifa))+
+    li('Sem cooperativa', data.sem_cooperativa)+
+    li('Substitui no período', (s.qtd||0)+' receita(s) · '+cpMoney(s.valor||0)+' (MGF '+(s.mgf||0)+', SGA '+(s.sga||0)+', conciliação '+(s.conciliacao||0)+')')+
+    (gm.qtd ? li('Mesmo boleto lançado antes pela data de pagamento (sai de lá)', gm.qtd+' · '+cpMoney(gm.valor)+' · '+(gm.por_data||[]).map(x=>concDataBR(x.data)+': '+x.qtd).join(', ')) : '')+
+    (data.ignoradas.length ? li('Linhas ignoradas', data.ignoradas.length+' — '+esc(data.ignoradas.slice(0,3).map(i=>'linha '+i.linha+': '+i.motivo).join('; '))) : '')+
+    '<div style="font-weight:600;margin:10px 0 4px">Boletos × extrato Hinova Pay, por dia '+(nb?'<span style="color:var(--neg)">('+nb+' dia(s) não batem e ficam pendentes)</span>':'<span class="status-badge st-pago">todos os dias batem e serão conciliados</span>')+'</div>'+
+    '<div class="tbl-wrap" style="max-height:220px"><table class="tbl"><thead><tr><th>Dia</th><th class="num">Boletos</th><th class="num">Relatórios</th><th class="num">Extrato</th><th class="num">Diferença</th><th class="num">Tarifa relatório</th><th class="num">Tarifa extrato</th></tr></thead><tbody>'+
+    dias.map(d=>'<tr><td>'+concDataBR(d.data)+'</td><td class="num">'+d.qtd+'</td><td class="num">'+cpMoney(d.relatorio)+'</td><td class="num">'+cpMoney(d.extrato)+'</td>'+
+      '<td class="num" style="color:'+(d.bate?'var(--text2)':'var(--neg)')+'">'+cpMoney(d.diferenca)+'</td>'+
+      '<td class="num">'+cpMoney(d.tarifa_relatorio)+'</td><td class="num" style="color:'+(Math.abs(d.tarifa_relatorio-d.tarifa_extrato)>0.005?'var(--neg)':'var(--text2)')+'">'+cpMoney(d.tarifa_extrato)+'</td></tr>').join('')+
+    '</tbody></table></div></div>';
+  $('bolImpBtn').disabled = false;
 }
 
 /* =========================== FILTROS =========================== */
