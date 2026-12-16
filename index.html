@@ -4417,7 +4417,8 @@ function cpBaixaAviso(uid){
 /* ---------- Recibo de pagamento (modelo Agibens, numerado R2026-NNN, um por despesa) ---------- */
 const RECIBO_EMITENTE = {
   AGIBENS: { nome:'AGIBENS BENEFÍCIOS E AJUDA MÚTUA', cnpj:'42.037.228/0001-04',
-    endereco:'Rua Professor Patrocínio Filho, 293, Palmares, Belo Horizonte/MG', cidade:'Belo Horizonte/MG' }
+    endereco:'Rua Professor Patrocínio Filho, 293, Palmares, Belo Horizonte/MG', cidade:'Belo Horizonte/MG',
+    rodape:'Rua Professor Patrocínio Filho, 293 – Palmares – Belo Horizonte/MG' }
 };
 function valorPorExtenso(v){
   const U=['','um','dois','três','quatro','cinco','seis','sete','oito','nove','dez','onze','doze','treze','quatorze','quinze','dezesseis','dezessete','dezoito','dezenove'];
@@ -4479,7 +4480,7 @@ async function cpGerarRecibo(uid){
   const seguir = async ()=>{
     const { data:numero, error } = await sb.rpc('pagar_recibo_numero', {p_titulo: uid});
     if(error){ toast('Não foi possível numerar o recibo: '+error.message); return; }
-    cpReciboPdf(d, em, numero);
+    await cpReciboPdf(d, em, numero);
     toast('Recibo '+numero+' gerado');
   };
   const avisos = [];
@@ -4491,50 +4492,86 @@ async function cpGerarRecibo(uid){
   }
   await seguir();
 }
-function cpReciboPdf(d, em, numero){
+async function cpReciboPdf(d, em, numero){
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({unit:'pt', format:'a4'});
-  const W = doc.internal.pageSize.getWidth(), M = 56, LW = W-2*M;
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  const M = 76.87, R = W-M, LW = R-M, NAVY = [20,43,85], TXT = [30,30,30];
   const br = v=>Number(v).toLocaleString('pt-BR',{minimumFractionDigits:2, maximumFractionDigits:2});
   const dt = v=>v ? v.toLocaleDateString('pt-BR') : '';
-  let y = 60;
-  doc.setFont('helvetica','bold'); doc.setFontSize(11); doc.setTextColor(30);
-  doc.text(em.nome, M, y);
-  doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(90);
-  doc.text('CNPJ '+em.cnpj+'  ·  '+em.endereco, M, y+13);
-  doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(30);
-  doc.text('Nº '+numero, W-M, y, {align:'right'});
-  doc.setDrawColor(200); doc.line(M, y+24, W-M, y+24);
-  y += 64;
-  doc.setFontSize(16); doc.text('RECIBO', W/2, y, {align:'center'});
-  y += 30;
-  doc.setFont('helvetica','normal'); doc.setFontSize(10.5); doc.setTextColor(30);
-  const docTxt = d.documento ? ', '+(String(d.documento).replace(/\D/g,'').length>11?'CNPJ ':'CPF ')+d.documento : '';
-  const corpo = 'Eu, '+d.nome.toUpperCase()+docTxt+', declaro que recebi de '+em.nome+', inscrita no CNPJ '+em.cnpj+
-    ', com sede na '+em.endereco+', a importância de R$ '+br(d.total)+' ('+valorPorExtenso(d.total)+'), conforme discriminado abaixo.';
-  const linhasCorpo = doc.splitTextToSize(corpo, LW);
-  doc.text(linhasCorpo, M, y, {lineHeightFactor:1.5}); y += linhasCorpo.length*10.5*1.5 + 14;
-  const tabela = (titulo, head, body, foot)=>{
-    doc.setFont('helvetica','bold'); doc.setFontSize(10.5); doc.text(titulo, M, y); y += 6;
-    doc.autoTable({startY:y, margin:{left:M, right:M}, head:[head], body, foot: foot?[foot]:undefined,
-      theme:'grid', styles:{fontSize:9.5, cellPadding:5, textColor:30, lineColor:200, lineWidth:0.5},
-      headStyles:{fillColor:[240,242,246], textColor:30, fontStyle:'bold'}, footStyles:{fillColor:[255,255,255], textColor:30, fontStyle:'bold'},
-      columnStyles:{[head.length-1]:{cellWidth:90}}, showFoot:'lastPage',
-      didParseCell: c=>{ if(c.column.index===head.length-1) c.cell.styles.halign='right'; }});
-    y = doc.lastAutoTable.finalY + 20;
+  const docLbl = d.documento ? (String(d.documento).replace(/\D/g,'').length>11?'CNPJ ':'CPF ')+d.documento : '';
+  // Parágrafo justificado com trechos em negrito: segs = [{t:'texto', b:true|false}]
+  const paragrafo = (segs, y, size, lead, alinhar)=>{
+    doc.setFontSize(size); doc.setTextColor.apply(doc, TXT);
+    // cada palavra é uma caixa com partes; trecho que começa sem espaço gruda na palavra anterior (ex.: "centavos)" + ",")
+    const palavras = []; let fimEspaco = true;
+    segs.forEach(s=>{
+      const txt = String(s.t), gruda = palavras.length && !fimEspaco && !/^\s/.test(txt);
+      fimEspaco = /\s$/.test(txt);
+      txt.split(/\s+/).filter(Boolean).forEach((w, i)=>{
+        doc.setFont('helvetica', s.b?'bold':'normal'); const parte = {w, b:s.b, l:doc.getTextWidth(w)};
+        if(i===0 && gruda){ const u = palavras[palavras.length-1]; u.partes.push(parte); u.l += parte.l; }
+        else palavras.push({partes:[parte], l:parte.l});
+      });
+    });
+    doc.setFont('helvetica','normal'); const esp = doc.getTextWidth(' ');
+    const linhas = []; let cur = [], larg = 0;
+    palavras.forEach(p=>{
+      const nl = cur.length ? larg+esp+p.l : p.l;
+      if(cur.length && nl > LW){ linhas.push(cur); cur=[p]; larg=p.l; } else { cur.push(p); larg=nl; }
+    });
+    if(cur.length) linhas.push(cur);
+    linhas.forEach((ln, i)=>{
+      const soma = ln.reduce((a,p)=>a+p.l,0), ult = i===linhas.length-1;
+      const gap = (!ult && alinhar!=='left' && ln.length>1) ? (LW-soma)/(ln.length-1) : esp;
+      let x = M;
+      ln.forEach(p=>{ p.partes.forEach(q=>{ doc.setFont('helvetica', q.b?'bold':'normal'); doc.text(q.w, x, y); x += q.l; }); x += gap; });
+      y += lead;
+    });
+    return y;
   };
-  tabela('Discriminação', ['Descrição','Valor (R$)'], [[d.desc, br(d.total)]]);
-  tabela('Pagamentos recebidos', ['Data','Forma de pagamento','Valor (R$)'], d.linhas.map(l=>[dt(l.data), l.forma, br(l.valor)]),
-    d.linhas.length>1 ? ['Total','',br(d.total)] : null);
-  doc.setFont('helvetica','normal'); doc.setFontSize(10.5);
-  const fecho = doc.splitTextToSize('Para clareza e como prova do pagamento, firmo o presente recibo, dando plena e geral quitação dos valores acima.', LW);
-  doc.text(fecho, M, y, {lineHeightFactor:1.5}); y += fecho.length*10.5*1.5 + 10;
+  // ---- cabeçalho: logo à esquerda, RECIBO e número à direita, linha azul ----
+  let temLogo = false;
+  try{ const img = await imgUrlToDataURL('assets/agibens-recibo-logo.jpg'); doc.addImage(img,'JPEG', M, 65, 148, 53); temLogo = true; }
+  catch(e){ console.error('Logo do recibo não carregou:', e); }
+  if(!temLogo){ doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor.apply(doc, NAVY); doc.text(em.nome, M, 98); }
+  doc.setFont('helvetica','bold'); doc.setTextColor.apply(doc, NAVY);
+  doc.setFontSize(18); doc.text('RECIBO', R, 95, {align:'right'});
+  doc.setFontSize(9); doc.text('Nº '+String(numero).replace(/^R(\d)/,'R $1'), R, 108, {align:'right'});
+  doc.setDrawColor.apply(doc, NAVY); doc.setLineWidth(0.8); doc.line(70, 126, W-70, 126);
+  // ---- declaração ----
+  let y = paragrafo([
+    {t:'Eu, '}, {t:d.nome.toUpperCase(), b:true}, {t:(docLbl?', '+docLbl+',':',')+' declaro que recebi de '+em.nome+', inscrita no CNPJ '+em.cnpj+', com sede na '+em.endereco+', a importância de '},
+    {t:'R$ '+br(d.total)+' ('+valorPorExtenso(d.total)+')', b:true}, {t:', conforme discriminado abaixo.'}
+  ], 154, 11, 16.5);
+  // ---- tabelas no estilo do modelo: cabeçalho azul, linhas com filete cinza ----
+  const tabela = (titulo, head, body, foot)=>{
+    y += 2;
+    doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor.apply(doc, NAVY); doc.text(titulo, M, y+7);
+    doc.autoTable({startY:y+13, margin:{left:71, right:W-523}, head:[head], body, foot: foot?[foot]:undefined,
+      theme:'plain', styles:{font:'helvetica', fontSize:9, cellPadding:{top:5.5, bottom:5.5, left:6, right:6}, textColor:TXT, valign:'middle'},
+      headStyles:{fillColor:NAVY, textColor:255, fontStyle:'bold'}, footStyles:{fontStyle:'bold', textColor:TXT},
+      columnStyles: head.length===3 ? {0:{cellWidth:113}, 2:{cellWidth:90}} : {1:{cellWidth:90}}, showFoot:'lastPage',
+      didParseCell: c=>{ if(c.column.index===head.length-1) c.cell.styles.halign='right'; },
+      didDrawCell: c=>{ if(c.section!=='head'){ doc.setDrawColor(200); doc.setLineWidth(0.5); doc.line(c.cell.x, c.cell.y+c.cell.height, c.cell.x+c.cell.width, c.cell.y+c.cell.height); } }});
+    y = doc.lastAutoTable.finalY + 16;
+  };
+  tabela('Discriminação', ['Descrição','Valor (R$)'], [[d.desc, br(d.total)]], null);
+  tabela('Pagamentos recebidos', ['Data','Forma de pagamento','Valor (R$)'], d.linhas.map(l=>[dt(l.data), l.forma, br(l.valor)]), null);
+  y += 6;
+  y = paragrafo([{t:'Para clareza e como prova do pagamento, firmo o presente recibo, dando plena e geral quitação dos valores acima.'}], y, 11, 16.5);
   const dr = d.dataRecibo;
-  doc.text(em.cidade+', '+dr.getDate()+' de '+['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'][dr.getMonth()]+' de '+dr.getFullYear()+'.', M, y);
-  y += 80;
-  doc.setDrawColor(60); doc.line(W/2-130, y, W/2+130, y);
-  doc.setFont('helvetica','bold'); doc.text(d.nome.toUpperCase(), W/2, y+15, {align:'center'});
-  if(d.documento){ doc.setFont('helvetica','normal'); doc.text((String(d.documento).replace(/\D/g,'').length>11?'CNPJ ':'CPF ')+d.documento, W/2, y+29, {align:'center'}); }
+  const MES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.setTextColor.apply(doc, TXT);
+  y += 18; doc.text(em.cidade+', '+String(dr.getDate()).padStart(2,'0')+' de '+MES[dr.getMonth()]+' de '+dr.getFullYear()+'.', W/2, y, {align:'center'});
+  // ---- assinatura ----
+  y += 62;
+  doc.setDrawColor(60); doc.setLineWidth(0.6); doc.line(160, y, 435, y);
+  doc.setFontSize(10); doc.setFont('helvetica','bold'); doc.text(d.nome.toUpperCase(), W/2, y+13, {align:'center'});
+  if(docLbl){ doc.setFont('helvetica','normal'); doc.text(docLbl, W/2, y+27, {align:'center'}); }
+  // ---- rodapé ----
+  doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(150);
+  doc.text('Agibens Benefícios e Ajuda Mútua · CNPJ '+em.cnpj+' · '+em.rodape, W/2, H-38, {align:'center'});
   const iso = dr.getFullYear()+'-'+String(dr.getMonth()+1).padStart(2,'0')+'-'+String(dr.getDate()).padStart(2,'0');
   const nomeArq = (d.nome.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
     .split(' ').map(s=>s.charAt(0).toUpperCase()+s.slice(1)).join('_')) || 'Recibo';
