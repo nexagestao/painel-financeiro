@@ -120,6 +120,21 @@ details[open] summary{margin-bottom:10px}
 a.btn{text-decoration:none;display:inline-flex;align-items:center}
 @media (max-width:640px){.bol{grid-template-columns:1fr}.bol .acts{justify-content:flex-start}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+details.adv{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:12px 20px}
+details.adv summary{font-size:13.5px;color:var(--text2)}
+details.adv[open]{padding-bottom:18px}
+.adv-body{display:flex;flex-direction:column;gap:18px}
+.cons{font-weight:600;font-size:14px}
+.cons small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.vai{display:flex;flex-wrap:wrap;gap:4px 6px}
+.tag{display:inline-flex;align-items:center;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--sunk);color:var(--text2);font-variant-numeric:tabular-nums}
+.tag.vig{background:var(--warn-soft);color:var(--warn)}
+.tag.bol{background:var(--accent-soft);color:var(--accent)}
+.btn-wa.go{background:#25D366;border-color:#25D366;color:#fff;padding:8px 14px}
+.btn-wa.go:hover{background:#1EBE5A;color:#fff}
+.btn-wa.go.off{background:var(--surface);color:#128C4B;border-color:#BFE6CF;opacity:1}
+.sent{display:block;font-size:11.5px;color:var(--ok);font-weight:600;margin-top:3px;text-align:right}
+.sent.bad{color:var(--bad)}
 .emp-nome{font:600 20px/1.1 var(--font-display);color:var(--text);white-space:nowrap}
 </style>
 
@@ -133,75 +148,79 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
   </header>
 
   <div class="seg tabs" role="tablist" aria-label="Modo" id="tabs">
-    <button type="button" role="tab" data-tab="sep" aria-selected="true" aria-checked="true">Separar relatórios</button>
+    <button type="button" role="tab" data-tab="sep" aria-selected="true" aria-checked="true">Enviar relatórios</button>
     <button type="button" role="tab" data-tab="at" aria-selected="false" aria-checked="false">Atendimento</button>
   </div>
 
   <section class="step step-up" aria-label="Relatório do SGA">
     <div class="up-row">
       <div class="drop up" id="drop" tabindex="0" role="button" aria-label="Subir relatório do SGA"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16"/></svg>Subir relatório do SGA (.xls)</div>
-      <span class="note" style="margin:0">Relatório de Boletos → exportar Excel. Pode subir mais de um (vencidos e a vencer) ou arrastar o arquivo para cá.</span>
+      <span class="note" style="margin:0">SGA → Relatório de Boletos → exportar em Excel (com a coluna “2ª Via Boleto”). Pode arrastar o arquivo para cá.</span>
     </div>
     <input type="file" id="file" accept=".xls,.html,.htm" multiple hidden>
     <div class="status" id="status"></div>
   </section>
 
   <div id="sepView" style="display:contents">
-  <section class="step" aria-labelledby="s2">
-    <div class="step-h"><span class="n">ETAPA 1</span><h2 id="s2">Opções</h2></div>
-    <div class="row">
-      <label class="inline" for="posDate">Data do relatório
-        <input type="text" id="posDate" placeholder="dd/mm/aaaa" style="width:120px"></label>
-      <span class="note" style="margin:0">Usada no nome dos arquivos (“Inadimplentes dd-mm-aaaa”).</span>
-    </div>
-    <div>
-      <div class="row" style="justify-content:space-between"><strong>Separar vencimentos em arquivo próprio</strong><span class="note">Clique nas datas que você quer destacar.</span></div>
-      <div class="chips" id="dates" style="margin-top:8px"><span class="note">As datas de vencimento aparecem aqui quando você carregar o arquivo.</span></div>
-      <div class="row" style="margin-top:12px">
-        <strong>Boletos das datas marcadas</strong>
-        <div class="seg" role="radiogroup" aria-label="Boletos das datas marcadas" id="modeSeg">
-          <button type="button" role="radio" data-mode="separado" aria-checked="true">Em arquivo separado</button>
-          <button type="button" role="radio" data-mode="junto" aria-checked="false">Junto, no mesmo arquivo</button>
-        </div>
-        <span class="note" id="modeNote"></span>
-      </div>
-    </div>
-    <details class="cfg" id="cfgBox">
-      <summary>Configurar cooperativas e voluntários (nomes, separação e % de ganhos)</summary>
-      <p class="note" style="margin-top:8px">Fica salvo neste navegador. “% ganhos” coloca no topo do PDF o quadro “Se você receber esses valores, os seus ganhos serão de R$ …”; deixe 0 para não mostrar. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></p>
-      <h4 class="sub-h">Cooperativas</h4>
-      <div class="tablebox"><table>
-        <thead><tr><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th></tr></thead>
-        <tbody id="coopRows"></tbody>
-      </table></div>
-      <div id="volBox">
-      <h4 class="sub-h">Voluntários das cooperativas separadas</h4>
-      <div class="tablebox"><table>
-        <thead><tr><th>Voluntário</th><th>Cooperativa</th><th>Nome no arquivo</th><th class="num">% ganhos</th></tr></thead>
-        <tbody id="volRows"></tbody>
-      </table></div>
-      </div>
-    </details>
+  <section class="step" aria-labelledby="s3">
+    <div class="step-h"><h2 id="s3">Enviar para os consultores</h2><span class="aside" id="outAside"></span></div>
+    <p class="note" id="vigNote" hidden></p>
+    <div id="out"><div class="empty">Suba o relatório do SGA para ver os consultores.</div></div>
+    <span class="msg" id="dlMsg" role="status"></span>
   </section>
 
-  <section class="step" aria-labelledby="s3">
-    <div class="step-h"><span class="n">ETAPA 2</span><h2 id="s3">Baixar</h2><span class="aside" id="outAside"></span></div>
-    <div class="row">
-      <div class="seg" role="radiogroup" aria-label="Formato dos arquivos" id="fmtSeg">
-        <button type="button" role="radio" data-fmt="pdf" aria-checked="true">PDF</button>
-        <button type="button" role="radio" data-fmt="xlsx" aria-checked="false">Excel</button>
-        <button type="button" role="radio" data-fmt="both" aria-checked="false">PDF e Excel</button>
+  <details class="cfg adv" id="cfgBox">
+    <summary>Ajustes</summary>
+    <div class="adv-body">
+      <div class="row">
+        <label class="inline" for="posDate">Data do relatório
+          <input type="text" id="posDate" placeholder="dd/mm/aaaa" style="width:120px"></label>
+        <span class="note" style="margin:0">Usada no nome dos arquivos.</span>
       </div>
-      <label class="inline" for="incBol"><input type="checkbox" id="incBol"> Com os boletos em PDF</label>
-      <label class="inline" for="bolDias">dos vencidos há até <input type="number" id="bolDias" min="0" max="60" value="5"> dias</label>
+      <div>
+        <strong>Vencimento vigente</strong> <span class="note">Já vem marcado sozinho (vencidos há até o prazo sem revistoria). Clique para trocar.</span>
+        <div class="chips" id="dates" style="margin-top:8px"></div>
+        <div class="row" style="margin-top:10px">
+          <div class="seg" role="radiogroup" aria-label="Vencimento vigente no relatório" id="modeSeg">
+            <button type="button" role="radio" data-mode="junto" aria-checked="true">Junto com a inadimplência, num PDF só</button>
+            <button type="button" role="radio" data-mode="separado" aria-checked="false">Em PDF separado</button>
+          </div>
+          <span class="note" id="modeNote"></span>
+        </div>
+      </div>
+      <div>
+        <strong>Baixar tudo de uma vez</strong>
+        <div class="row" style="margin-top:8px">
+          <div class="seg" role="radiogroup" aria-label="Formato dos arquivos" id="fmtSeg">
+            <button type="button" role="radio" data-fmt="pdf" aria-checked="true">PDF</button>
+            <button type="button" role="radio" data-fmt="xlsx" aria-checked="false">Excel</button>
+            <button type="button" role="radio" data-fmt="both" aria-checked="false">PDF e Excel</button>
+          </div>
+          <label class="inline" for="incBol"><input type="checkbox" id="incBol"> Com os boletos em PDF</label>
+          <label class="inline" for="bolDias">dos vencidos há até <input type="number" id="bolDias" min="0" max="60" value="5"> dias</label>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn" id="zipBtn" type="button" disabled>Baixar tudo (.zip)</button>
+          <button class="btn" id="bookBtn" type="button" disabled>Excel único, uma aba por consultor</button>
+        </div>
+      </div>
+      <div>
+        <strong>Cooperativas e voluntários</strong> <span class="note">Nomes nos arquivos, separação por voluntário e % de ganhos (0 = não mostra o quadro de ganhos no PDF). Fica salvo neste navegador. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></span>
+        <h4 class="sub-h">Cooperativas</h4>
+        <div class="tablebox"><table>
+          <thead><tr><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th></tr></thead>
+          <tbody id="coopRows"></tbody>
+        </table></div>
+        <div id="volBox">
+        <h4 class="sub-h">Voluntários das cooperativas separadas</h4>
+        <div class="tablebox"><table>
+          <thead><tr><th>Voluntário</th><th>Cooperativa</th><th>Nome no arquivo</th><th class="num">% ganhos</th></tr></thead>
+          <tbody id="volRows"></tbody>
+        </table></div>
+        </div>
+      </div>
     </div>
-    <div class="row">
-      <button class="btn primary" id="zipBtn" type="button" disabled>Baixar tudo (.zip)</button>
-      <button class="btn" id="bookBtn" type="button" disabled>Excel único, uma aba por consultor</button>
-      <span class="msg" id="dlMsg" role="status"></span>
-    </div>
-    <div id="out"><div class="empty">Suba o relatório do SGA para ver os arquivos de cada consultor.</div></div>
-  </section>
+  </details>
   </div>
 
   <section class="step" aria-labelledby="sa" id="atView" hidden>
@@ -338,12 +357,12 @@ function volCfg(key, allKeys) {
 /* ---------- leitura do .xls (HTML exportado pelo SGA) ---------- */
 let data = null;          // {rows, pos, user, resumo, hasVd}
 let sepDates = new Set(); // vencimentos destacados
-const MODE_KEY = "separador-modo-" + EMP.k;
-let mode = "separado";
+const MODE_KEY = "separador-modo2-" + EMP.k;
+let mode = "junto";
 const FMT_KEY = "separador-formato-" + EMP.k;
 let fmt = "pdf";
 try { fmt = localStorage.getItem(FMT_KEY) || "pdf"; } catch (e) {}
-try { mode = localStorage.getItem(MODE_KEY) || "separado"; } catch (e) {}
+try { mode = localStorage.getItem(MODE_KEY) || "junto"; } catch (e) {}
 
 function cellLines(td) {
   const tmp = document.createElement("div");
@@ -478,7 +497,7 @@ function makePdf(G) {
   const {jsPDF} = window.jspdf;
   const doc = new jsPDF({orientation: "landscape", unit: "mm", format: "a4"});
   const W = 297, M = 10;
-  if (LOGO) doc.addImage(LOGO, LOGO_FMT, M, 7, 40, Math.min(14, 40 / LOGO_RATIO)); else { doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(20); doc.text(EMP.nome, M, 14); }
+  if (LOGO) { let lw = 40, lh = 40 / LOGO_RATIO; if (lh > 14) { lh = 14; lw = 14 * LOGO_RATIO; } doc.addImage(LOGO, LOGO_FMT, M, 7, lw, lh); } else { doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(20); doc.text(EMP.nome, M, 14); }
   doc.setFont("helvetica", "bold"); doc.setFontSize(12); doc.setTextColor(20);
   doc.text("RELATÓRIO DE BOLETOS", W / 2 + 20, 13, {align: "center"});
   doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(70);
@@ -512,10 +531,8 @@ function makePdf(G) {
     if (data.hasLink) b.push(r.link ? "Abrir boleto" : "—");
     return b;
   });
-  const secDates = G.set.sections || [];
-  const sections = [{label: "Inadimplentes", rows: G.rows.filter(r => !secDates.includes(r.vo))},
-                    ...secDates.map(d => ({label: `Vencimento ${d}`, rows: G.rows.filter(r => r.vo === d)}))].filter(s => s.rows.length);
-  const many = sections.length > 1;
+  const sections = sectionsOf(G);
+  const many = sections.length > 1 || !!G.set.sections;
   for (const sec of sections) {
     if (many) {
       if (y > 180) { doc.addPage(); y = 15; }
@@ -564,10 +581,11 @@ function makePdf(G) {
 /* ---------- salvar arquivos ---------- */
 /* ---------- Excel ---------- */
 const XFMT_BRL = '"R$" #,##0.00';
+function prazoTxt(d) { const x = parseDate(d); x.setDate(x.getDate() + DIAS_PRAZO); return fmtD(x).slice(0, 5); }
 function sectionsOf(G) {
   const secDates = G.set.sections || [];
-  return [{label: "Inadimplentes", rows: G.rows.filter(r => !secDates.includes(r.vo))},
-          ...secDates.map(d => ({label: `Vencimento ${d}`, rows: G.rows.filter(r => r.vo === d)}))].filter(s => s.rows.length);
+  return [...secDates.map(d => ({label: `Vencimento ${d} · pode pagar sem revistoria até ${prazoTxt(d)}`, rows: G.rows.filter(r => r.vo === d)})),
+          {label: "Inadimplência geral · precisa de revistoria", rows: G.rows.filter(r => !secDates.includes(r.vo))}].filter(s => s.rows.length);
 }
 function kindOf(G) {
   if (!G.set.sections) return G.set.kind;
@@ -608,7 +626,7 @@ function fillSheet(ws, G) {
     ws.getRow(r).height = 22; ws.getRow(r + 1).height = 30;
     r += 3;
   }
-  const secs = sectionsOf(G), many = secs.length > 1, totalCells = [];
+  const secs = sectionsOf(G), many = secs.length > 1 || !!G.set.sections, totalCells = [];
   for (const sec of secs) {
     if (many) { ws.getCell(r, 1).value = sec.label.toUpperCase(); ws.getCell(r, 1).font = {bold: true, color: {argb: "FF1F2F5C"}}; r++; }
     const hr = ws.getRow(r);
@@ -715,14 +733,10 @@ function renderStatus() {
   const sum = all.reduce((s, r) => s + r.v, 0);
   const R = data.resumo, multi = (data.files || []).length > 1;
   const okQ = multi ? data.files.every(f => f.ok) : (R.qtd == null || R.qtd === all.length), okV = multi ? true : (R.valor == null || Math.abs(R.valor - sum) < 0.01);
-  const others = all.length - ab.length;
   el.innerHTML = `
-    <span class="pill">${multi ? `${data.files.length} arquivos: ` : ""}${esc(data.fileName)}</span>
-    ${data.pos ? `<span class="pill">Posição do SGA: ${esc(data.pos)}</span>` : ""}
-    <span class="pill">${ab.length} boletos em aberto · ${brl(ab.reduce((s, r) => s + r.v, 0))}</span>
-    <span class="pill ${okQ && okV ? "ok" : "bad"}">${okQ && okV ? "Confere com o resumo do SGA" : (multi ? `Não confere com o resumo do SGA em: ${esc(data.files.filter(f => !f.ok).map(f => f.name).join(", "))}` : `Não confere com o resumo do SGA (${R.qtd} boletos · ${brl(R.valor || 0)})`)}</span>
-    ${others ? `<span class="pill warn">${others} boletos pagos/cancelados ignorados</span>` : ""}
-    ${data.hasLink ? `<span class="pill ok">Link do boleto em ${ab.filter(r => r.link).length} de ${ab.length} boletos</span>` : `<span class="pill">Sem coluna “2ª Via Boleto”: os relatórios saem sem link</span>`}`;
+    <span class="pill ok">✓ ${esc(data.fileName)}${data.pos ? ` · posição ${esc(data.pos)}` : ""} · ${ab.length} boletos em aberto · ${brl(ab.reduce((s, r) => s + r.v, 0))}</span>
+    ${okQ && okV ? "" : `<span class="pill bad">${multi ? `Não confere com o resumo do SGA em: ${esc(data.files.filter(f => !f.ok).map(f => f.name).join(", "))}` : `Não confere com o resumo do SGA (${R.qtd} boletos · ${brl(R.valor || 0)})`}</span>`}
+    ${data.hasLink ? "" : `<span class="pill warn">Sem a coluna “2ª Via Boleto”: os boletos não vão junto. Exporte de novo com essa coluna.</span>`}`;
 }
 function renderDates() {
   const el = document.getElementById("dates");
@@ -806,35 +820,64 @@ function waMsg(gs) {
   partes.push("Qualquer dúvida, estou à disposição!");
   return partes.join("\n\n");
 }
+/* um consultor = todos os arquivos que vão para o mesmo WhatsApp (mesmo cadastro de cooperativa/voluntário) */
+let consultores = [];
+const pagavel = r => { const v = parseDate(r.vd || r.vo); if (!v) return false; const lim = new Date(v); lim.setDate(lim.getDate() + DIAS_PRAZO); return lim >= today0(); };
+function boletosDe(C) {
+  const seen = new Set(), out = [];
+  for (const g of C.gs) for (const r of g.rows) {
+    if (!sepDates.has(r.vo) || !r.link || !pagavel(r) || seen.has(r.link)) continue;
+    seen.add(r.link);
+    out.push({r, link: r.link, file: safeName(`${C.nome} - Boleto - ${r.nome} - venc ${(r.vd || r.vo).slice(0, 5).replace(/\//g, "-")}${r.placas[0] ? " - " + r.placas[0] : ""}`) + ".pdf"});
+  }
+  return out;
+}
+const ENV_KEY = () => "separador-enviados-" + EMP.k + "-" + fmtD(today0());
+function enviados() { try { return JSON.parse(localStorage.getItem(ENV_KEY()) || "{}"); } catch (e) { return {}; } }
+function vigentes() {
+  if (!data) return [];
+  const t = today0();
+  return [...new Set(data.rows.filter(r => r.sit === "ABERTO").map(r => r.vo))]
+    .filter(d => { const x = parseDate(d); if (!x) return false; const dias = Math.round((t - x) / 86400000); return dias >= 0 && dias <= DIAS_PRAZO; });
+}
 function renderOut() {
   groups = buildGroups();
   const out = document.getElementById("out"), zipBtn = document.getElementById("zipBtn");
   if (!data) return;
+  const vn = document.getElementById("vigNote"), ds = [...sepDates].sort((a, b) => parseDate(a) - parseDate(b));
+  vn.hidden = false;
+  vn.innerHTML = ds.length
+    ? `Vencimento vigente: <b>${ds.map(d => `${d.slice(0, 5)} (paga até ${prazoTxt(d)})`).join(", ")}</b>. Cada envio leva um PDF com esse vencimento e a inadimplência geral, mais os boletos do vencimento vigente.`
+    : `Nenhum vencimento dentro dos ${DIAS_PRAZO} dias sem revistoria: o envio leva só a inadimplência geral. Para escolher uma data, abra “Ajustes”.`;
   if (!groups.length) { out.innerHTML = `<div class="empty">Nenhum boleto em aberto neste arquivo.</div>`; zipBtn.disabled = true; document.getElementById("bookBtn").disabled = true; return; }
-  const totIn = groups.filter(g => !(g.vol && cfg.coops[g.coop].geral) ).reduce((s, g) => s + g.total, 0);
-  document.getElementById("outAside").textContent = `${groups.length} PDFs`;
+  const m = new Map();
+  for (const g of groups) { const c = waCfgOf(g); if (!m.has(c)) m.set(c, {cfg: c, nome: g.nome, rotulo: cfg.coops[g.coop].rotulo + (g.vol ? "" : (cfg.coops[g.coop].porVol ? " · geral da cooperativa" : "")), gs: []}); m.get(c).gs.push(g); }
+  consultores = [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  const env = enviados();
+  document.getElementById("outAside").textContent = `${consultores.length} consultores`;
   out.innerHTML = `<div class="tablebox"><table>
-    <thead><tr><th>Arquivo</th><th class="num">Boletos</th><th class="num">Valor em aberto</th><th class="num">Ganhos</th><th class="num">WhatsApp do consultor</th><th></th></tr></thead>
-    <tbody>${groups.map((g, i) => `<tr>
-      <td><span class="kind ${g.set.venc ? "venc" : ""}">${g.set.venc ? "VENC" : "INAD"}</span><span class="fname">${esc(g.file)}</span></td>
-      <td class="num">${g.rows.length}</td><td class="num">${brl(g.total)}</td>
-      <td class="num">${g.pct > 0 ? `<span class="gain">${brl(g.total * g.pct / 100)}</span><span class="sub">${String(g.pct).replace(".", ",")}%</span>` : "—"}</td>
-      <td class="num"><div class="wa-cell"><input type="text" class="wa-in" data-wa-in="${i}" value="${esc(waCfgOf(g).wa || "")}" placeholder="(31) 99999-9999" aria-label="WhatsApp de ${esc(g.nome)}">
-        <button class="btn btn-wa${waNumber(waCfgOf(g).wa || "") ? "" : " off"}" type="button" data-wa="${i}" title="Baixar os relatórios de ${esc(g.nome)} e abrir o WhatsApp Web com a mensagem padrão">${WA_ICON}<span>Enviar</span></button></div></td>
-      <td class="num" style="white-space:nowrap"><button class="btn" type="button" data-pdf="${i}">PDF</button> <button class="btn" type="button" data-xls="${i}">Excel</button></td></tr>`).join("")}</tbody></table></div>
-    <p class="note" id="bolNote" hidden>Com “Incluir os boletos em PDF”, o zip vem com uma pasta por voluntário e a lista dos boletos. Extraia o zip em Downloads e dê dois cliques no atalho “BAIXAR BOLETOS” da sua Área de Trabalho (ou no que vem dentro da pasta, quando o Windows extrair): cada boleto vai para a pasta do voluntário, ao lado do relatório. Só entram os boletos que ainda podem ser pagos (vencidos há até o número de dias escolhido).</p>
-    <p class="note">Arquivos “GERAL” repetem os boletos dos voluntários daquela cooperativa. Boletos com veículos de cooperativas diferentes entram no arquivo de cada uma.</p>`;
+    <thead><tr><th>Consultor</th><th>O que vai no envio</th><th class="num">WhatsApp do consultor</th><th></th></tr></thead>
+    <tbody>${consultores.map((C, i) => {
+      const rows = C.gs.flatMap(g => g.rows), vig = rows.filter(r => sepDates.has(r.vo)), ger = rows.filter(r => !sepDates.has(r.vo));
+      const nb = boletosDe(C).length, num = waNumber(C.cfg.wa || ""), e = env[C.nome];
+      return `<tr>
+      <td><span class="cons">${esc(C.nome)}<small>${esc(C.rotulo)}</small></span></td>
+      <td><div class="vai">${vig.length ? `<span class="tag vig">Venc. vigente: ${vig.length} · ${brl(vig.reduce((s, r) => s + r.v, 0))}</span>` : ""}
+        ${ger.length ? `<span class="tag">Inadimplência geral: ${ger.length} · ${brl(ger.reduce((s, r) => s + r.v, 0))}</span>` : ""}
+        ${nb ? `<span class="tag bol">${nb} boleto${nb > 1 ? "s" : ""} em PDF</span>` : ""}</div></td>
+      <td class="num"><input type="text" class="wa-in" data-wa-in="${i}" value="${esc(C.cfg.wa || "")}" placeholder="(31) 99999-9999" aria-label="WhatsApp de ${esc(C.nome)}"></td>
+      <td class="num"><button class="btn btn-wa go${num ? "" : " off"}" type="button" data-wa="${i}" title="Baixar o relatório e os boletos de ${esc(C.nome)} e abrir o WhatsApp Web com a mensagem padrão">${WA_ICON}<span>Enviar</span></button>
+        <span class="sent" data-sent="${i}">${e ? "✓ Enviado às " + esc(e) : ""}</span></td></tr>`; }).join("")}</tbody></table></div>`;
   zipBtn.disabled = false; document.getElementById("bookBtn").disabled = false;
   document.getElementById("incBol").disabled = !data.hasLink;
   if (SB && data.hasLink && !renderOut._bolInit) { document.getElementById("incBol").checked = true; renderOut._bolInit = true; }
   if (!data.hasLink) document.getElementById("incBol").checked = false;
-  document.getElementById("bolNote").hidden = !document.getElementById("incBol").checked;
 }
 function renderMode() {
   document.querySelectorAll("#modeSeg button").forEach(b => b.setAttribute("aria-checked", b.dataset.mode === mode));
   document.getElementById("modeNote").textContent = mode === "junto"
-    ? "Um PDF por consultor, com as datas marcadas em uma seção própria dentro dele."
-    : "As datas marcadas saem em arquivos “Venc dd-mm-aaaa”, separados dos inadimplentes.";
+    ? "Um PDF por consultor: primeiro o vencimento vigente, depois a inadimplência geral."
+    : "O vencimento vigente sai num PDF “Venc dd-mm-aaaa” e a inadimplência geral em outro.";
 }
 function renderFmt() { document.querySelectorAll("#fmtSeg button").forEach(b => b.setAttribute("aria-checked", b.dataset.fmt === fmt)); }
 /* ---------- atendimento ---------- */
@@ -947,7 +990,7 @@ async function load(files) {
               hasVd: parts.some(d => d.hasVd), hasLink: parts.some(d => d.hasLink),
               fileName: parts.map(d => d.fileName).join(" + "), files: parts.map(d => ({name: d.fileName, ok: d.ok}))};
     }
-    sepDates = new Set();
+    sepDates = new Set(vigentes());
     document.getElementById("posDate").value = data.posDate || new Date().toLocaleDateString("pt-BR");
     renderAll();
   } catch (err) { data = null; st.innerHTML = `<span class="pill bad">${esc(err.message)}</span>`; }
@@ -1019,28 +1062,46 @@ document.getElementById("resetBtn").addEventListener("click", () => {
 });
 document.getElementById("out").addEventListener("change", e => {
   const inp = e.target.closest("[data-wa-in]"); if (!inp) return;
-  const g = groups[+inp.dataset.waIn]; waCfgOf(g).wa = inp.value.trim(); saveCfg(); renderOut();
+  consultores[+inp.dataset.waIn].cfg.wa = inp.value.trim(); saveCfg();
+  const bt = document.querySelector(`[data-wa="${inp.dataset.waIn}"]`); if (bt) bt.classList.toggle("off", !waNumber(inp.value));
 });
+const pausa = ms => new Promise(r => setTimeout(r, ms));
 document.getElementById("out").addEventListener("click", async e => {
-  const w = e.target.closest("[data-wa]");
-  if (w) {
-    const g = groups[+w.dataset.wa];
-    const inp = document.querySelector(`[data-wa-in="${w.dataset.wa}"]`);
-    if (inp && inp.value.trim() !== (waCfgOf(g).wa || "")) { waCfgOf(g).wa = inp.value.trim(); saveCfg(); }
-    const num = waNumber(waCfgOf(g).wa || "");
-    const msg = document.getElementById("dlMsg");
-    if (!num) { msg.className = "msg bad"; msg.textContent = `Digite o WhatsApp de ${g.nome} na linha do arquivo para enviar.`; if (inp) inp.focus(); return; }
-    const gs = waGrupos(g);                                   // inadimplência geral + vencimento do dia deste consultor
-    const blobs = gs.map(x => [x.file, makePdf(x)]);
-    window.open(`https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(gs))}`, "nexa-whatsapp");
-    for (const [nm, bl] of blobs) { await saveFile(nm, bl); await new Promise(r => setTimeout(r, 400)); }
-    msg.className = "msg ok";
-    msg.textContent = `${blobs.length > 1 ? blobs.length + " PDFs baixados" : "PDF baixado"} e WhatsApp Web aberto na conversa de ${g.nome}. Arraste ${blobs.length > 1 ? "os arquivos" : "o arquivo"} para a conversa e envie: ${blobs.map(x => "“" + x[0] + "”").join(" e ")}.`;
-    return;
-  }
-  const b = e.target.closest("[data-pdf],[data-xls]"); if (!b) return;
-  if (b.dataset.pdf != null) { const g = groups[+b.dataset.pdf]; await saveFile(g.file, makePdf(g)); }
-  else { const g = groups[+b.dataset.xls]; await saveFile(g.file.replace(/\.pdf$/, ".xlsx"), await makeXlsx(g)); }
+  const w = e.target.closest("[data-wa]"); if (!w || w.disabled) return;
+  const i = +w.dataset.wa, C = consultores[i];
+  const inp = document.querySelector(`[data-wa-in="${i}"]`), st = document.querySelector(`[data-sent="${i}"]`);
+  if (inp && inp.value.trim() !== (C.cfg.wa || "")) { C.cfg.wa = inp.value.trim(); saveCfg(); }
+  const num = waNumber(C.cfg.wa || "");
+  const msg = document.getElementById("dlMsg");
+  if (!num) { msg.className = "msg bad"; msg.textContent = `Digite o WhatsApp de ${C.nome} para enviar.`; if (inp) inp.focus(); return; }
+  const url = `https://web.whatsapp.com/send?phone=${num}&text=${encodeURIComponent(waMsg(C.gs))}`;
+  const t0 = w.innerHTML; w.disabled = true; st.className = "sent"; st.textContent = "";
+  try {
+    // 1) relatório (vencimento vigente + inadimplência geral)
+    w.querySelector("span").textContent = "Gerando…";
+    const rels = C.gs.map(g => [g.file, makePdf(g)]);
+    for (const [nm, bl] of rels) { await saveFile(nm, bl); await pausa(300); }
+    // 2) boletos do vencimento vigente
+    const bols = boletosDe(C); let ok = 0; const falha = [];
+    if (bols.length && SB) {
+      const got = await baixarBoletos(bols.map(b => b.link), (n, t) => { w.querySelector("span").textContent = `Boletos ${n}/${t}…`; });
+      for (const b of bols) { const r = got.get(b.link); if (r && r.blob) { await saveFile(b.file, r.blob); ok++; await pausa(300); } else falha.push(b.r.nome); }
+    }
+    // 3) WhatsApp Web com a mensagem padrão
+    const win = window.open(url, "nexa-whatsapp");
+    const hora = new Date().toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
+    const env = enviados(); env[C.nome] = hora; try { localStorage.setItem(ENV_KEY(), JSON.stringify(env)); } catch (err) {}
+    const nArq = rels.length + ok;
+    st.innerHTML = `✓ ${nArq} arquivo${nArq > 1 ? "s" : ""} baixado${nArq > 1 ? "s" : ""}` + (win ? "" : `<br><a class="btn btn-wa go" style="margin-top:6px" href="${esc(url)}" target="nexa-whatsapp" rel="noopener">${WA_ICON}<span>Abrir WhatsApp</span></a>`);
+    msg.className = falha.length ? "msg bad" : "msg ok";
+    msg.textContent = `${C.nome}: ${rels.length > 1 ? rels.length + " relatórios" : "relatório"}${ok ? ` e ${ok} boleto${ok > 1 ? "s" : ""}` : ""} na pasta Downloads (o nome começa com “${C.nome} -”). ` +
+      (bols.length && !SB ? "Os boletos não baixam fora do Nexa: os links estão no relatório. " : "") +
+      (falha.length ? `A Hinova não emitiu ${falha.length} boleto${falha.length > 1 ? "s" : ""} (${falha.slice(0, 3).join(", ")}${falha.length > 3 ? "…" : ""}). ` : "") +
+      (win ? "No WhatsApp Web, clique no clipe → Documento, selecione os arquivos e envie com a mensagem." : "Agora clique em “Abrir WhatsApp” na linha. (Para abrir sozinho nas próximas vezes, permita pop-ups deste site no ícone que aparece na barra de endereço.)");
+  } catch (err) {
+    st.className = "sent bad"; st.textContent = "Erro ao gerar";
+    msg.className = "msg bad"; msg.textContent = "Não foi possível gerar os arquivos: " + (err.message || err);
+  } finally { w.disabled = false; w.innerHTML = t0; }
 });
 document.getElementById("fmtSeg").addEventListener("click", e => {
   const b = e.target.closest("[data-fmt]"); if (!b) return;
@@ -1142,7 +1203,6 @@ async function fetchBoletos(list, onProgress) {
   if (blocked) fail = links.length - ok;
   return {files, ok, fail};
 }
-document.getElementById("incBol").addEventListener("change", e => { document.getElementById("bolNote").hidden = !e.target.checked; });
 try { const dv = localStorage.getItem("separador-dias-" + EMP.k); if (dv) document.getElementById("bolDias").value = dv; } catch (e) {}
 document.getElementById("bookBtn").addEventListener("click", async () => {
   const btn = document.getElementById("bookBtn"); btn.disabled = true; const t = btn.textContent; btn.textContent = "Gerando…";
