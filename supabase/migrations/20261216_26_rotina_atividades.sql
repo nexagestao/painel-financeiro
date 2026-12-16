@@ -31,6 +31,24 @@ create table if not exists public.rotina_registros (
   unique (empresa_id, vencimento, tipo)
 );
 
+-- Tarefas avulsas, com data (aparecem no calendário, em Hoje e em Atrasadas).
+create table if not exists public.rotina_tarefas (
+  id uuid primary key default gen_random_uuid(),
+  empresa_id uuid not null references public.empresas(id),
+  titulo text not null check (length(trim(titulo)) > 0),
+  responsavel text not null,
+  data date not null,
+  observacao text,
+  feito boolean not null default false,
+  feito_por uuid,
+  feito_por_nome text,
+  feito_em timestamptz,
+  criado_por uuid,
+  criado_por_nome text,
+  created_at timestamptz not null default now()
+);
+create index if not exists rotina_tarefas_empresa_idx on public.rotina_tarefas(empresa_id, data);
+
 -- Quem fez e quando vêm do login, não do que a tela enviar.
 create or replace function public.rotina_autor() returns trigger
 language plpgsql set search_path to 'public' as $f$
@@ -51,6 +69,35 @@ drop trigger if exists trg_rotina_reg_autor on public.rotina_registros;
 create trigger trg_rotina_reg_autor before insert on public.rotina_registros for each row execute function public.rotina_autor();
 drop trigger if exists trg_rotina_ativ_autor on public.rotina_atividades;
 create trigger trg_rotina_ativ_autor before insert or update on public.rotina_atividades for each row execute function public.rotina_autor();
+
+create or replace function public.rotina_tarefa_autor() returns trigger
+language plpgsql set search_path to 'public' as $f$
+declare v_nome text := (select nome from usuarios where id = auth.uid());
+begin
+  if tg_op = 'INSERT' then
+    new.criado_por := auth.uid(); new.criado_por_nome := v_nome; new.created_at := now();
+  else
+    new.criado_por := old.criado_por; new.criado_por_nome := old.criado_por_nome; new.created_at := old.created_at;
+  end if;
+  if not new.feito then
+    new.feito_por := null; new.feito_por_nome := null; new.feito_em := null;
+  elsif tg_op = 'INSERT' or not old.feito then
+    new.feito_por := auth.uid(); new.feito_por_nome := v_nome; new.feito_em := now();
+  else
+    new.feito_por := old.feito_por; new.feito_por_nome := old.feito_por_nome; new.feito_em := old.feito_em;
+  end if;
+  return new;
+end $f$;
+drop trigger if exists trg_rotina_tarefa_autor on public.rotina_tarefas;
+create trigger trg_rotina_tarefa_autor before insert or update on public.rotina_tarefas for each row execute function public.rotina_tarefa_autor();
+
+alter table public.rotina_tarefas enable row level security;
+revoke all on public.rotina_tarefas from anon;
+grant select, insert, update, delete on public.rotina_tarefas to authenticated;
+drop policy if exists rotina_tarefas_operar on public.rotina_tarefas;
+create policy rotina_tarefas_operar on public.rotina_tarefas for all to authenticated
+  using (pode_operar_bordero() and empresa_id in (select empresas_do_usuario()))
+  with check (pode_operar_bordero() and empresa_id in (select empresas_do_usuario()));
 
 alter table public.rotina_atividades enable row level security;
 alter table public.rotina_registros enable row level security;
