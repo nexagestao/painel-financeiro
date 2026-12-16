@@ -417,6 +417,26 @@ tr.bd-on td{background:var(--accent-soft)}
 @media(max-width:520px){.bd-fin-row{grid-template-columns:1fr}.bd-fgrid{grid-template-columns:1fr 1fr}}
 body.dark .st-bdagu{color:#FBBF24;background:#33260A}
 
+.cp-rc{margin:-4px 0 10px}
+.cp-rc-on{display:inline-flex;gap:6px;align-items:center;cursor:pointer;font-size:12.5px;color:var(--text2);margin-top:6px}
+.field .cp-rc-on input{width:auto;min-height:0}
+.cp-rc .cp-pg select,.cp-rc .cp-pg .catpk-in{width:100%}
+.cp-rc .cp-pg input[type=text]{padding:7px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface);font-size:13px;min-height:36px}
+.cp-rc .cp-pg td{vertical-align:middle}
+.catpk-in:disabled{background:var(--bg);color:var(--text2);cursor:not-allowed}
+#cpRcBox{margin-top:0}
+.catpk-in{width:100%}
+.catpk-box{position:fixed;z-index:9999;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-lg);padding:4px 0;font-size:13px;color:var(--text)}
+.catpk-sec{padding:10px 14px 2px;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.catpk-g{padding:7px 14px 3px;font-weight:650;color:var(--navy);font-size:12.5px}
+body.dark .catpk-g{color:var(--text)}
+.catpk-g span{font-weight:400;color:var(--text2);font-size:11px;margin-left:8px}
+.catpk-it{padding:7px 14px 7px 26px;cursor:pointer;line-height:1.35}
+.catpk-it.catpk-extra{padding-left:14px;color:var(--text2)}
+.catpk-it span{display:block;font-size:11px;color:var(--text2)}
+.catpk-it:hover,.catpk-it.on{background:var(--accent-soft)}
+.catpk-it.sel{font-weight:600;color:var(--accent)}
+.catpk-vazio{padding:12px 14px;color:var(--text2)}
 </style>
 </head>
 <body>
@@ -711,6 +731,144 @@ const PLANO = [
 const acc = c => PLANO.find(p=>p.c===c);
 const filhos = c => PLANO.filter(p=>p.pai===c);
 const analiticas = () => PLANO.filter(p=>p.t==='A');
+
+/* ---------- Categorias: nome sem código, agrupado, com busca; rateio por categoria ----------
+   Nas telas a categoria aparece só pelo nome; o código fica guardado por trás (value).
+   t.rcat = titulos_pagar.rateio_categorias [{conta, valor, pct}] quando a conta é rateada. */
+const catNome = c => { const a = acc(c); return a ? a.n : (c||''); };
+function catCaminho(c){   // "Despesas · Administrativa · Viagens e Deslocamentos" (só os grupos, sem a categoria)
+  const out = []; let p = acc(c); p = p && acc(p.pai);
+  while(p){ out.unshift(p.pai ? p.n : p.n.charAt(0)+p.n.slice(1).toLowerCase()); p = acc(p.pai); }
+  return out.join(' · ').replace(/^Irpj e csll/,'IRPJ e CSLL').replace(/^Deduções da receita/,'Deduções da Receita').replace(/^Contas patrimoniais/,'Contas Patrimoniais');
+}
+function catPartes(t){
+  const r = t && t.rcat;
+  if(Array.isArray(r) && r.length>1){
+    const tot = r.reduce((s,z)=>s+(Number(z.valor)||0),0);
+    if(tot>0) return r.map(z=>({conta:z.conta, valor:Number(z.valor)||0, peso:(Number(z.valor)||0)/tot}));
+  }
+  return [{conta:t?t.conta:'', valor:t?Number(t.vprev)||0:0, peso:1}];
+}
+const catRateada = t => catPartes(t).length>1;
+function catNomeT(t){ const p = catPartes(t); return p.length>1 ? p.map(z=>catNome(z.conta)).join(' + ') : catNome(t && t.conta); }
+function catPeso(t, c){ return catPartes(t).filter(z=>z.conta===c).reduce((s,z)=>s+z.peso,0); }
+/* <option>s de categoria agrupadas por <optgroup> (grupo do plano), só com o nome.
+   filtro(a) escolhe as analíticas; extras = [[valor, rótulo]] no topo (ex.: "Todas"). */
+function catOptsHtml(cur, filtro, extras){
+  const lista = analiticas().filter(a=>!filtro || filtro(a)).sort((a,b)=>String(a.c).localeCompare(String(b.c),undefined,{numeric:true}));
+  const q = v => esc(String(v==null?'':v)).replace(/"/g,'&quot;');
+  let h = (extras||[]).map(e=>'<option value="'+q(e[0])+'"'+(String(cur||'')===String(e[0])?' selected':'')+'>'+esc(e[1])+'</option>').join('');
+  let grp = null;
+  lista.forEach(a=>{
+    if(a.pai!==grp){
+      if(grp!==null) h += '</optgroup>';
+      grp = a.pai; const g = acc(a.pai), cam = catCaminho(a.c).split(' · ');
+      h += '<optgroup label="'+q(cam[cam.length-1]||(g?g.n:''))+'" data-trail="'+q(cam.slice(0,-1).join(' · '))+'">';
+    }
+    h += '<option value="'+q(a.c)+'"'+(String(cur||'')===a.c?' selected':'')+(a.obs?' data-busca="'+q(a.obs)+'"':'')+'>'+esc(a.n)+'</option>';
+  });
+  if(grp!==null) h += '</optgroup>';
+  return h;
+}
+/* Seletor com busca: todo <select data-cat> vira um campo de texto que filtra as categorias por nome,
+   grupo ou observação (sem acento). O <select> continua no lugar, escondido: value, onchange e quem lê
+   $('id').value seguem iguais. */
+const catNorm = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+let CAT_PK = null;   // seletor aberto: {sel, inp, box, itens, i}
+function catPkRotulo(sel){ const o = sel.options[sel.selectedIndex]; return o ? o.textContent : ''; }
+function catPkSync(sel){ const inp = sel._catInp; if(!inp) return; inp.value = sel.value ? catPkRotulo(sel) : ''; inp.placeholder = (sel.options[0] && sel.options[0].value==='' ? sel.options[0].textContent : 'Buscar categoria…'); inp.disabled = sel.disabled; inp.title = sel.value && acc(sel.value) ? catCaminho(sel.value) : ''; }
+function catPkMontar(sel){
+  if(sel._catInp) return;
+  const inp = document.createElement('input');
+  inp.type = 'text'; inp.autocomplete = 'off'; inp.className = 'catpk-in'+(sel.className?' '+sel.className:'');
+  if(sel.getAttribute('style')) inp.setAttribute('style', sel.getAttribute('style'));
+  inp.setAttribute('role','combobox'); inp.setAttribute('aria-autocomplete','list');
+  if(sel.id){ inp.id = sel.id+'_busca'; const lb = document.querySelector('label[for="'+sel.id+'"]'); if(lb) lb.htmlFor = inp.id; }
+  inp.setAttribute('aria-label', sel.getAttribute('aria-label') || 'Categoria');
+  sel._catInp = inp; sel.style.display = 'none'; sel.tabIndex = -1;
+  sel.parentNode.insertBefore(inp, sel);
+  // quem muda o value por código (ex.: duplicar despesa) também atualiza o texto
+  const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  Object.defineProperty(sel, 'value', {configurable:true, get(){ return d.get.call(this); }, set(v){ d.set.call(this, v); catPkSync(this); }});
+  inp.addEventListener('focus', ()=>{ inp.select(); catPkAbrir(sel, ''); });
+  inp.addEventListener('click', ()=>{ if(!CAT_PK || CAT_PK.sel!==sel) catPkAbrir(sel, ''); });
+  inp.addEventListener('input', ()=>catPkAbrir(sel, inp.value));
+  inp.addEventListener('keydown', e=>{
+    if(!CAT_PK || CAT_PK.sel!==sel){ if(e.key==='ArrowDown'){ catPkAbrir(sel,''); e.preventDefault(); } return; }
+    if(e.key==='ArrowDown' || e.key==='ArrowUp'){ e.preventDefault(); catPkMover(e.key==='ArrowDown'?1:-1); }
+    else if(e.key==='Enter'){ e.preventDefault(); const it = CAT_PK.itens[CAT_PK.i]; if(it) catPkEscolher(it.dataset.v); }
+    else if(e.key==='Escape'){ e.preventDefault(); catPkFechar(); inp.blur(); }
+    else if(e.key==='Tab'){ catPkFechar(); }
+  });
+  inp.addEventListener('blur', ()=>setTimeout(()=>{ if(CAT_PK && CAT_PK.sel===sel && document.activeElement!==inp) catPkFechar(); }, 150));
+  catPkSync(sel);
+}
+function catPkAbrir(sel, termo){
+  const inp = sel._catInp, q = catNorm(String(termo||'').trim());
+  let box = CAT_PK && CAT_PK.box;
+  if(!box){ box = document.createElement('div'); box.className = 'catpk-box'; box.setAttribute('role','listbox');
+    box.addEventListener('mousedown', e=>e.preventDefault());
+    box.addEventListener('click', e=>{ const it = e.target.closest('.catpk-it'); if(it) catPkEscolher(it.dataset.v); });
+    document.body.appendChild(box); }
+  let h = '', n = 0, secAnt = null;
+  const it = (o, extra)=>'<div class="catpk-it'+(extra?' catpk-extra':'')+(o.value===sel.value?' sel':'')+'" role="option" data-v="'+esc(o.value).replace(/"/g,'&quot;')+'">'+esc(o.textContent)+
+    (q && o.dataset.busca && catNorm(o.dataset.busca).includes(q) ? '<span>'+esc(o.dataset.busca)+'</span>' : '')+'</div>';
+  Array.from(sel.children).forEach(ch=>{
+    if(ch.tagName==='OPTION'){
+      if(ch.value==='' && !(sel.dataset.catVazio)) return;   // "Selecione…" não vira item
+      if(!q || catNorm(ch.textContent).includes(q)){ h += it(ch, true); n++; }
+      return;
+    }
+    if(ch.tagName!=='OPTGROUP') return;
+    const trail = ch.dataset.trail||'', gm = q && catNorm(ch.label+' '+trail).includes(q);
+    const ops = Array.from(ch.children).filter(o=>!q || gm || catNorm(o.textContent+' '+(o.dataset.busca||'')).includes(q));
+    if(!ops.length) return;
+    const sec = trail.split(' · ')[0] || ch.label;
+    if(sec!==secAnt){ h += '<div class="catpk-sec">'+esc(sec)+'</div>'; secAnt = sec; }
+    h += '<div class="catpk-g">'+esc(ch.label)+(trail.includes(' · ')?'<span>'+esc(trail.split(' · ').slice(1).join(' · '))+'</span>':'')+'</div>';
+    ops.forEach(o=>{ h += it(o); n++; });
+  });
+  if(!n) h = '<div class="catpk-vazio">Nenhuma categoria com “'+esc(termo)+'”.</div>';
+  box.innerHTML = h;
+  const itens = Array.from(box.querySelectorAll('.catpk-it'));
+  CAT_PK = {sel, inp, box, itens, i: q ? 0 : Math.max(0, itens.findIndex(x=>x.classList.contains('sel')))};
+  catPkPos(); catPkMover(0);
+}
+function catPkPos(){
+  if(!CAT_PK) return;
+  const r = CAT_PK.inp.getBoundingClientRect(), b = CAT_PK.box, vh = window.innerHeight;
+  const abaixo = vh - r.bottom - 12, acima = r.top - 12, alto = Math.min(340, Math.max(abaixo, acima));
+  b.style.left = Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 300) - 8))+'px';
+  b.style.width = Math.max(r.width, 300)+'px'; b.style.maxHeight = alto+'px';
+  if(abaixo >= Math.min(220, acima) ){ b.style.top = (r.bottom+4)+'px'; b.style.bottom = ''; }
+  else { b.style.top = ''; b.style.bottom = (vh - r.top + 4)+'px'; }
+}
+function catPkMover(d){
+  if(!CAT_PK || !CAT_PK.itens.length) return;
+  CAT_PK.i = Math.max(0, Math.min(CAT_PK.itens.length-1, CAT_PK.i + d));
+  CAT_PK.itens.forEach((x,k)=>x.classList.toggle('on', k===CAT_PK.i));
+  CAT_PK.itens[CAT_PK.i].scrollIntoView({block:'nearest'});
+}
+function catPkEscolher(v){
+  if(!CAT_PK) return;
+  const sel = CAT_PK.sel; catPkFechar();
+  sel.value = v; sel.dispatchEvent(new Event('change', {bubbles:true}));
+  if(sel._catInp) sel._catInp.blur();
+}
+function catPkFechar(){
+  if(!CAT_PK) return;
+  const sel = CAT_PK.sel; CAT_PK.box.remove(); CAT_PK = null;
+  if(sel.isConnected) catPkSync(sel);
+}
+function catPkVarrer(raiz){ (raiz||document).querySelectorAll('select[data-cat]').forEach(catPkMontar); }
+if(typeof MutationObserver!=='undefined'){
+  new MutationObserver(ms=>{
+    if(CAT_PK && !CAT_PK.sel.isConnected) catPkFechar();
+    for(const m of ms) for(const n of m.addedNodes) if(n.nodeType===1){ if(n.matches && n.matches('select[data-cat]')) catPkMontar(n); else if(n.querySelector && n.querySelector('select[data-cat]')) catPkVarrer(n); }
+  }).observe(document.documentElement, {childList:true, subtree:true});
+  window.addEventListener('scroll', ()=>catPkPos(), true);
+  window.addEventListener('resize', ()=>catPkPos());
+}
 
 /* ---------- Bases mensais (Agibens: ancoradas nas despesas fixas reais;
    receitas e custos variáveis são demonstrativos até a importação de
@@ -1034,13 +1192,14 @@ function composicaoLinha(pairs, m, regEff){
       // Caixa) são ocultados aqui para não duplicar a mesma contribuição já
       // contada por dois sistemas diferentes. Os demais meses/contas seguem
       // mostrando os títulos do Supabase normalmente.
-      const pagarMatches = (PAGAR[emp]||[]).filter(t=>t.conta===ac && tituloInfoMes(t,'pagar',m,regEff));
+      const pagarMatches = (PAGAR[emp]||[]).filter(t=>catPeso(t,ac)>0 && tituloInfoMes(t,'pagar',m,regEff));
       const receberMatches = (RECEBER[emp]||[]).filter(t=>t.conta===ac && tituloInfoMes(t,'receber',m,regEff));
       const temMGF = pagarMatches.some(t=>/^MG[ASO]-/.test(t.id)) || receberMatches.some(t=>/^MG[ASO]-/.test(t.id));
       (temMGF ? pagarMatches.filter(t=>/^MG[ASO]-/.test(t.id)) : pagarMatches).forEach(t=>{
         const info=tituloInfoMes(t,'pagar',m,regEff);
-        out.push({id:t.id, tipo:'pagar', parte:t.forn, doc:t.doc||'', desc:t.desc||'',
-          centro:t.centro||'', conta:ac, data:info.data, status:info.status, valor:sign*info.valor});
+        const pe=catPeso(t,ac);
+        out.push({id:t.id, tipo:'pagar', parte:t.forn+(pe<1?' (rateio '+fmtPct(pe*100)+')':''), doc:t.doc||'', desc:t.desc||'',
+          centro:t.centro||'', conta:ac, data:info.data, status:info.status, valor:sign*info.valor*pe});
       });
       (temMGF ? receberMatches.filter(t=>/^MG[ASO]-/.test(t.id)) : receberMatches).forEach(t=>{
         const info=tituloInfoMes(t,'receber',m,regEff);
@@ -2270,12 +2429,7 @@ let MOV_ED = {}, MOV_SEL = {};
 const MOV_SIT = [['todas','Todas'],['nao','Não conciliado'],['conc','Conciliado'],['atrasado','Atrasado']];
 const MOV_FORN_BANCO = [[/hinova/i,'HINOVA PAYMENTS MEIOS DE PAGAMENTO S/A'],[/asaas/i,'ASAAS GESTAO FINANCEIRA S.A.'],[/ita[uú]/i,'ITAU UNIBANCO S.A.']];
 function movBancoForn(contaId){ const c = ((BANCOS_REAL[state.empresa]||{}).contas||[]).find(k=>k.id===contaId); const m = c && MOV_FORN_BANCO.find(x=>x[0].test(c.banco||'')); return m ? m[1] : (c?c.banco:''); }
-function movCat(code){ const p = PLANO.find(x=>x.c===code); return p ? p.c+' '+p.n : (code||''); }
-function movCatsHtml(){
-  const a = PLANO.filter(p=>p.t==='A');
-  const op = l=>l.map(p=>'<option value="'+esc(p.c+' '+p.n)+'"></option>').join('');
-  return '<datalist id="movCatsIn">'+op(a.filter(p=>/^receita/i.test(p.cls||'')))+'</datalist><datalist id="movCatsOut">'+op(a.filter(p=>!/^receita/i.test(p.cls||'')))+'</datalist>';
-}
+function movCat(code){ const p = PLANO.find(x=>x.c===code); return p ? p.n : (code||''); }
 function movNome(l){
   const h = String(l.historico||'').replace(/\s+/g,' ').trim();
   let m;
@@ -2426,7 +2580,7 @@ function renderMovimentacao(head){
       (x.banco!=null && Math.abs(x.banco-x.saldo)>0.005 ? ' <span style="color:var(--neg)">· banco '+cpMoney(x.banco)+' (dif. '+cpMoney(x.saldo-x.banco)+')</span>' : '')+'</td><td></td><td class="num">'+cpMoney(x.saldo)+'</td><td></td></tr>';
     else rows += movRowHtml(x, op, corV);
   });
-  h += movCatsHtml()+'<div class="card" style="padding:0"><div class="tbl-wrap" style="max-height:70vh"><table class="tbl mov-tbl"><thead><tr><th></th><th>Situação</th><th>Data</th><th>Cliente ou fornecedor</th><th>Conta</th><th>Categoria</th><th class="num">Valor (R$)</th><th class="num">Saldo (R$)</th><th>Opções</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+  h += '<div class="card" style="padding:0"><div class="tbl-wrap" style="max-height:70vh"><table class="tbl mov-tbl"><thead><tr><th></th><th>Situação</th><th>Data</th><th>Cliente ou fornecedor</th><th>Conta</th><th>Categoria</th><th class="num">Valor (R$)</th><th class="num">Saldo (R$)</th><th>Opções</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>';
   if(!C.linhas.length) h += '<div class="card"><div class="empty"><div class="t1">Nenhum extrato importado</div><div class="t2">Use "Importar extrato".</div></div></div>';
   $('content').innerHTML = h;
 }
@@ -2449,7 +2603,7 @@ function movRowHtml(x, op, corV){
   else { const e = movEd(l, s);
     nome = op ? '<input class="select" style="width:150px" value="'+esc(e.nome)+'" onchange="movEdit(\''+l.id+'\',\'nome\',this.value)">' : esc(e.nome);
     if(e.placa) nome += '<div class="cp-sub">placa '+esc(e.placa)+(e.coop?' · '+esc(e.coop):'')+'</div>';
-    cat = op ? '<input class="select" style="width:180px" list="'+(x.valor>0?'movCatsIn':'movCatsOut')+'" placeholder="Escolha a categoria…" value="'+esc(e.conta?movCat(e.conta):'')+'" onchange="movEdit(\''+l.id+'\',\'conta\',this.value.split(\' \')[0])">' : esc(movCat(e.conta));
+    cat = op ? '<select class="select" data-cat style="width:200px" onchange="movEdit(\''+l.id+'\',\'conta\',this.value)">'+catOptsHtml(e.conta||'', x.valor>0 ? (a=>/^receita/i.test(a.cls||'')) : (a=>!/^receita/i.test(a.cls||'')), [['','Escolha a categoria…']])+'</select>' : esc(movCat(e.conta));
     btn = 'Conciliar'; }
   return '<tr><td>'+chk+'</td><td>'+sitB+'</td><td>'+concDataBR(x.data)+'</td><td>'+nome+hist+'</td><td>'+conta+'</td><td>'+cat+'</td>'+
     '<td class="num" style="color:'+corV(x.valor)+'">'+cpMoney(x.valor)+'</td><td class="num">'+cpMoney(x.saldo)+'</td>'+
@@ -2625,7 +2779,7 @@ function openFiltros(){
   h+=f('empresa','Empresa',[EMPRESAS.AGIBENS.curto,EMPRESAS.DUNORTE.curto]);
   h+=f('banco','Conta Bancária',BASES[state.empresa].bancos.map(b=>b.banco+' — '+b.nome));
   h+=f('categoria','Categoria',['Receitas','Custos','Despesas']);
-  h+=f('conta','Conta do Plano de Contas',analiticas().map(a=>a.c+' '+a.n));
+  if(show('conta')) h+='<div class="field"><label>Conta do Plano de Contas</label><select data-cat data-cat-vazio="1" onchange="addFiltro(\'Conta do Plano de Contas\',this.value?catNome(this.value):\'\')">'+catOptsHtml('', null, [['','Todos']])+'</select></div>';
   h+=f('centro','Centro de Resultado',['Sinistros','Assistência','Rastreamento','Comercial','Pessoal','Administrativo','Cobrança','Tecnologia','Financeiro','Receitas']);
   h+=f('status','Status',['Em aberto','Pago','Recebido','Vencido']);
   h+=f('resp','Responsável',USUARIOS.map(u=>u.nome));
@@ -3741,7 +3895,9 @@ function coopLancamentos(){
   [['pagar',PAGAR[emp]||[]],['receber',RECEBER[emp]||[]]].forEach(([tipo,arr])=>{
     arr.forEach(t=>{
       if(!t.conta) return;
-      const g=coopRaiz(t.conta); if(!g) return;
+      // rateio por categoria: cada categoria entra com a sua parte (peso pelo valor)
+      catPartes(t).forEach(cp=>{
+      const g=coopRaiz(cp.conta); if(!g) return;
       if(state.coopDim==='cooperativa' && state.coopRegional && coopNome(t.regional)!==state.coopRegional) return;
       const sel=state.coopSel[state.coopDim];
       // na visão por voluntário, o filtro de cooperativa fica só com as partes daquela cooperativa
@@ -3750,13 +3906,14 @@ function coopLancamentos(){
       meses.forEach(m=>{
         const info=tituloInfoMes(t,tipo,m,reg); if(!info) return;
         // receber soma, pagar subtrai; com rateio, o valor é dividido igualmente entre as cooperativas
-        const base = (tipo==='receber' ? info.valor : -info.valor);
+        const base = (tipo==='receber' ? info.valor : -info.valor) * cp.peso;
         partes.forEach(p=>{
           const chave=p.chave, val = base * p.peso;
           if(sel && !sel.includes(chave)) return;
-          out.push({t, tipo, m, g, conta:t.conta, chave, col:state.coopCols==='meses'?'M'+m:chave, valor:val,
+          out.push({t, tipo, m, g, conta:cp.conta, chave, col:state.coopCols==='meses'?'M'+m:chave, valor:val,
             rateio:t.partes && t.partes.length>1 || (t.coopRateio && t.coopRateio.length>1) ? p.peso : 0, data:info.data, status:info.status});
         });
+      });
       });
     });
   });
@@ -3966,7 +4123,7 @@ function detTitulo(id, tipo){
   h+=li('Competência',t.comp)+li('Emissão',fdate(t.emissao))+li('Vencimento',fdate(t.venc));
   h+=li(tipo==='pagar'?'Pagamento':'Recebimento',fdate(t.pgto||t.rec));
   h+=li('Documento',t.doc)+li('Descrição',esc(t.desc));
-  h+=li('Conta analítica',t.conta+' — '+(acc(t.conta)?esc(acc(t.conta).n):''));
+  h+=li('Categoria',esc(catNomeT(t)));
   h+=li('Centro de resultado',t.centro)+li('Conta bancária',t.banco);
   h+=li('Valor previsto',money(t.vprev,true));
   h+=li(tipo==='pagar'?'Valor pago':'Valor recebido',money(t.vpago!=null?t.vpago:(t.vrec||0),true));
@@ -3998,7 +4155,7 @@ async function cpAntigoForm(uid){
   h += '<div class="drawer-body"><div class="cp-alert" style="margin-bottom:12px">'+icon('lock',14)+'<span>Vencimento '+fdate(t.venc)+(t.pgto?' · pagamento '+fdate(t.pgto):'')+' · valor '+money(t.vprev,true)+
        (t.status==='Pago'?' · pago '+money(t.vpago,true):'')+': ficam como estão.</span></div>';
   h += fld('laForn','Fornecedor *', x.fornecedor||'') + fld('laDesc','Descrição', x.descricao||'');
-  h += '<div class="field"><label>Categoria (plano de contas)</label><select id="laConta"><option value="">Sem categoria</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, x.conta_codigo||'')).join('')+'</select></div>';
+  h += '<div class="field"><label>Categoria (plano de contas)</label><select id="laConta" data-cat data-cat-vazio="1">'+catOptsHtml(x.conta_codigo||'', a=>cats.includes(a), [['','Sem categoria']])+'</select></div>';
   h += f2('<div class="field"><label>Departamento</label><select id="laDep"><option value="">—</option>'+(DEPTOS[emp]||[]).map(d=>opt(d.id,d.nome,x.departamento_id||'')).join('')+'</select></div>', fld('laNF','Nota fiscal', x.nota_fiscal||''));
   h += f2(fld('laPlaca','Placa', x.placa||''), '<div class="field"><label>Cooperativa</label>'+cpCoopSelect('laCoop', x.cooperativa||'')+'</div>');
   h += f2(fld('laVol','Voluntário', x.voluntario||''), fld('laAssoc','Associado', x.associado||''));
@@ -4073,7 +4230,7 @@ function renderTitulos(tipo){
   const dLiq = t=>pagar?t.pgto:t.rec;
   const liqMes = liq.filter(t=>dLiq(t) && dLiq(t).getMonth()===hoje.getMonth() && dLiq(t).getFullYear()===hoje.getFullYear());
   const lista = (fil==='aberto'?aberto:fil==='vencido'?vencidos:fil==='liq'?liq:base)
-    .filter(t=>!busca || ((t.forn||t.cli||'')+' '+(acc(t.conta)?acc(t.conta).n:t.conta)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
+    .filter(t=>!busca || ((t.forn||t.cli||'')+' '+catNomeT(t)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
 
   let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn" onclick="cpMgfAbrir()" title="Carregar os pagamentos reais de meses anteriores a 01/12/2026 (relatório MGF da Hinova)">'+icon('upload',14)+' Importar relatório MGF</button>'+'<button class="btn" onclick="cpCadastros()">'+icon('users',14)+' Cooperativas, voluntários e placas</button><button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
   if(pagar) h+=cpAlertasHtml(base);
@@ -4116,7 +4273,7 @@ function renderTitulos(tipo){
     // ordenação: clique no cabeçalho (clicar de novo inverte). Sem escolha: vencimento crescente,
     // agrupado por período; em "Pagos", data do pagamento mais recente primeiro.
     const O = state.titOrd, dCol = t=>fil==='liq' ? (dLiq(t)||t.venc) : t.venc;
-    const catN = t=>acc(t.conta)?acc(t.conta).n:(t.conta||'');
+    const catN = t=>catNomeT(t);
     const chaveOrd = {data:t=>dCol(t)?dCol(t).getTime():0, forn:t=>cpNorm(t.forn||t.cli), doc:t=>cpNorm(t.doc), cat:t=>cpNorm(catN(t)), centro:t=>cpNorm(t.centro), valor:t=>Number(t.vprev)||0, st:t=>t._st};
     const ord = O && chaveOrd[O.k]
       ? [...lista].sort((x,y)=>{ const a=chaveOrd[O.k](x), b=chaveOrd[O.k](y); return (a<b?-1:a>b?1:0)*O.d || ((x.venc||0)-(y.venc||0)); })
@@ -4142,7 +4299,7 @@ function renderTitulos(tipo){
       }
       const st = t._st, cls = st==='Vencido'?'st-vencido':st==='Parcial'?'st-parcial':(st==='Pago'||st==='Recebido')?(pagar?'st-pago':'st-recebido'):'st-aberto';
       h+='<tr class="hoverable'+(sel&&CP_SEL[t.uid]?' cp-sel':'')+'" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')">'+(sel?'<td class="cp-selcol" onclick="event.stopPropagation()">'+(t.uid?'<input type="checkbox" '+(CP_SEL[t.uid]?'checked ':'')+'onchange="cpSelUm(\''+t.uid+'\',this.checked,this)">':'')+'</td>':'')+'<td class="tit-d">'+fdate(fil==='liq'&&dLiq(t)?dLiq(t):t.venc)+'</td><td class="tit-f">'+esc(t.forn||t.cli||'—')+(t.ctrl?cpMarcas(t):'')+'</td>'+
-        (temDoc?'<td class="tit-s">'+esc(t.doc||'')+'</td>':'')+'<td class="tit-s">'+(acc(t.conta)?esc(acc(t.conta).n):esc(t.conta||''))+'</td>'+(temCentro?'<td class="tit-s">'+esc(t.centro||'')+'</td>':'')+
+        (temDoc?'<td class="tit-s">'+esc(t.doc||'')+'</td>':'')+'<td class="tit-s">'+esc(catNomeT(t))+'</td>'+(temCentro?'<td class="tit-s">'+esc(t.centro||'')+'</td>':'')+
         '<td class="num">'+money(t.vprev,true)+(t.ctrl&&t.principal>0&&t.saldo>0?'<div class="cp-sub">saldo '+money(t.saldo,true)+'</div>':'')+'</td><td><span class="status-badge '+cls+'">'+st+'</span></td></tr>';
     });
     h+='</tbody></table></div>'+(ord.length>LIM?'<div class="tit-mais">Mostrando '+LIM+' de '+ord.length+' — use a busca ou o filtro de datas.</div>':'')+'</div>';
@@ -4217,7 +4374,8 @@ const CP_CAMPO_NOME = {placa:'placa', cooperativa:'cooperativa', voluntario:'vol
 // fornecedor marcado "não exige dados de veículo" (ex.: HUB, caução): placa, cooperativa, voluntário e associado ficam opcionais
 function cpFornDispensa(nome){ const n = cpNorm(nome).replace(/\s+/g,' ').trim(); return !!n && (FORNECEDORES[state.empresa]||[]).some(f=>f.dispensa_dados_veiculo && cpNorm(f.nome).replace(/\s+/g,' ').trim()===n); }
 function cpFaltando(conta, v){
-  const ob = cpObrigatorios(conta); if(!ob.length) return [];
+  // conta: uma categoria ou a lista das categorias do rateio (vale a união dos obrigatórios)
+  const ob = [...new Set([].concat(conta).flatMap(cpObrigatorios))]; if(!ob.length) return [];
   if(v.forn && cpFornDispensa(v.forn)) return [];
   if(v.rateio && v.rateio.length>1) return [];
   return ob.filter(k=>!String(v[k]||'').trim());
@@ -4225,7 +4383,7 @@ function cpFaltando(conta, v){
 function cpPend(t){
   if(!t || !t.ctrl || t.status==='Cancelado') return [];
   const x=t.x||{};
-  return cpFaltando(t.conta, {placa:x.placa, cooperativa:t.coop, voluntario:x.voluntario, associado:x.associado, rateio:x.rateio, forn:t.forn});
+  return cpFaltando(catPartes(t).map(z=>z.conta), {placa:x.placa, cooperativa:t.coop, voluntario:x.voluntario, associado:x.associado, rateio:x.rateio, forn:t.forn});
 }
 /* Rateio por placa (NF com várias placas): linhas {placa, cooperativa, associado, voluntario, valor, pct}.
    Rateio por cooperativa: linhas {cooperativa, pct}. Os dois ficam em titulos_pagar.rateio. */
@@ -4256,7 +4414,7 @@ function cpNorm(v){ return String(v||'').normalize('NFD').replace(/[̀-ͯ]/g,'')
 function cpFiltrar(arr, pagar){
   if(!pagar) return arr;
   const f = state.cpF, tem = (txt, q)=>!q || cpNorm(txt).replace(/[^A-Z0-9]/g,'').includes(cpNorm(q).replace(/[^A-Z0-9]/g,''));
-  return arr.filter(t=>(!f.dep || t.depto===f.dep) && (!f.cat || (f.cat==='-' ? !t.conta : t.conta===f.cat)) &&
+  return arr.filter(t=>(!f.dep || t.depto===f.dep) && (!f.cat || (f.cat==='-' ? !t.conta : catPartes(t).some(z=>z.conta===f.cat))) &&
     (!f.coop || cpNorm(t.coop)===cpNorm(f.coop) || (Array.isArray(t.coopRateio) && t.coopRateio.some(c=>cpNorm(c)===cpNorm(f.coop)))) &&
     (!f.etapa || t.etapa===f.etapa) && (!f.docsit || t.docSit===f.docsit) &&
     (!f.origem || (f.origem==='sistema' ? !!t.ctrl : !t.ctrl)) &&
@@ -4281,7 +4439,7 @@ function cpFiltrosPainelHtml(){
   if(!state.cpFOpen) return '';
   const arr = PAGAR[state.empresa]||[], f = state.cpF;
   const deps = [...new Set(arr.map(t=>t.depto).filter(Boolean))].sort();
-  const cats = [...new Set(arr.map(t=>t.conta).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true}));
+  const cats = [...new Set(arr.flatMap(t=>catPartes(t).map(z=>z.conta)).filter(Boolean))];
   const coops = [...new Set(arr.flatMap(t=>[t.coop].concat(Array.isArray(t.coopRateio)?t.coopRateio:[])).filter(Boolean).map(c=>String(c).trim()))].sort();
   const resps = [...new Set(arr.map(cpResp).filter(Boolean))].sort();
   const sel = (k, lbl, opts) => '<div class="field"><label>'+lbl+'</label><select class="select" onchange="cpSetF(\''+k+'\',this.value)"><option value="">Todos</option>'+
@@ -4289,7 +4447,7 @@ function cpFiltrosPainelHtml(){
   const txt = (k, lbl, ph, dl) => '<div class="field"><label>'+lbl+'</label><input class="select" id="cpFt_'+k+'" placeholder="'+ph+'" value="'+esc(f[k]||'').replace(/"/g,'&quot;')+'"'+(dl?' list="'+dl+'"':'')+' oninput="cpSetFTexto(\''+k+'\',this)"></div>';
   return '<div class="card cp-fpainel"><div class="card-body">'+
     '<div class="cp-fgrid">'+
-      sel('cat','Categoria',[['-','Sem categoria']].concat(cats.map(c=>[c, c+' — '+(acc(c)?acc(c).n:'')])))+
+      '<div class="field"><label>Categoria</label><select class="select" data-cat data-cat-vazio="1" onchange="cpSetF(\'cat\',this.value)">'+catOptsHtml(f.cat||'', a=>cats.includes(a.c), [['','Todas'],['-','Sem categoria']])+'</select></div>'+
       (deps.length?sel('dep','Departamento',deps.map(d=>[d,d])):'')+
       (coops.length?sel('coop','Cooperativa',coops.map(c=>[c,c])):'')+
       txt('placa','Placa','ex.: ABC1D23')+txt('nf','Nota fiscal','número')+
@@ -4595,7 +4753,9 @@ function cpDetalhe(uid){
   h += li('Status','<span class="status-badge '+stClass(st)+'">'+st+'</span>');
   h += li('Etapa', esc(t.etapa||'—')) + li('Documento fiscal', esc(t.docSit||'—')+(x.nota_fiscal?' · NF '+esc(x.nota_fiscal):''));
   h += li('Descrição', esc(t.desc||'—'));
-  h += li('Categoria', esc(t.conta+' — '+(acc(t.conta)?acc(t.conta).n:'')));
+  h += li('Categoria', esc(catRateada(t) ? 'Rateada em '+t.rcat.length+' categorias' : catNomeT(t)));
+  if(catRateada(t)) h += '<table class="tbl cp-pg" style="margin:4px 0 10px"><thead><tr><th>Categoria</th><th class="num">%</th><th class="num">Valor</th></tr></thead><tbody>'+
+    catPartes(t).map(z=>'<tr><td>'+esc(catNome(z.conta))+'</td><td class="num">'+fmtPct(z.peso*100)+'</td><td class="num">'+cpMoney(z.valor)+'</td></tr>').join('')+'</tbody></table>';
   h += li('Departamento', esc(t.depto||t.centro||'—'));
   h += li('Competência', t.comp) + li('Emissão', fdate(parseYMD(x.emissao))) + li('Vencimento', fdate(t.venc));
   const pend = cpPend(t);
@@ -4712,7 +4872,7 @@ const CP_HIST_ROT = {descricao:'Descrição', fornecedor:'Fornecedor', fornecedo
   competencia_data:'Competência', competencia:'Competência', emissao:'Emissão', vencimento:'Vencimento', valor_previsto:'Valor', valor_pago:'Valor pago', pagamento:'Data do pagamento',
   juros:'Juros', multa:'Multa', desconto:'Desconto', status:'Situação', nota_fiscal:'Nota fiscal', doc_situacao:'Documento fiscal', etapa:'Etapa', banco:'Forma de pagamento',
   conta_bancaria_id:'Conta de pagamento', linha_digitavel:'Linha digitável', placa:'Placa', cooperativa:'Cooperativa', voluntario:'Voluntário', associado:'Associado',
-  rateio:'Rateio (cooperativas ou placas)', cooperativa_rateio:'Rateio (cooperativas)', responsavel:'Responsável', anexo_url:'Link do documento', observacao:'Observações',
+  rateio:'Rateio (cooperativas ou placas)', rateio_categorias:'Rateio por categoria', cooperativa_rateio:'Rateio (cooperativas)', responsavel:'Responsável', anexo_url:'Link do documento', observacao:'Observações',
   documento:'Documento', parcela_num:'Parcela', parcela_total:'Total de parcelas', serie_id:'Repetição', cancelamento_motivo:'Motivo do cancelamento',
   data_pagamento:'Data do pagamento', valor_principal:'Valor principal', valor_total:'Valor total', forma_pagamento:'Forma de pagamento', comprovante_url:'Comprovante',
   estornado:'Estornado', estorno_motivo:'Motivo do estorno', extrato_id:'Conciliação (extrato)', conciliado_manual:'Conciliado manualmente'};
@@ -4728,6 +4888,7 @@ function cpHistValor(k, v){
   if(k==='conta_bancaria_id'){ const c=((BANCOS_REAL[state.empresa]||{}).contas||[]).find(c=>c.id===v); return c?c.banco+' — '+c.nome:'(conta)'; }
   if(k==='fornecedor_id'){ const c=(FORNECEDORES[state.empresa]||[]).find(c=>c.id===v); return c?c.nome:'(fornecedor)'; }
   if(k==='conta_codigo'){ const a=(typeof analiticas==='function'?analiticas():[]).find(a=>String(a.c)===String(v)); return a?v+' — '+a.n:v; }
+  if(k==='rateio_categorias' && Array.isArray(v)) return v.map(z=>catNome(z.conta)+' '+cpMoney(Number(z.valor))).join(' · ');
   if(k==='rateio' && cpRatPorPlaca(v)) return v.map(z=>z.placa+' '+cpMoney(Number(z.valor))+' ('+(z.cooperativa||'—')+')').join(' · ');
   if(k==='rateio' && Array.isArray(v)) return v.map(z=>z.cooperativa+' '+String(z.pct).replace('.',',')+'%').join(' · ');
   if(Array.isArray(v)) return v.join(', ');
@@ -4804,11 +4965,13 @@ async function cpForm(uid){
   h += trv(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date'));
   h += trv(fld('cpValor','Valor da conta (R$) *'+(parc?' <span class="cpo-parc">'+parc+'</span>':''), t?String(t.vprev.toFixed(2)).replace('.',','):''));
   const nCat = Array.isArray(x.rateio)&&x.rateio.length>1 ? ' <span class="cp-sub">(rateio em '+x.rateio.length+')</span>' : '';
-  h += '<div class="field cpo-span2"><label>Categoria *'+nCat+'</label><select id="cpConta" onchange="cpObrigUI()"><option value="">Selecione…</option>'+cats.map(a=>opt(a.c, a.c+' — '+a.n, t?t.conta:'')).join('')+'</select></div>';
+  h += '<div class="field cpo-span2"><label>Categoria *'+nCat+'</label><select id="cpConta" data-cat onchange="cpObrigUI()">'+catOptsHtml(t?t.conta:'', a=>cats.includes(a), [['','Buscar categoria…']])+'</select>'+
+       '<label class="cp-rc-on"><input type="checkbox" id="cpRcOn" onchange="cpRcToggle()"> Ratear entre categorias</label></div>';
   h += fld('cpComp','Competência', comp, 'month');
   h += '<div class="field"><label>Conta corrente</label><select id="cpContaPg"><option value="">—</option>'+
        ((BANCOS_REAL[emp]||{}).contas||[]).filter(c=>c.ativa || c.id===x.conta_bancaria_id).map(c=>opt(c.id, c.banco+' — '+c.nome, x.conta_bancaria_id||'')).join('')+'</select></div>';
   h += '</div></div>';
+  h += '<div class="cp-rc"><div id="cpRcBox" style="display:none"></div></div>';
   if(travaPago) h += '<div class="cp-sub" style="margin:-2px 0 8px">Despesa paga: vencimento e valor travados. Para mudar, estorne o pagamento e registre de novo.</div>';
   if(t && t.principal>0 && !travaPago) h+='<div class="cp-sub" style="margin:-2px 0 8px">Já quitado: '+cpMoney(t.principal)+' — o valor não pode ficar abaixo disso.</div>';
   // ---- abas ----
@@ -4921,8 +5084,11 @@ async function cpForm(uid){
   CP_RAT = CP_RAT_MODO==='coop' && Array.isArray(x.rateio) && x.rateio.length>1 ? x.rateio.map(z=>({cooperativa:z.cooperativa, pct:Number(z.pct)})) : [];
   CP_RATP = CP_RAT_MODO==='placa' ? x.rateio.map(z=>({placa:z.placa, cooperativa:z.cooperativa||'', associado:z.associado||'', voluntario:z.voluntario||'', valor:Number(z.valor)})) : [];
   if($('cpRatOn')) $('cpRatOn').checked = CP_RAT.length>1 || CP_RATP.length>1;
+  CP_RC = t && t.rcat ? t.rcat.map(z=>({conta:z.conta, valor:Number(z.valor)||0})) : [];
+  if($('cpRcOn')) $('cpRcOn').checked = CP_RC.length>1;
+  cpRcRender();
   cpRatRender(); cpObrigUI();
-  if($('cpValor')) $('cpValor').addEventListener('change', cpRatRender);
+  if($('cpValor')) $('cpValor').addEventListener('change', ()=>{ cpRatRender(); cpRcRender(); });
   cpPlacaBusca(false);
 }
 let CP_DETALHE_LEITURA = false;
@@ -4944,6 +5110,7 @@ async function cpDuplicar(uid){   // nova conta com os mesmos dados (sem pagamen
   set('cpForn', t.forn); set('cpDesc', x.descricao||''); set('cpConta', t.conta); set('cpValor', String(t.vprev.toFixed(2)).replace('.',','));
   set('cpContaPg', x.conta_bancaria_id||''); set('cpDep', x.departamento_id||''); set('cpEtapa', x.etapa||''); set('cpResp', x.responsavel||'');
   set('cpForma', t.banco||''); set('cpPlaca', x.placa||''); set('cpCoop', t.coop||''); set('cpVol', x.voluntario||''); set('cpAssoc', x.associado||''); set('cpObs', x.observacao||'');
+  if(t.rcat && $('cpRcOn')){ CP_RC = t.rcat.map(z=>({conta:z.conta, valor:Number(z.valor)||0})); $('cpRcOn').checked = true; cpRcRender(); }
   cpZeroKmSync(); cpFornInfo(); cpObrigUI();
   toast('Cópia aberta: informe o vencimento e salve');
 }
@@ -5121,6 +5288,48 @@ function cpVolSug(){
   dl.innerHTML = (VOLS[state.empresa]||[]).filter(v=>v.ativo && (!coop || !v.cooperativa_id || v.cooperativa_id===coop.id))
     .map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('');
 }
+/* ---------- rateio por categoria: linhas {conta, valor}; a soma fecha com o valor da conta ---------- */
+let CP_RC = [];
+function cpRcAtivo(){ return !!($('cpRcOn') && $('cpRcOn').checked); }
+function cpRcContas(){ return cpRcAtivo() ? CP_RC.map(r=>r.conta).filter(Boolean) : [($('cpConta')&&$('cpConta').value)||''].filter(Boolean); }
+function cpRcPrincipal(){ let m = null; CP_RC.forEach(r=>{ if(r.conta && (!m || (Number(r.valor)||0) > (Number(m.valor)||0))) m = r; }); return m ? m.conta : ''; }
+function cpRcToggle(){
+  if(cpRcAtivo() && CP_RC.length<2){
+    const c = ($('cpConta')&&$('cpConta').value)||'', tot = cpRatValorTotal();
+    CP_RC = [{conta:c, valor:tot}, {conta:'', valor:0}];
+  }
+  cpRcRender(); cpObrigUI();
+}
+function cpRcRender(){
+  const box = $('cpRcBox'); if(!box) return;
+  const on = cpRcAtivo(), sel = $('cpConta'), inp = sel && sel._catInp;
+  box.style.display = on ? '' : 'none';
+  if(sel){ sel.disabled = on; const p = on && cpRcPrincipal(); if(p) sel.value = p; else if(inp) catPkSync(sel); }
+  if(inp) inp.title = on ? 'Conta rateada: aqui fica a categoria de maior valor' : inp.title;
+  if(!on){ box.innerHTML = ''; return; }
+  const tot = cpRatValorTotal(), soma = Math.round(CP_RC.reduce((a,r)=>a+(Number(r.valor)||0),0)*100)/100;
+  const filtro = a=>!String(a.c).startsWith('1'), fecha = tot>0 && Math.abs(soma-tot)<0.005;
+  const br = v=>(Math.round((Number(v)||0)*100)/100).toFixed(2).replace('.',',');
+  let h = '<table class="tbl cp-pg"><thead><tr><th>Categoria</th><th class="num" style="width:130px">Valor (R$)</th><th class="num" style="width:70px">%</th><th style="width:40px"></th></tr></thead><tbody>';
+  CP_RC.forEach((r,i)=>{
+    h += '<tr><td><select id="cpRc'+i+'" data-cat aria-label="Categoria da parte '+(i+1)+'" onchange="CP_RC['+i+'].conta=this.value;cpRcRender();cpObrigUI()">'+catOptsHtml(r.conta, filtro, [['','Buscar categoria…']])+'</select></td>'+
+      '<td class="num"><input type="text" aria-label="Valor da parte '+(i+1)+'" style="width:120px;text-align:right" value="'+(r.valor?br(r.valor):'')+'" onchange="cpRcValor('+i+',this.value)"></td>'+
+      '<td class="num cp-sub">'+(tot>0 && r.valor ? fmtPct((Number(r.valor)||0)/tot*100) : '')+'</td>'+
+      '<td><button type="button" class="btn sm ghost" title="Remover" aria-label="Remover categoria" onclick="CP_RC.splice('+i+',1);cpRcRender();cpObrigUI()">'+icon('x',12)+'</button></td></tr>';
+  });
+  h += '</tbody></table><div class="cp-inline" style="margin:6px 0 4px;gap:8px;flex-wrap:wrap;align-items:center">'+
+    '<button type="button" class="btn sm ghost" onclick="CP_RC.push({conta:\'\',valor:Math.max(0,Math.round(('+tot+'-'+soma+')*100)/100)});cpRcRender()">'+icon('plus',12)+' Categoria</button>'+
+    (tot>0 && !fecha && CP_RC.length ? '<button type="button" class="btn sm ghost" onclick="cpRcCompletar()">Completar a última</button>' : '')+
+    '<span class="cp-sub" style="margin-left:auto">Soma: <b style="color:'+(fecha?'inherit':'var(--neg)')+'">'+cpMoney(soma)+'</b>'+(tot>0?' de '+cpMoney(tot)+(fecha?'':' · '+(soma<tot?'faltam ':'sobram ')+cpMoney(Math.abs(tot-soma))):'')+'</span></div>'+
+    '<div class="cp-sub">A conta continua uma só para pagar e conciliar. Na DRE e nos relatórios, cada categoria recebe a sua parte.</div>';
+  box.innerHTML = h;
+}
+function cpRcValor(i, v){ const n = parseValorBR(v); CP_RC[i].valor = n>0 ? Math.round(n*100)/100 : 0; cpRcRender(); }
+function cpRcCompletar(){
+  const tot = cpRatValorTotal(); if(!(tot>0) || !CP_RC.length) return;
+  const outros = CP_RC.slice(0,-1).reduce((a,r)=>a+(Number(r.valor)||0),0);
+  CP_RC[CP_RC.length-1].valor = Math.max(0, Math.round((tot-outros)*100)/100); cpRcRender();
+}
 function cpRatAtivo(){ return !!($('cpRatOn') && $('cpRatOn').checked); }
 function cpRatModo(m){ CP_RAT_MODO = m; cpRatToggle(); }
 function cpRatToggle(){
@@ -5243,7 +5452,7 @@ function cpRatTodas(){
 }
 function cpObrigUI(destacar){
   const disp = cpFornDispensa($('cpForn')&&$('cpForn').value);
-  const ob = disp ? [] : cpObrigatorios($('cpConta')&&$('cpConta').value), rat = cpRatAtivo();
+  const ob = disp ? [] : [...new Set(cpRcContas().flatMap(cpObrigatorios))], rat = cpRatAtivo();
   document.querySelectorAll('#drawer [data-ob]').forEach(el=>{
     const req = ob.includes(el.dataset.ob) && !rat;
     el.textContent = el.textContent.replace(/ \*$/,'') + (req?' *':'');
@@ -5779,13 +5988,23 @@ async function cpSalvar(uid, confirmarDup, escopoEscolhido){
     const sp = rat.reduce((a,r)=>a+r.pct,0);
     if(Math.abs(sp-100)>0.05){ toast('Rateio: os percentuais somam '+fmtPct(sp)+' (precisa fechar 100%)'); return; }
   }
-  const falta = cpFaltando(g('cpConta'), {placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), rateio:rat, forn:g('cpForn')});
+  const rcat = cpRcAtivo() ? CP_RC.map(r=>({conta:r.conta, valor:Math.round((Number(r.valor)||0)*100)/100})) : null;
+  if(rcat){
+    if(rcat.length<2){ toast('O rateio por categoria precisa de pelo menos duas categorias'); return; }
+    if(rcat.some(r=>!r.conta)){ toast('Rateio por categoria: escolha a categoria de cada linha'); return; }
+    if(new Set(rcat.map(r=>r.conta)).size!==rcat.length){ toast('Rateio por categoria: categoria repetida'); return; }
+    if(rcat.some(r=>!(r.valor>0))){ toast('Rateio por categoria: informe o valor de cada categoria'); return; }
+    const sv = Math.round(rcat.reduce((a,r)=>a+r.valor,0)*100)/100;
+    if(Math.abs(sv-Math.round(valor*100)/100)>0.005){ toast('Rateio por categoria: as categorias somam '+cpMoney(sv)+' e a despesa é '+cpMoney(valor)); return; }
+    $('cpConta').value = cpRcPrincipal();
+  }
+  const falta = cpFaltando(cpRcContas(), {placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), rateio:rat, forn:g('cpForn')});
   if(falta.length){ toast('Para esta categoria, preencha: '+falta.map(k=>CP_CAMPO_NOME[k]).join(', ')); cpObrigUI(true); return; }
   const p = {empresa_id:EMPRESA_IDS[emp], id:uid||'', fornecedor:g('cpForn'), descricao:g('cpDesc'), conta_codigo:g('cpConta'),
     departamento_id:g('cpDep'), competencia_data:g('cpComp')?g('cpComp')+'-01':'', emissao:g('cpEmis'), vencimento:g('cpVenc'),
     valor_previsto:Math.round(valor*100)/100, nota_fiscal:g('cpNF'), doc_situacao:g('cpDocSit'), etapa:g('cpEtapa'),
     forma_pagamento:g('cpForma'), conta_bancaria_id:g('cpContaPg'), linha_digitavel:g('cpLinha'), placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), responsavel:g('cpResp'),
-    rateio:rat, anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
+    rateio:rat, rateio_categorias:rcat, anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
   if(uid && !escopoEscolhido){
     const t0 = cpByUid(uid), prox = cpProximasDaSerie(t0);
     if(prox.length || cpEditaveisDaSerie(t0).length){
@@ -5968,7 +6187,7 @@ async function cpLoteAbrir(tipo){
     const deps = (DEPTOS[emp]||[]).filter(d=>d.ativo!==false);
     const linha = (k, lbl, campo)=>'<div class="cp-lote-campo"><label class="cp-chk"><input type="checkbox" id="clOn_'+k+'" onchange="cpLoteMudou()"> '+lbl+'</label><div>'+campo+'</div></div>';
     h += '<p class="cp-sub" style="margin:8px 0 12px">Marque só o que quer trocar; o resto fica como está. <b>Datas e valores nunca mudam em lote.</b> Ao trocar categoria, placa ou cooperativa, o banco cobra os campos obrigatórios da categoria.</p>';
-    h += linha('conta_codigo','Categoria','<select id="clV_conta_codigo" onchange="$(\'clOn_conta_codigo\').checked=true;cpLoteMudou()"><option value="">Selecione…</option>'+cats.map(a=>'<option value="'+a.c+'">'+esc(a.c+' — '+a.n)+'</option>').join('')+'</select>');
+    h += linha('conta_codigo','Categoria','<select id="clV_conta_codigo" data-cat onchange="$(\'clOn_conta_codigo\').checked=true;cpLoteMudou()">'+catOptsHtml('', a=>cats.includes(a), [['','Buscar categoria…']])+'</select>');
     h += linha('departamento_id','Departamento','<select id="clV_departamento_id" onchange="$(\'clOn_departamento_id\').checked=true;cpLoteMudou()"><option value="">— (sem departamento)</option>'+deps.map(d=>'<option value="'+d.id+'">'+esc(d.nome)+'</option>').join('')+'</select>');
     h += linha('cooperativa','Cooperativa', cpCoopSelect('clV_cooperativa','','onchange="$(\'clOn_cooperativa\').checked=true;cpLoteMudou()"'));
     h += linha('fornecedor','Fornecedor','<input type="text" id="clV_fornecedor" list="clFornDL" oninput="$(\'clOn_fornecedor\').checked=true;cpLoteMudou()"><datalist id="clFornDL">'+(FORNECEDORES[emp]||[]).slice(0,2000).map(f=>'<option value="'+esc(f.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>');
@@ -6073,7 +6292,7 @@ function bdLinhas(emp){
     const status = pago ? 'Pago' : (it.liberacao==='Liberado' ? 'Liberado' : 'Aguardando');
     const a = acc(t.conta);
     return {it, t, b, numero:b.numero, venc:t.venc, forn:t.forn||'—',
-      cat:a ? a.n : (t.conta||'Sem categoria'), catCod:t.conta||'',
+      cat:t.conta ? catNomeT(t) : 'Sem categoria', catCod:t.conta||'', catCods:catPartes(t).map(z=>z.conta).filter(Boolean),
       valor:t.vprev, vpago:pago ? (t.vpago||t.vprev) : 0, pgto:pago ? t.pgto : null,
       contaId:b.conta_bancaria_id, contaNome:bdContaNome(emp, b.conta_bancaria_id),
       status, vencido:!pago && t.venc && t.venc < hoje};
@@ -6089,7 +6308,7 @@ function bdFiltrar(linhas){
     (!vI || (r.venc && r.venc>=vI)) && (!vF || (r.venc && r.venc<=vF)) &&
     (!pI || (r.pgto && r.pgto>=pI)) && (!pF || (r.pgto && r.pgto<=pF)) &&
     (!f.conta || r.contaId===f.conta) &&
-    (!f.cat || r.cat===f.cat) &&
+    (!f.cat || r.catCods.includes(f.cat)) &&
     (f.status==='Todos' || (f.status==='Vencido' ? r.vencido : r.status===f.status)) &&
     (!q || r.forn.toLowerCase().includes(q)));
 }
@@ -6133,7 +6352,7 @@ function renderBordero(){
 
   // ---------- filtros ----------
   const contas = (BANCOS_REAL[emp].contas||[]);
-  const cats = [...new Set(todas.map(r=>r.cat))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const cats = [...new Set(todas.flatMap(r=>r.catCods))];
   const opt = (v,lb,cur)=>'<option value="'+esc(v).replace(/"/g,'&quot;')+'"'+(String(v)===String(cur)?' selected':'')+'>'+esc(lb)+'</option>';
   const lbl = t=>'<span style="font-size:11.5px;font-weight:600;color:var(--text2)">'+t+'</span>';
   const ativo = f.num||f.vIni||f.vFim||f.status!=='Todos'||f.conta||f.pIni||f.pFim||f.busca||f.cat;
@@ -6147,7 +6366,7 @@ function renderBordero(){
     '<label>'+lbl('Conta pagadora')+'<select class="select" onchange="bdSet(\'conta\',this.value)">'+opt('','Todas',f.conta)+contas.map(c=>opt(c.id,c.banco+' — '+c.nome,f.conta)).join('')+'</select></label>'+
     '<label>'+lbl('Pagamento de')+'<input type="date" class="select" value="'+esc(f.pIni)+'" onchange="bdSet(\'pIni\',this.value)"></label>'+
     '<label>'+lbl('Pagamento até')+'<input type="date" class="select" value="'+esc(f.pFim)+'" onchange="bdSet(\'pFim\',this.value)"></label>'+
-    '<label>'+lbl('Categoria')+'<select class="select" onchange="bdSet(\'cat\',this.value)">'+opt('','Todas',f.cat)+cats.map(c=>opt(c,c,f.cat)).join('')+'</select></label>'+
+    '<label>'+lbl('Categoria')+'<select class="select" data-cat data-cat-vazio="1" onchange="bdSet(\'cat\',this.value)">'+catOptsHtml(f.cat||'', a=>cats.includes(a.c), [['','Todas']])+'</select></label>'+
     '</div>'+
     (ativo?'<div style="margin-top:8px"><button class="btn sm ghost" onclick="bdLimpar()">'+icon('x',12)+' Limpar filtros</button></div>':'')+
     '</div></div>';
@@ -6289,7 +6508,7 @@ function bdDetalhe(itemId){
   h += '<div class="drawer-body">';
   h += li('Status','<span class="status-badge '+BD_ST_CLASS[r.status]+'">'+r.status+'</span>'+(r.vencido?' <span class="status-badge st-vencido">Vencido</span>':''));
   h += li('Fornecedor / favorecido', esc(r.forn));
-  h += li('Categoria', esc((r.catCod?r.catCod+' — ':'')+r.cat));
+  h += li('Categoria', esc(r.cat));
   h += li('Centro de resultado', esc(r.t.centro||'—'));
   h += li('Cooperativa', esc(r.t.coop||'—'));
   h += li('Vencimento', fdate(r.venc));
@@ -10953,7 +11172,7 @@ function hubPrestacao(m){
   const saldoFim = Math.round((saldoIni + soma(envios) - soma(gastos))*100)/100;
   const porCat = {}, porCoop = {};
   gastos.forEach(x=>{
-    const k = x.t.conta+' — '+(acc(x.t.conta)?acc(x.t.conta).n:''); porCat[k]=(porCat[k]||0)+x.valor;
+    const k = catNomeT(x.t); porCat[k]=(porCat[k]||0)+x.valor;
     hubCoops(x.t, x.valor).forEach(([n,v])=>{ porCoop[n]=(porCoop[n]||0)+v; });
   });
   return {M, ini, fim, saldoIni, envios, gastos, prog, saldoFim, totEnv:soma(envios), totGas:soma(gastos), porCat, porCoop};
@@ -10993,7 +11212,7 @@ function renderContaHub(){
       hubCompacto(hubCoops(x.t,1).map(z=>z[0]), 'cooperativas')+'</td><td>'+esc(x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'),
     'Nenhuma nota pendente: todos os gastos da HUB têm NF ou recibo.');
   h += tab('Despesas pagas pela HUB', [{t:'Data'},{t:'Fornecedor'},{t:'Descrição'},{t:'Categoria'},{t:'Cooperativa'},{t:'Placa'},{t:'Comprovante'},{t:'Valor',n:1}],
-    P.gastos.map(x=>{ const c = hubComprovante(x); return lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(x.t.forn)+'</td><td>'+esc(x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'')+'</td><td>'+esc(x.t.conta+' '+(acc(x.t.conta)?acc(x.t.conta).n:''))+'</td><td>'+
+    P.gastos.map(x=>{ const c = hubComprovante(x); return lk(x)+'<td>'+concDataBR(x.data)+'</td><td>'+esc(x.t.forn)+'</td><td>'+esc(x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'')+'</td><td>'+esc(catNomeT(x.t))+'</td><td>'+
       hubCompacto(hubCoops(x.t,1).map(z=>z[0]), 'cooperativas')+'</td><td>'+hubCompacto(hubPlacas(x.t).split(', ').filter(Boolean), 'placas')+'</td><td>'+(c?'<a href="'+esc(c).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener" onclick="event.stopPropagation()">abrir</a>':'<span style="color:var(--text3)">—</span>')+(hubSemNota(x)?' <span style="color:var(--neg,#c0392b);font-weight:600">NF pendente</span>':'')+'</td><td class="num">'+cpMoney(x.valor)+'</td></tr>'; }),
     'Nenhuma despesa paga pela conta HUB neste mês.');
   const tot = (o)=>Object.entries(o).sort((a,b)=>b[1]-a[1]).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td class="num">'+cpMoney(v)+'</td></tr>');
@@ -11007,7 +11226,7 @@ function hubExportar(tipo){
     {heading:'Resumo', cols:['Item','Valor'], moneyCols:[1], rows:[['Saldo inicial',r2(P.saldoIni)],['(+) Enviado à HUB',r2(P.totEnv)],['(−) Gasto pela HUB',r2(P.totGas)],['(=) Saldo final',r2(P.saldoFim)]]},
     {heading:'Envios para a HUB', cols:['Data','Descrição','Saiu de','Valor'], moneyCols:[3], rows:P.envios.map(x=>[concDataBR(x.data), x.t.desc||x.t.forn, x.g.conta_bancaria_id?concContaNome(x.g.conta_bancaria_id):'', r2(x.valor)])},
     {heading:'Despesas pagas pela HUB', cols:['Data','Fornecedor','Descrição','Categoria','Cooperativa','Placa','Comprovante','Valor'], moneyCols:[7],
-      rows:P.gastos.map(x=>[concDataBR(x.data), x.t.forn, x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'', x.t.conta+' '+(acc(x.t.conta)?acc(x.t.conta).n:''), hubCoops(x.t,1).map(z=>z[0]).join(', '), hubPlacas(x.t), hubComprovante(x), r2(x.valor)])},
+      rows:P.gastos.map(x=>[concDataBR(x.data), x.t.forn, x.t.desc&&x.t.desc!==x.t.forn?x.t.desc:'', catNomeT(x.t), hubCoops(x.t,1).map(z=>z[0]).join(', '), hubPlacas(x.t), hubComprovante(x), r2(x.valor)])},
     {heading:'Gastos por categoria', cols:['Categoria','Valor'], moneyCols:[1], rows:Object.entries(P.porCat).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,r2(v)])},
     {heading:'Gastos por cooperativa', cols:['Cooperativa','Valor'], moneyCols:[1], rows:Object.entries(P.porCoop).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,r2(v)])}]};
   const pend = hubNotasPendentes(P.M);
@@ -11393,7 +11612,7 @@ async function hydrateEmpresaReal(emp){
 const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio,descricao,nota_fiscal,documento,placa,departamento_id,voluntario,associado,responsavel,anexo_url,observacao,origem,juros,multa,desconto,conc_grupo,conta_bancaria_id,cancelamento_motivo';
 // Colunas do novo Contas a Pagar (títulos com controle_pagamentos = true) — lidas
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
-const COLS_PAGAR_CTRL = 'id,origem,created_by,updated_at,updated_by,documento,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at';
+const COLS_PAGAR_CTRL = 'id,origem,created_by,updated_at,updated_by,documento,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at,rateio_categorias';
 const CP_PGTOS = {}, DEPTOS = {};
 const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem,voluntario,conc_grupo,placa,associado';
 async function carregarEmpresaReal(emp){
@@ -11404,7 +11623,10 @@ async function carregarEmpresaReal(emp){
     fetchAllRows(o=>sb.from('titulos_receber').select(COLS_RECEBER, o).eq('empresa_id', EMP_ID).order('id')),
     sb.from('contas_bancarias').select('*').eq('empresa_id', EMP_ID).eq('ativa', true),
     sb.from('saldos_bancarios').select('*').eq('empresa_id', EMP_ID).order('data',{ascending:false}),
-    fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL, o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')).catch(e=>{ console.error(e); return []; }),
+    // rateio_categorias vem da migração 30; enquanto ela não estiver no banco, lê sem a coluna
+    fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL, o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id'))
+      .catch(()=>fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL.replace(',rateio_categorias',''), o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')))
+      .catch(e=>{ console.error(e); return []; }),
     fetchAllRows(o=>sb.from('pagar_pagamentos').select('*', o).eq('empresa_id', EMP_ID).order('id')).catch(e=>{ console.error(e); return []; }),
     sb.from('departamentos').select('id,nome,ativo').eq('empresa_id', EMP_ID).order('nome'),
     // rateio de cada despesa por cooperativa e voluntário (percentual de cada parte)
@@ -11452,7 +11674,7 @@ async function carregarEmpresaReal(emp){
       const pgs = pgtoMap[r.id] || [];
       const principal = pgs.filter(g=>!g.estornado).reduce((s,g)=>s+Number(g.valor_principal),0);
       const dep = DEPTOS[emp].find(d=>d.id===c.departamento_id);
-      Object.assign(t, {ctrl:true, x:c, pagamentos:pgs, principal,
+      Object.assign(t, {ctrl:true, x:c, pagamentos:pgs, principal, rcat:Array.isArray(c.rateio_categorias) && c.rateio_categorias.length>1 ? c.rateio_categorias : null,
         saldo: status==='Cancelado' ? 0 : Math.max(0, Math.round((t.vprev-principal)*100)/100),
         doc:c.nota_fiscal||'', desc:c.descricao||r.fornecedor, emissao:parseYMD(c.emissao)||venc,
         comp:c.competencia_data ? compStr(parseYMD(c.competencia_data)) : compStr(venc),
@@ -11485,12 +11707,14 @@ async function carregarEmpresaReal(emp){
       // Novo Contas a Pagar — regime de caixa por pagamento (não estornado):
       // principal − desconto na categoria; juros em 3.4.03; multa em 3.4.04.
       if(t.status==='Cancelado') return;
-      if(t.venc && t.venc.getFullYear()===ANO && newVal[t.conta]) newVal[t.conta].prev[t.venc.getMonth()] += t.vprev;
+      // rateio por categoria: previsto e principal se dividem entre as categorias, pelo valor de cada parte
+      const partes = catPartes(t);
+      if(t.venc && t.venc.getFullYear()===ANO) partes.forEach(z=>{ if(newVal[z.conta]) newVal[z.conta].prev[t.venc.getMonth()] += t.vprev*z.peso; });
       t.pagamentos.filter(g=>!g.estornado).forEach(g=>{
         const dg = parseYMD(g.data_pagamento); if(!dg || dg.getFullYear()!==ANO) return;
         const m = dg.getMonth();
         const add = (cod, val)=>{ const k = newVal[cod] ? cod : t.conta; if(val && newVal[k]) newVal[k].real[m] += val; };
-        add(t.conta, Number(g.valor_principal) - Number(g.desconto));
+        partes.forEach(z=>add(z.conta, (Number(g.valor_principal) - Number(g.desconto))*z.peso));
         add('3.4.03', Number(g.juros));
         add('3.4.04', Number(g.multa));
       });
