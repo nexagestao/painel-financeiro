@@ -4384,6 +4384,96 @@ function titStatus(t, pagar){
   if(t.venc && t.venc < rpDia(hojeReal())) return 'Vencido';
   return (pagar && t.status==='Parcialmente pago') ? 'Parcial' : 'Em aberto';
 }
+/* =========================== PREVISÃO DE FATURAMENTO (Contas a Receber) ===========================
+   Decisão da Gabi (17/12/2026): o faturamento previsto dos próximos meses é a MÉDIA do que entrou
+   nos últimos 3 meses fechados (contribuições, conta 1.1.01, pela data do recebimento), corrigível
+   mês a mês. Recebimento provável do mês = faturamento × % provável, distribuído pelos dias do mês
+   na proporção em que os boletos entraram nesses 3 meses. No mês corrente só conta de hoje em diante.
+   Essas entradas substituem, só na memória, as linhas genéricas "Previsão de Recebimento (Fluxo v10)"
+   (nada é apagado do banco) e alimentam Contas a Receber, Fluxo de Caixa e saldo projetado.
+   Ajustes ficam em receber_previsao_config.cfg = {fat:{'AAAA-MM':valor}, pct:{'AAAA-MM':%}}. */
+const PV_CFG = {}, PV_INFO = {};
+const PV_MESES = 6, PV_V10 = 'Previsão de Recebimento (Fluxo v10)', PV_CLI = 'Recebimento provável (previsão de faturamento)';
+function pvChave(ano, mes){ return ano+'-'+String(mes+1).padStart(2,'0'); }
+function pvAplicar(emp){
+  const arr = (RECEBER[emp]||[]).filter(t=>!t.pv);
+  const temV10 = arr.some(t=>t.cli===PV_V10 && t.status!=='Recebido' && t.status!=='Cancelado');
+  const cfg = PV_CFG[emp] || {};
+  if(!temV10 && !Object.keys(cfg.fat||{}).length){ delete PV_INFO[emp]; RECEBER[emp] = arr; return; }
+  const hoje = rpDia(hojeReal()), y0 = hoje.getFullYear(), m0 = hoje.getMonth();
+  // base: 3 meses fechados antes do mês corrente
+  const base = [1,2,3].map(k=>{ const d = new Date(y0, m0-k, 1); return pvChave(d.getFullYear(), d.getMonth()); }).reverse();
+  const recBase = {}; base.forEach(k=>recBase[k]=0);
+  const porDia = Array(32).fill(0);
+  arr.forEach(t=>{
+    if(t.status!=='Recebido' || !t.rec || t.conta!=='1.1.01') return;
+    const k = pvChave(t.rec.getFullYear(), t.rec.getMonth()); if(!(k in recBase)) return;
+    const v = Number(t.vrec)||0; recBase[k] += v; porDia[t.rec.getDate()] += v;
+  });
+  const media = base.reduce((s,k)=>s+recBase[k],0)/base.length;
+  const totDia = porDia.reduce((s,x)=>s+x,0);
+  // peso de cada dia do mês; dia que não existe no mês (29–31) passa para o último dia
+  const pesoDias = (ano, mes)=>{ const nd = new Date(ano, mes+1, 0).getDate(), w = Array(nd+1).fill(0);
+    for(let d=1; d<=31; d++) w[Math.min(d,nd)] += totDia ? porDia[d]/totDia : 1/31; return w; };
+  const meses = [], novos = [];
+  for(let i=0; i<PV_MESES; i++){
+    const d = new Date(y0, m0+i, 1), ano = d.getFullYear(), mes = d.getMonth(), k = pvChave(ano, mes);
+    const fat = (cfg.fat && cfg.fat[k]!=null) ? Number(cfg.fat[k]) : media;
+    const pct = (cfg.pct && cfg.pct[k]!=null) ? Number(cfg.pct[k]) : 100;
+    const w = pesoDias(ano, mes); let restante = 0;
+    for(let dia=1; dia<w.length; dia++){
+      const dt = new Date(ano, mes, dia); if(dt < hoje) continue;
+      const v = Math.round(fat*pct/100*w[dia]*100)/100; if(v<=0) continue;
+      restante += v;
+      novos.push({id:'PV-'+isoDate(dt).replace(/-/g,''), pv:true, cli:PV_CLI, doc:'', desc:'Faturamento previsto × % provável', conta:'1.1.01', centro:'Receitas', banco:'',
+        comp:compStr(dt), emissao:dt, venc:dt, rec:null, vprev:v, vrec:0, status:'Em aberto', coop:'', regional:'', coopRateio:null, origem:'previsao', vol:'', uid:null, cg:null, placa:'', assoc:''});
+    }
+    const recebido = arr.filter(t=>t.status==='Recebido' && t.rec && t.conta==='1.1.01' && t.rec.getFullYear()===ano && t.rec.getMonth()===mes).reduce((s,t)=>s+(Number(t.vrec)||0),0);
+    meses.push({k, ano, mes, fat, pct, provavel:fat*pct/100, restante, recebido, ajFat:!!(cfg.fat&&cfg.fat[k]!=null), ajPct:!!(cfg.pct&&cfg.pct[k]!=null)});
+  }
+  PV_INFO[emp] = {base, recBase, media, meses};
+  // as linhas genéricas da planilha v10 saem da memória; o resto fica como está
+  RECEBER[emp] = arr.filter(t=>!(t.cli===PV_V10 && t.status!=='Recebido' && t.status!=='Cancelado')).concat(novos);
+}
+function pvCardHtml(){
+  const I = PV_INFO[state.empresa]; if(!I) return '';
+  const ed = cpPodeOperar(), aberto = !!state.pvAberto;
+  const lbM = k=>{ const [a,m] = k.split('-'); return MESES[Number(m)-1]+'/'+a.slice(2); };
+  let h = '<div class="card" style="margin-bottom:16px"><div class="card-head"><div class="card-title">Previsão de faturamento</div>'+
+    '<div style="margin-left:auto;display:flex;gap:8px;align-items:center"><span style="font-size:12px;color:var(--text2)">média de '+I.base.map(lbM).join(', ')+': <b>'+money(I.media)+'</b>/mês</span>'+
+    '<button class="btn sm ghost" onclick="state.pvAberto=!state.pvAberto;render()">'+(aberto?'Recolher':'Ver meses')+'</button></div></div>';
+  if(aberto){
+    h += '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Mês</th><th class="num">Faturamento previsto</th><th class="num">% provável</th><th class="num">Recebimento provável</th><th class="num">Já recebido</th><th class="num">Ainda a entrar (provável)</th></tr></thead><tbody>';
+    I.meses.forEach(m=>{
+      const inp = (id,val,w)=>'<input id="'+id+'" class="select" style="width:'+w+'px;text-align:right" value="'+val+'">';
+      h += '<tr><td>'+MESES_LONG[m.mes].replace(/^./,c=>c.toUpperCase())+' de '+m.ano+'</td>'+
+        '<td class="num">'+(ed?inp('pvF_'+m.k, m.fat.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}),130):money(m.fat))+(m.ajFat?' <span title="ajustado à mão" style="color:var(--text2)">✎</span>':'')+'</td>'+
+        '<td class="num">'+(ed?inp('pvP_'+m.k, String(m.pct).replace('.',','),70):m.pct+'%')+(m.ajPct?' <span title="ajustado à mão" style="color:var(--text2)">✎</span>':'')+'</td>'+
+        '<td class="num">'+money(m.provavel)+'</td><td class="num">'+(m.recebido?money(m.recebido):'—')+'</td><td class="num"><b>'+money(m.restante)+'</b></td></tr>';
+    });
+    h += '</tbody></table></div><div class="card-body" style="font-size:12px;color:var(--text2)">O faturamento previsto começa pela média do que entrou nos 3 últimos meses, então o % provável começa em 100%. Se você colocar o faturamento real do mês, ajuste o % para o que costuma entrar. '+
+      'O recebimento provável é distribuído pelos dias do mês do mesmo jeito que os boletos entraram nesses 3 meses. No mês atual só conta de hoje em diante. Deixe o campo vazio para voltar à média.'+
+      (ed?'<div style="margin-top:10px;display:flex;gap:8px"><button class="btn sm primary" id="pvSalvar" onclick="pvSalvar()">Salvar ajustes</button></div>':'')+'</div>';
+  }
+  return h+'</div>';
+}
+async function pvSalvar(){
+  const emp = state.empresa, I = PV_INFO[emp]; if(!I) return;
+  const cfg = JSON.parse(JSON.stringify(PV_CFG[emp]||{})); cfg.fat = cfg.fat||{}; cfg.pct = cfg.pct||{};
+  for(const m of I.meses){
+    const f = ($('pvF_'+m.k)||{}).value, p = ($('pvP_'+m.k)||{}).value;
+    const fv = (f||'').trim() ? parseValorBR(f) : null, pv = (p||'').trim() ? parseValorBR(p) : null;
+    if((f||'').trim() && !(fv>=0)) return toast('Faturamento inválido em '+MESES_LONG[m.mes]);
+    if((p||'').trim() && !(pv>=0 && pv<=100)) return toast('% provável deve ficar entre 0 e 100');
+    // igual à média / 100% não é ajuste
+    if(fv===null || Math.abs(fv-I.media)<0.01) delete cfg.fat[m.k]; else cfg.fat[m.k] = fv;
+    if(pv===null || pv===100) delete cfg.pct[m.k]; else cfg.pct[m.k] = pv;
+  }
+  const btn = $('pvSalvar'); if(btn){ btn.disabled = true; btn.textContent = 'Salvando…'; }
+  const { error } = await sb.from('receber_previsao_config').upsert({empresa_id:EMPRESA_IDS[emp], cfg, atualizado_em:new Date().toISOString()}, {onConflict:'empresa_id'});
+  if(error){ console.error(error); toast('Não consegui salvar: '+error.message); if(btn){ btn.disabled=false; btn.textContent='Salvar ajustes'; } return; }
+  PV_CFG[emp] = cfg; pvAplicar(emp); toast('Previsão atualizada'); render();
+}
 function renderTitulos(tipo){
   // Contas a Receber mostra só o que vai entrar: sem Análise (que é sobre o já recebido).
   if(tipo!=='pagar' && state.receberModo==='analise') state.receberModo='lista';
@@ -4434,6 +4524,7 @@ function renderTitulos(tipo){
     h+=kpi('Próximos 7 dias', money(soma(prox7),true), null, prox7.length+' entrada(s) até '+fdate(fim7));
     h+=kpi('Este mês', money(soma(esteMes),true), null, esteMes.length+' entrada(s) em '+MESES_LONG[hoje.getMonth()]);
     h+='</div>';
+    h+=pvCardHtml();
   }
 
   if(false){
@@ -11814,6 +11905,9 @@ const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valo
 async function carregarEmpresaReal(emp){
   const EMP_ID = EMPRESA_IDS[emp];
   if(!EMP_ID) return;
+  // ajustes da previsão de faturamento (migração 33); sem a tabela, vale o padrão
+  const prevCfgP = sb.from('receber_previsao_config').select('cfg').eq('empresa_id', EMP_ID).maybeSingle()
+    .then(r=>r.error ? null : (r.data && r.data.cfg) || null).catch(()=>null);
   const [pagarRows, receberRowsAll, contasRes, saldosRes, ctrlRows, pgtoRows, deptRes, partesRows] = await Promise.all([
     fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR, o).eq('empresa_id', EMP_ID).order('id')),
     fetchAllRows(o=>sb.from('titulos_receber').select(COLS_RECEBER, o).eq('empresa_id', EMP_ID).order('id')),
@@ -11892,6 +11986,8 @@ async function carregarEmpresaReal(emp){
       coop:r.cooperativa||'', regional:r.regional||'', coopRateio:r.cooperativa_rateio||null, origem:r.origem||'', vol:r.voluntario||'',
       uid:r.id, cg:r.conc_grupo||null, placa:r.placa||'', assoc:r.associado||''};
   });
+  PV_CFG[emp] = await prevCfgP || {};
+  pvAplicar(emp);
 
   // DRE e Demonstrativo do Fluxo usam todos os títulos reais, de qualquer mês
   // (não há corte aqui) — quem evita a dupla contagem no SALDO de caixa é o
