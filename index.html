@@ -361,6 +361,19 @@ td.clickv:hover{background:var(--accent-soft);color:var(--accent)}
 .rot-tx{text-align:left;min-width:0}button.rot-tx:hover b{text-decoration:underline}
 .rot-sel{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--text2)}
 .rot-dr{background:#E6EDF0;color:#17404C}
+.rot-li .rot-tx{flex:1}.rot-ac{display:inline-flex;gap:2px;flex:none}.rot-ac button{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--text2)}.rot-ac button:hover{background:var(--bg);color:var(--text)}.rot-ac button.ex:hover{background:var(--neg-soft);color:var(--neg)}
+.rot-evw{position:relative}.rot-evw .rot-ev{width:100%;padding-bottom:24px}.rot-evw .rot-ac{position:absolute;right:3px;bottom:2px}.rot-evw .rot-ac button{width:22px;height:21px;color:#14406B}
+.rot-st{font-weight:600;color:var(--accent)}
+.rot-kan{display:grid;grid-template-columns:repeat(4,minmax(230px,1fr));gap:14px;overflow-x:auto;align-items:start;padding-bottom:8px}
+.rot-col{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:10px;min-height:260px}
+.rot-col.alvo{outline:2px solid var(--accent);outline-offset:-2px}
+.rot-col h3{font-size:13.5px;font-weight:600;display:flex;justify-content:space-between}.rot-col h3 span{color:var(--text2);font-weight:500}
+.rot-card{border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--bg);font-size:13px;cursor:grab}.rot-card.arr{opacity:.45}.rot-card.atr{border-color:var(--neg)}
+.rot-card b{display:block;font-weight:600;margin-top:6px;overflow-wrap:anywhere}.rot-card small{display:block;font-size:11.5px;color:var(--text2);margin-top:3px}
+.rot-cab,.rot-pe{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:28px}.rot-pe{margin-top:8px;font-size:11.5px;color:var(--text2)}.rot-pe .select{padding:4px 8px;font-size:11.5px;max-width:130px}
+.rot-vz{font-size:12.5px;color:var(--text2);text-align:center;padding:24px 0}
+.rot-sdw{display:flex;align-items:center}
+.rot-op{text-align:left;border:1px solid var(--border);border-radius:10px;padding:12px 14px;font-size:13px}.rot-op:hover{border-color:var(--text2)}.rot-op:disabled{opacity:.5}.rot-op small{display:block;font-size:12px;color:var(--text2);margin-top:3px}
 .rot-det{margin-top:16px}.rot-det summary{padding:14px 18px;cursor:pointer;font-weight:600;font-size:13.5px}
 .rot-sub{font-size:11.5px;font-weight:600;color:var(--text2);margin:10px 0 4px}.rot-sd{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:8px;font-size:13px}.rot-sd:hover{background:var(--bg)}.rot-sd b{font-weight:600}
 .rot-tx small,.rot-sd small{display:block;color:var(--text2);font-size:11.5px;margin-top:2px}
@@ -11639,8 +11652,9 @@ function renderSeparador(){
 /* Painel de tarefas por pessoa (Agibens). Duas origens no mesmo calendário:
    1) envios e cobranças de cada vencimento, calculados por ROT_TAREFAS; o banco guarda só o que foi feito (rotina_registros);
    2) tarefas criadas pela equipe (rotina_tarefas), únicas ou com periodicidade; os dias feitos das que
-      se repetem ficam em rotina_tarefas_feitas. */
-const ROT = {emp:null, tar:[], reg:{}, feitas:{}, erro:null, mes:null, resp:null, semDia:false, ocupado:{}};
+      se repetem ficam em rotina_tarefas_feitas.
+   O quadro Kanban usa os mesmos itens; "em andamento" e "travado" ficam em rotina_andamento. */
+const ROT = {emp:null, tar:[], reg:{}, feitas:{}, and:{}, erro:null, vista:'cal', janela:0, mes:null, resp:null, semDia:false, ocupado:{}};
 const ROT_INICIO = '2026-12-10';  // primeiro vencimento controlado (antes disso nada conta como atrasado)
 /* Painel padrão de cada usuário. Quem não está aqui abre em "Todos". */
 const ROT_OPERADORES = [
@@ -11663,14 +11677,15 @@ const rotDiario = t=>t.repete==='util' || t.repete==='diaria';
 async function rotCarregar(){
   const emp = state.empresa, id = EMPRESA_IDS[emp];
   const ler = (t,c)=>fetchAllRows(o=>sb.from(t).select(c,o).eq('empresa_id', id).order('id'));
-  let a, b, c, erro = null;
-  try{ [a,b,c] = await Promise.all([ler('rotina_tarefas','*'), ler('rotina_registros','id,vencimento,tipo,feito_por_nome,feito_em'), ler('rotina_tarefas_feitas','id,tarefa_id,data,feito_por_nome,feito_em')]); }
+  let a, b, c, d, erro = null;
+  try{ [a,b,c,d] = await Promise.all([ler('rotina_tarefas','*'), ler('rotina_registros','id,vencimento,tipo,feito_por_nome,feito_em'), ler('rotina_tarefas_feitas','id,tarefa_id,data,feito_por_nome,feito_em'), ler('rotina_andamento','id,chave,status,por_nome')]); }
   catch(e){ console.error(e); erro = e; }
   if(state.empresa!==emp) return;
-  ROT.erro = erro; ROT.emp = emp; ROT.reg = {}; ROT.feitas = {};
+  ROT.erro = erro; ROT.emp = emp; ROT.reg = {}; ROT.feitas = {}; ROT.and = {};
   ROT.tar = (a||[]).sort((p,q)=>p.created_at<q.created_at?-1:p.created_at>q.created_at?1:p.titulo.localeCompare(q.titulo));
   (b||[]).forEach(r=>{ ROT.reg[r.vencimento+'|'+r.tipo] = r; });
   (c||[]).forEach(r=>{ ROT.feitas[r.tarefa_id+'|'+r.data] = r; });
+  (d||[]).forEach(r=>{ ROT.and[r.chave] = r; });
 }
 function rotNomes(){ return [...new Set(ROT_OPERADORES.map(o=>o.n).concat(ROT.tar.map(t=>t.responsavel)))]; }
 function rotResp(){
@@ -11706,33 +11721,55 @@ function rotItens(dt){
     L.push({ch:'v|'+venc+'|'+c.tipo, iso, venc, n:c.n, k:c.k, tag:c.n, resp:ROT_COBRANCA, quem:c.quem, msg:c.msg, f:ROT.reg[venc+'|'+c.tipo]}); });
   return L.filter(x=>!x.diario).concat(L.filter(x=>x.diario));  // com dia marcado primeiro
 }
-async function rotMarcar(ch){
+function rotFeitoDe(ch){
+  const [o,a,b] = ch.split('|'); if(o==='v') return ROT.reg[a+'|'+b];
+  const t = ROT.tar.find(x=>x.id===a); return t && t.repete==='nao' ? (t.feito?t:null) : ROT.feitas[a+'|'+b];
+}
+/* Troca feito/não feito no banco. */
+async function rotAlternar(ch){
+  const [o,a,b] = ch.split('|'), id = EMPRESA_IDS[ROT.emp], t = o==='t' ? ROT.tar.find(x=>x.id===a) : null;
+  if(t && t.repete==='nao'){
+    const {data, error} = await sb.from('rotina_tarefas').update({feito:!t.feito}).eq('id', t.id).select().single();
+    if(error) throw error; Object.assign(t, data);
+  } else {
+    const mapa = t?ROT.feitas:ROT.reg, k = a+'|'+b, tab = t?'rotina_tarefas_feitas':'rotina_registros';
+    const chave = t?{tarefa_id:a, data:b}:{vencimento:a, tipo:b};
+    if(mapa[k]){
+      const {data, error} = await sb.from(tab).delete().eq('id', mapa[k].id).select('id');
+      if(error) throw error;
+      if(data.length) delete mapa[k]; else await rotCarregar();
+    } else {
+      const {data, error} = await sb.from(tab).insert({...chave, empresa_id:id}).select().single();
+      if(error && error.code==='23505'){ await rotCarregar(); toast('Já estava marcado por outra pessoa'); }
+      else if(error) throw error; else mapa[k] = data;
+    }
+  }
+}
+/* status: 'andamento', 'travado' ou null (volta para a fazer). */
+async function rotAndamento(ch, status){
+  const id = EMPRESA_IDS[ROT.emp];
+  if(!status){
+    if(!ROT.and[ch]) return;
+    const {error} = await sb.from('rotina_andamento').delete().eq('empresa_id', id).eq('chave', ch);
+    if(error) throw error; delete ROT.and[ch]; return;
+  }
+  const {data, error} = await sb.from('rotina_andamento').upsert({empresa_id:id, chave:ch, status, tarefa_id:ch[0]==='t'?ch.split('|')[1]:null}, {onConflict:'empresa_id,chave'}).select('id,chave,status,por_nome').single();
+  if(error) throw error; ROT.and[ch] = data;
+}
+/* Leva o item para uma coluna do quadro: fazer, andamento, travado ou feito. */
+async function rotMover(ch, destino){
   if(ROT.ocupado[ch]) return;
   ROT.ocupado[ch] = true;
-  const [o,a,b] = ch.split('|'), id = EMPRESA_IDS[ROT.emp], t = o==='t' ? ROT.tar.find(x=>x.id===a) : null;
   try{
-    if(t && t.repete==='nao'){
-      const {data, error} = await sb.from('rotina_tarefas').update({feito:!t.feito}).eq('id', t.id).select().single();
-      if(error) throw error; Object.assign(t, data);
-    } else {
-      const mapa = t?ROT.feitas:ROT.reg, k = a+'|'+b, tab = t?'rotina_tarefas_feitas':'rotina_registros';
-      const chave = t?{tarefa_id:a, data:b}:{vencimento:a, tipo:b};
-      if(mapa[k]){
-        const {data, error} = await sb.from(tab).delete().eq('id', mapa[k].id).select('id');
-        if(error) throw error;
-        if(data.length) delete mapa[k]; else await rotCarregar();
-      } else {
-        const {data, error} = await sb.from(tab).insert({...chave, empresa_id:id}).select().single();
-        if(error && error.code==='23505'){ await rotCarregar(); toast('Já estava marcado por outra pessoa'); }
-        else if(error) throw error; else mapa[k] = data;
-      }
-    }
+    if((destino==='feito') !== !!rotFeitoDe(ch)) await rotAlternar(ch);
+    await rotAndamento(ch, destino==='andamento'||destino==='travado' ? destino : null);
   }catch(e){ console.error(e); toast('Não foi possível salvar. Tente de novo.'); }
   delete ROT.ocupado[ch];
   if(state.view!=='rotina') return;
   const dia = $('modal').classList.contains('on') && $('rotDia') ? $('rotDia').dataset.dia : null;
   render(); if(dia) rotDia(dia);
 }
+function rotMarcar(ch){ return rotMover(ch, rotFeitoDe(ch)?'fazer':'feito'); }
 function rotMes(passo){
   ROT.mes = passo ? new Date(ROT.mes.getFullYear(), ROT.mes.getMonth()+passo, 1) : null; render();
 }
@@ -11745,23 +11782,60 @@ async function renderRotina(){
   }
   if(ROT.erro){ $('content').innerHTML = pageHead('Rotina')+'<div class="card"><div class="empty" style="padding:40px"><div class="t1">Não foi possível carregar a rotina</div><button class="btn sm" style="margin-top:12px" onclick="ROT.emp=null;render()">Tentar de novo</button></div></div>'; return; }
   const r = rotResp();
+  const vis = '<div class="seg">'+[['cal','Calendário'],['kan','Kanban']].map(([k,n])=>'<button class="'+(ROT.vista===k?'on':'')+'" aria-pressed="'+(ROT.vista===k)+'" onclick="ROT.vista=\''+k+'\';render()">'+n+'</button>').join('')+'</div>';
   const sel = '<label class="rot-sel">Painel de <select class="select" onchange="rotPainel(this.value)">'+rotNomes().map(n=>'<option value="'+rotAttr(n)+'"'+(n===r?' selected':'')+'>'+esc(n)+'</option>').join('')+'<option value=""'+(r?'':' selected')+'>Todos</option></select></label>';
-  $('content').innerHTML = pageHead('Rotina', '', sel+'<button class="btn primary" onclick="rotTarefa()">'+icon('plus',14)+' Nova tarefa</button>')+rotPainelHtml();
+  $('content').innerHTML = pageHead('Rotina', '', vis+sel+'<button class="btn primary" onclick="rotTarefa()">'+icon('plus',14)+' Nova tarefa</button>')+(ROT.vista==='kan'?rotKanbanHtml():rotPainelHtml());
+}
+/* Botões de editar e excluir de uma tarefa; iso = dia em que ela foi clicada. */
+function rotAcoes(t, iso){
+  const i = (p)=>'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+p+'"/></svg>';
+  return '<span class="rot-ac"><button title="Editar" aria-label="Editar: '+rotAttr(t.titulo)+'" onclick="rotTarefa(\''+t.id+'\',\''+(iso||'')+'\')">'+i('M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4')+'</button>'+
+    '<button class="ex" title="Excluir" aria-label="Excluir: '+rotAttr(t.titulo)+'" onclick="rotTarefaExcluir(\''+t.id+'\',\''+(iso||'')+'\')">'+i('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5')+'</button></span>';
 }
 function rotLinha(x, atrasada){
   const quem = [x.venc?x.quem:'', rotResp()?'':x.resp].filter(Boolean).map(esc).join(' · ');
-  const tx = '<b>'+(x.venc?'Vencimento '+rotDM(x.venc):esc(x.n))+'</b>'+(quem?' · '+quem:'')+(atrasada?' · <span class="rot-atr">era para '+rotDM(x.iso)+'</span>':'')+
+  const tx = '<b>'+(x.venc?'Vencimento '+rotDM(x.venc):esc(x.n))+'</b>'+(quem?' · '+quem:'')+(atrasada?' · <span class="rot-atr">era para '+rotDM(x.iso)+'</span>':'')+(!x.f&&ROT.and[x.ch]?' · <span class="rot-st">'+(ROT.and[x.ch].status==='travado'?'Travado':'Em andamento')+'</span>':'')+
     '<small>'+(x.f?'Feito por '+esc(x.f.feito_por_nome||'—')+(x.f.feito_em?' em '+new Date(x.f.feito_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''):esc(x.msg))+'</small>';
   return '<div class="rot-li'+(x.f?' ok':'')+'"><input type="checkbox" aria-label="Marcar como feito: '+rotAttr(x.n)+'"'+(x.f?' checked':'')+' onchange="rotMarcar(\''+x.ch+'\')"><span class="rot-tag rot-'+x.k+'">'+x.tag+'</span>'+
-    (x.t?'<button class="rot-tx" title="Abrir tarefa" onclick="rotTarefa(\''+x.t.id+'\')">'+tx+'</button>':'<span class="rot-tx">'+tx+'</span>')+'</div>';
+    (x.t?'<button class="rot-tx" title="Editar tarefa" onclick="rotTarefa(\''+x.t.id+'\',\''+x.iso+'\')">'+tx+'</button>'+rotAcoes(x.t, x.iso):'<span class="rot-tx">'+tx+'</span>')+'</div>';
+}
+/* Não feitas dos últimos 60 dias. As diárias não acumulam: cada dia começa de novo. */
+function rotAtrasadas(hoje){
+  const L = [];
+  for(let i=60;i>=1;i--) rotItens(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()-i)).forEach(x=>{ if(!x.f && !x.diario && (!x.venc || x.venc>=ROT_INICIO)) L.push(x); });
+  return L;
+}
+const ROT_COLS = [['fazer','A fazer'],['andamento','Em andamento'],['travado','Travado'],['feito','Feito']];
+/* Quadro: atrasadas + hoje (ou + próximos 7 dias, sem repetir as diárias) + o que foi feito hoje. */
+function rotKanbanHtml(){
+  const hoje = hojeReal(), hojeIso = isoDate(hoje), mais = n=>new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()+n);
+  let L = rotAtrasadas(hoje).concat(rotItens(hoje));
+  for(let i=1;i<=ROT.janela;i++) L = L.concat(rotItens(mais(i)).filter(x=>!x.diario));
+  const diaSP = ts=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ts));
+  for(let i=60;i>=1;i--) L = L.concat(rotItens(mais(-i)).filter(x=>x.f && x.f.feito_em && diaSP(x.f.feito_em)===hojeIso));
+  const col = x=>x.f?'feito':ROT.and[x.ch]?ROT.and[x.ch].status:'fazer';
+  const card = x=>{ const c = col(x), atr = !x.f && x.iso<hojeIso;
+    return '<div class="rot-card'+(atr?' atr':'')+'" draggable="true" data-ch="'+x.ch+'" ondragstart="event.dataTransfer.setData(\'text/plain\',this.dataset.ch);event.dataTransfer.effectAllowed=\'move\';this.classList.add(\'arr\')" ondragend="this.classList.remove(\'arr\')">'+
+      '<div class="rot-cab"><span class="rot-tag rot-'+x.k+'">'+x.tag+'</span>'+(x.t?rotAcoes(x.t, x.iso):'')+'</div>'+
+      '<b>'+(x.venc?x.quem+' · vencimento '+rotDM(x.venc):esc(x.n))+'</b>'+(x.msg?'<small>'+esc(x.msg)+'</small>':'')+
+      '<div class="rot-pe"><span class="'+(atr?'rot-atr':'')+'">'+(atr?'Era para '+rotDM(x.iso):x.iso===hojeIso?'Hoje':rotDM(x.iso))+(rotResp()?'':' · '+esc(x.resp))+'</span>'+
+      '<select class="select" aria-label="Mover: '+rotAttr(x.n)+'" onchange="rotMover(\''+x.ch+'\',this.value)">'+ROT_COLS.map(([k,n])=>'<option value="'+k+'"'+(k===c?' selected':'')+'>'+n+'</option>').join('')+'</select></div></div>'; };
+  let h = '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><div class="seg">'+[[0,'Hoje'],[7,'Próximos 7 dias']].map(([k,n])=>'<button class="'+(ROT.janela===k?'on':'')+'" onclick="ROT.janela='+k+';render()">'+n+'</button>').join('')+'</div><span style="font-size:12px;color:var(--text2)">Arraste o cartão ou escolha a coluna nele. As atrasadas aparecem sempre.</span></div>';
+  h += '<div class="rot-kan">'+ROT_COLS.map(([k,n])=>{ const C = L.filter(x=>col(x)===k);
+    return '<section class="rot-col" data-col="'+k+'" aria-label="'+n+'" ondragover="event.preventDefault();this.classList.add(\'alvo\')" ondragleave="if(!this.contains(event.relatedTarget))this.classList.remove(\'alvo\')" ondrop="event.preventDefault();this.classList.remove(\'alvo\');rotSoltar(event.dataTransfer.getData(\'text/plain\'),\''+k+'\')"><h3>'+n+' <span>'+C.length+'</span></h3>'+
+      (C.length?C.map(card).join(''):'<div class="rot-vz">Nenhuma tarefa</div>')+'</section>'; }).join('')+'</div>';
+  return h;
+}
+function rotSoltar(ch, k){
+  if(!/^(t|v)\|/.test(ch)) return;
+  const atual = rotFeitoDe(ch)?'feito':ROT.and[ch]?ROT.and[ch].status:'fazer';
+  if(atual!==k) rotMover(ch, k);
 }
 function rotPainelHtml(){
   const hoje = hojeReal(), hojeIso = isoDate(hoje), r = rotResp();
   if(!ROT.mes) ROT.mes = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
   const doDia = rotItens(hoje), feitos = doDia.filter(x=>x.f).length;
-  // Atrasadas: últimos 60 dias. As diárias não acumulam: cada dia começa de novo.
-  const atras = [];
-  for(let i=60;i>=1;i--) rotItens(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()-i)).forEach(x=>{ if(!x.f && !x.diario && (!x.venc || x.venc>=ROT_INICIO)) atras.push(x); });
+  const atras = rotAtrasadas(hoje);
   const bloco = (tit, L, vazio, atr)=>'<div class="card"><div class="card-head"><div class="card-title">'+tit+'</div></div><div class="card-body rot-lista">'+(L.length?L.map(x=>rotLinha(x,atr)).join(''):'<div style="color:var(--text2);font-size:12.5px">'+vazio+'</div>')+'</div></div>';
   let h = '<div class="rot-topo">'+bloco('Hoje · '+fdate(hoje)+(doDia.length?' · '+feitos+' de '+doDia.length+' feitas':''), doDia.filter(x=>!x.f).concat(doDia.filter(x=>x.f)), 'Nada programado para hoje.')+bloco('Atrasadas'+(atras.length?' · '+atras.length:''), atras, 'Nada atrasado.', true)+'</div>';
   const a = ROT.mes.getFullYear(), m = ROT.mes.getMonth(), ult = new Date(a,m+1,0).getDate(), ini = (new Date(a,m,1).getDay()+6)%7;
@@ -11773,12 +11847,12 @@ function rotPainelHtml(){
     h += '<div class="rot-dia'+(iso===hojeIso?' hoje':'')+(fds?' fds':'')+'"><div class="rot-nl"><button class="rot-n" title="Ver o dia" aria-label="Ver '+fdate(dt)+'" onclick="rotDia(\''+iso+'\')">'+d+'</button><button class="rot-add" title="Nova tarefa neste dia" aria-label="Nova tarefa em '+fdate(dt)+'" onclick="rotTarefa(null,\''+iso+'\')">+</button></div>'+
       (di.length?'<button class="rot-ev rot-dr'+(df===di.length?' ok':'')+'" title="Abrir a lista do dia" onclick="rotDia(\''+iso+'\')"><b>'+(df===di.length?'✓ ':'')+'Rotina diária</b><span>'+df+' de '+di.length+' feitas</span></button>':'')+
       L.filter(x=>!x.diario).map(x=>{ const atr = !x.f && iso<hojeIso && (!x.venc || x.venc>=ROT_INICIO);
-        return '<button class="rot-ev rot-'+x.k+(x.f?' ok':'')+(atr?' atr':'')+'" aria-pressed="'+!!x.f+'" title="'+rotAttr((x.msg?x.msg+' — ':'')+(x.f?'feito por '+(x.f.feito_por_nome||'—')+'. Clique para desmarcar.':'clique para marcar como feito'))+'" onclick="rotMarcar(\''+x.ch+'\')"><b>'+(x.f?'✓ ':'')+esc(x.n)+'</b><span>'+(x.venc?'venc. '+rotDM(x.venc):r?'':esc(x.resp))+'</span></button>'; }).join('')+'</div>';
+        return (x.t?'<div class="rot-evw">':'')+'<button class="rot-ev rot-'+x.k+(x.f?' ok':'')+(atr?' atr':'')+'" aria-pressed="'+!!x.f+'" title="'+rotAttr((x.msg?x.msg+' — ':'')+(x.f?'feito por '+(x.f.feito_por_nome||'—')+'. Clique para desmarcar.':'clique para marcar como feito'))+'" onclick="rotMarcar(\''+x.ch+'\')"><b>'+(x.f?'✓ ':'')+esc(x.n)+'</b><span>'+(x.venc?'venc. '+rotDM(x.venc):r?'':esc(x.resp))+'</span></button>'+(x.t?rotAcoes(x.t, x.iso)+'</div>':''); }).join('')+'</div>';
   }
-  h += '</div></div><div class="rot-leg">Clique em um item para marcar como feito, ou no número do dia para ver a lista completa. Contorno vermelho: atrasada.'+
+  h += '</div></div><div class="rot-leg">Clique em um item para marcar como feito, ou no número do dia para ver a lista completa. O lápis edita e a lixeira exclui a tarefa. Contorno vermelho: atrasada.'+
     (!r||r===ROT_COBRANCA?' Cobrança: <span class="rot-tag rot-rel">Relatório + boleto</span> 1, 4 e 5 dias depois do vencimento <span class="rot-tag rot-c1">1ª</span> 4 dias <span class="rot-tag rot-c2">2ª</span> 5 dias, último sem revistoria <span class="rot-tag rot-c3">3ª</span> 6 dias, já com revistoria.':'')+'</div></div>';
   const semDia = ROT.tar.filter(t=>(!r||t.responsavel===r) && (!t.data||t.repete==='demanda')), def = semDia.filter(t=>t.repete!=='demanda'), dem = semDia.filter(t=>t.repete==='demanda');
-  const li = t=>'<button class="rot-sd" onclick="rotTarefa(\''+t.id+'\')"><b>'+esc(t.titulo)+'</b>'+(r?'':' · '+esc(t.responsavel))+(t.observacao?'<small>'+esc(t.observacao)+'</small>':'')+'</button>';
+  const li = t=>'<div class="rot-sdw"><button class="rot-sd" onclick="rotTarefa(\''+t.id+'\')"><b>'+esc(t.titulo)+'</b>'+(r?'':' · '+esc(t.responsavel))+(t.observacao?'<small>'+esc(t.observacao)+'</small>':'')+'</button>'+rotAcoes(t)+'</div>';
   if(semDia.length) h += '<details class="card rot-det"'+(ROT.semDia?' open':'')+' ontoggle="ROT.semDia=this.open"><summary>Fora do calendário · '+semDia.length+(def.length?' <span class="rot-atr">('+def.length+' sem dia definido)</span>':'')+'</summary><div class="card-body">'+
     (def.length?'<div class="rot-sub">Falta definir o dia: clique para escolher</div>'+def.map(li).join(''):'')+(dem.length?'<div class="rot-sub">Quando surgir</div>'+dem.map(li).join(''):'')+'</div></details>';
   return h;
@@ -11803,7 +11877,7 @@ function rotTarefa(id, dia){
     '<label class="rot-f" id="rtt_ateF"><span>Repetir até (opcional)</span><input id="rtt_ate" type="date" class="select" value="'+(x.ate||'')+'"></label>'+
     '<label class="rot-f full"><span>Observação</span><textarea id="rtt_observacao" class="select" rows="2">'+esc(x.observacao||'')+'</textarea></label>'+
     (id&&x.criado_por_nome?'<div class="full" style="grid-column:1/-1;font-size:11.5px;color:var(--text2)">Criada por '+esc(x.criado_por_nome)+'</div>':'')+'</div></div>'+
-    '<div class="modal-foot">'+(id?'<button class="btn sm ghost" style="margin-right:auto;color:var(--neg)" onclick="rotTarefaExcluir(\''+id+'\')">Excluir</button>':'')+
+    '<div class="modal-foot">'+(id?'<button class="btn sm ghost" style="margin-right:auto;color:var(--neg)" onclick="rotTarefaExcluir(\''+id+'\',\''+(dia||'')+'\')">Excluir</button>':'')+
     '<button class="btn sm ghost" onclick="closeModal()">Cancelar</button><button class="btn sm primary" id="rttSalvar" onclick="rotTarefaSalvar('+(id?'\''+id+'\'':'')+')">'+(id?'Salvar':'Criar tarefa')+'</button></div>');
   rotRepeteMudou(); if(!id) $('rtt_titulo').focus();
 }
@@ -11827,13 +11901,35 @@ async function rotTarefaSalvar(id){
   if(!id && data.data){ const d = parseYMD(data.data); ROT.mes = new Date(d.getFullYear(), d.getMonth(), 1); }
   closeModal(); toast(id?'Tarefa salva':'Tarefa criada'); render();
 }
-function rotTarefaExcluir(id){
-  const x = ROT.tar.find(t=>t.id===id), rep = x.repete!=='nao' && x.repete!=='demanda';
-  confirmDialog({title:'Excluir tarefa', msg:'Excluir "'+x.titulo+'"? '+(rep?'Todos os dias dela somem do calendário, inclusive os já feitos. Para só encerrar, use "Repetir até".':'Não dá para desfazer.'), confirmLabel:'Excluir', onConfirm:async()=>{
-    const {data, error} = await sb.from('rotina_tarefas').delete().eq('id', id).select('id');
-    if(error || !data.length){ toast('Não foi possível excluir'); throw error || new Error('nada apagado'); }
-    ROT.tar = ROT.tar.filter(t=>t.id!==id); render();
-  }});
+/* Exclui a tarefa. Se ela se repete, dá para encerrar a partir do dia e guardar o que já foi feito. */
+function rotTarefaExcluir(id, iso){
+  const x = ROT.tar.find(t=>t.id===id); if(!x) return;
+  const rep = x.repete!=='nao' && x.repete!=='demanda' && x.data, dia = iso||isoDate(hojeReal());
+  if(!rep || dia<=x.data){
+    confirmDialog({title:'Excluir tarefa', msg:'Excluir "'+x.titulo+'"? '+(rep?'Todos os dias dela somem do calendário. ':'')+'Não dá para desfazer.', confirmLabel:'Excluir', onConfirm:()=>rotExcluirTudo(id)});
+    return;
+  }
+  openModal('<div class="modal-head"><div class="drawer-title">Excluir tarefa que se repete</div></div><div class="modal-body"><p style="font-size:13px;line-height:1.5;margin-bottom:14px"><b>'+esc(x.titulo)+'</b></p><div style="display:flex;flex-direction:column;gap:10px">'+
+    '<button class="rot-op" onclick="rotExcluirOpcao(this,\''+id+'\',\''+dia+'\')"><b>De '+rotDM(dia)+' em diante</b><small>Para de repetir. Os dias anteriores e o que já foi feito continuam guardados.</small></button>'+
+    '<button class="rot-op" style="color:var(--neg)" onclick="rotExcluirOpcao(this,\''+id+'\')"><b>Todos os dias</b><small>Apaga a tarefa inteira, inclusive o histórico. Não dá para desfazer.</small></button></div></div>'+
+    '<div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button></div>');
+}
+async function rotExcluirOpcao(btn, id, dia){
+  document.querySelectorAll('.rot-op').forEach(b=>{ b.disabled = true; });
+  try{
+    if(dia){
+      const d = parseYMD(dia), ate = isoDate(new Date(d.getFullYear(), d.getMonth(), d.getDate()-1));
+      const {data, error} = await sb.from('rotina_tarefas').update({ate}).eq('id', id).select().single();
+      if(error){ toast('Não foi possível excluir'); throw error; }
+      Object.assign(ROT.tar.find(t=>t.id===id), data); render();
+    } else await rotExcluirTudo(id);
+    closeModal(); toast(dia?'Tarefa encerrada':'Tarefa excluída');
+  }catch(e){ console.error(e); document.querySelectorAll('.rot-op').forEach(b=>{ b.disabled = false; }); }
+}
+async function rotExcluirTudo(id){
+  const {data, error} = await sb.from('rotina_tarefas').delete().eq('id', id).select('id');
+  if(error || !data.length){ toast('Não foi possível excluir'); throw error || new Error('nada apagado'); }
+  ROT.tar = ROT.tar.filter(t=>t.id!==id); render();
 }
 function render(){
   if(currentUser && !empresaAutorizada(state.empresa)){
