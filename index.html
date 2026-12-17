@@ -4398,20 +4398,32 @@ function titStatus(t, pagar){
   return (pagar && t.status==='Parcialmente pago') ? 'Parcial' : 'Em aberto';
 }
 /* =========================== PREVISÃO DE FATURAMENTO (Contas a Receber) ===========================
-   Decisões da Gabi: (17/12/2026) faturamento previsto pela MÉDIA dos últimos 3 meses, corrigível mês a
-   mês; (16/12 à noite, horário de Brasília) separado POR VENCIMENTO, porque espalhar a média pelos dias
-   de recebimento jogava a previsão do resto do mês para baixo.
-   - Base: boletos recebidos (contribuições, conta 1.1.01) com VENCIMENTO nos 3 últimos meses fechados.
-   - Vencimentos fixos: dias 5, 10, 15, 20, 25 e 30 (30 = último dia em fevereiro). O que vence em
-     outros dias vira a linha "Outros dias", distribuída pelos dias em que esses boletos venceram.
-   - Recebimento provável = faturamento do vencimento × % provável do mês, na DATA DO VENCIMENTO.
-     No mês corrente só entra vencimento de hoje em diante.
-   Essas entradas substituem, só na memória, as linhas genéricas "Previsão de Recebimento (Fluxo v10)"
-   (nada é apagado do banco) e alimentam Contas a Receber, Fluxo de Caixa e saldo projetado.
+   Cenário provável no método da planilha v10 (abas Premissas Forecast, Previsão Recebimentos e
+   Curva Diária), pedido da Gabi em 17/12/2026:
+   - Faturamento por VENCIMENTO (dias 5, 10, 15, 20, 25, 30; 30 = último dia em fevereiro; o resto vira
+     "Outros dias"). Sem valor digitado, vale a média do que foi recebido desses vencimentos nos 3 últimos
+     meses fechados (e o % padrão é 100%, porque a média já é o que entrou). Com faturamento digitado no
+     mês, o % padrão é o provável da v10: 91,8%.
+   - Esperado de cada vencimento = faturado × % − já recebido daquele vencimento (mínimo zero).
+   - O esperado é espalhado pela CURVA DE PAGAMENTO: % do valor creditado em cada dia relativo ao
+     vencimento, medida nos recebimentos dos boletos que venceram nos 3 últimos meses (data de crédito −
+     vencimento). Recalculada sozinha a cada mês.
+   - Só os dias de hoje em diante recebem valor; os pesos são reescalonados para somar 100% (v10).
+   - Dia não útil (fim de semana / feriado bancário): 50% fica no dia (PIX, premissa da v10) e 50% vai
+     para o próximo dia útil (boleto).
+   - Entra o mês anterior (atrasos que ainda caem agora) e os meses seguintes (antecipações).
+   As entradas substituem, só na memória, as linhas "Previsão de Recebimento (Fluxo v10)" (nada é apagado
+   do banco) e alimentam Contas a Receber, Fluxo de Caixa e saldo projetado.
    Ajustes em receber_previsao_config.cfg = {venc:{'AAAA-MM':{'05':valor,...,'outros':valor}}, pct:{'AAAA-MM':%}}. */
 const PV_CFG = {}, PV_INFO = {};
 const PV_MESES = 6, PV_V10 = 'Previsão de Recebimento (Fluxo v10)', PV_CLI = 'Recebimento provável (previsão de faturamento)';
 const PV_DIAS = ['05','10','15','20','25','30'];
+const PV_PCT_PROVAVEL = 91.8, PV_PIX = 0.5, PV_D_MIN = -30, PV_D_MAX = 40;
+// feriados bancários nacionais (os da v10 e os de 2027)
+const PV_FERIADOS = new Set(['2026-10-12','2026-11-02','2026-11-15','2026-11-20','2026-12-25',
+  '2027-01-01','2027-02-08','2027-02-09','2027-03-26','2027-04-21','2027-05-01','2027-05-27','2027-09-07','2027-10-12','2027-11-02','2027-11-15','2027-11-20','2027-12-25']);
+function pvUtil(d){ const w = d.getDay(); return w!==0 && w!==6 && !PV_FERIADOS.has(isoDate(d)); }
+function pvProxUtil(d){ const x = new Date(d); do { x.setDate(x.getDate()+1); } while(!pvUtil(x)); return x; }
 function pvChave(ano, mes){ return ano+'-'+String(mes+1).padStart(2,'0'); }
 function pvSlot(dia){ const s = String(dia).padStart(2,'0'); return PV_DIAS.includes(s) ? s : 'outros'; }
 function pvAplicar(emp){
@@ -4424,47 +4436,76 @@ function pvAplicar(emp){
   const slots = PV_DIAS.concat(['outros']);
   const soma = {}; slots.forEach(s=>soma[s]=0);
   const outrosDia = Array(32).fill(0);
+  const curva = {}; let curvaTot = 0;                 // peso por dias de diferença entre crédito e vencimento
+  const recVenc = {};                                 // já recebido por vencimento: {'AAAA-MM':{slot:valor}}
   arr.forEach(t=>{
     if(t.status!=='Recebido' || !t.venc || t.conta!=='1.1.01') return;
-    if(!base.includes(pvChave(t.venc.getFullYear(), t.venc.getMonth()))) return;
-    const v = Number(t.vrec)||0, dia = t.venc.getDate(), s = pvSlot(dia);
+    const v = Number(t.vrec)||0, k = pvChave(t.venc.getFullYear(), t.venc.getMonth()), dia = t.venc.getDate(), s = pvSlot(dia);
+    (recVenc[k] = recVenc[k]||{})[s] = (recVenc[k][s]||0) + v;
+    if(!base.includes(k)) return;
     soma[s] += v; if(s==='outros') outrosDia[dia] += v;
+    if(t.rec){
+      const d = Math.round((rpDia(t.rec) - rpDia(t.venc))/864e5);
+      const dc = Math.max(PV_D_MIN, Math.min(PV_D_MAX, d));
+      curva[dc] = (curva[dc]||0) + v; curvaTot += v;
+    }
   });
+  const pesos = [];
+  for(let d=PV_D_MIN; d<=PV_D_MAX; d++) if(curva[d]) pesos.push([d, curva[d]/curvaTot]);
+  if(!pesos.length) pesos.push([0, 1]);               // sem histórico: tudo no vencimento
+  const faixa = (a,b)=>pesos.filter(p=>p[0]>=a && p[0]<=b).reduce((t,p)=>t+p[1],0);
+  const resumoCurva = {antes:faixa(-999,-1), dia:faixa(0,0), ate7:faixa(1,7), depois:faixa(8,999)};
   const mediaSlot = {}; slots.forEach(s=>mediaSlot[s]=soma[s]/base.length);
   const media = slots.reduce((t,s)=>t+mediaSlot[s],0);
   const totOutros = outrosDia.reduce((t,x)=>t+x,0);
-  const meses = [], novos = [];
-  const novo = (dt, v, slot)=>novos.push({id:'PV-'+isoDate(dt).replace(/-/g,'')+(slot==='outros'?'o':''), pv:true, cli:PV_CLI, doc:'',
-    desc:slot==='outros'?'Boletos de outros vencimentos':'Boletos com vencimento dia '+slot, conta:'1.1.01', centro:'Receitas', banco:'',
-    comp:compStr(dt), emissao:dt, venc:dt, rec:null, vprev:v, vrec:0, status:'Em aberto', coop:'', regional:'', coopRateio:null, origem:'previsao', vol:'', uid:null, cg:null, placa:'', assoc:''});
-  for(let i=0; i<PV_MESES; i++){
+  // espalha o esperado de um vencimento pela curva, só de hoje em diante
+  const porDia = {};                                   // 'AAAA-MM-DD' -> {v, venc:Set}
+  const lanca = (dt, v, venc)=>{ const k = isoDate(dt); const o = porDia[k] = porDia[k]||{dt:new Date(dt), v:0, ini:venc, fim:venc}; o.v += v; if(venc<o.ini) o.ini = venc; if(venc>o.fim) o.fim = venc; };
+  const espalha = (venc, esperado)=>{
+    if(!(esperado>0)) return 0;
+    const fut = pesos.map(([d,w])=>{ const dt = new Date(venc); dt.setDate(dt.getDate()+d); return [dt, w]; }).filter(([dt])=>dt>=hoje);
+    const tot = fut.reduce((t,x)=>t+x[1],0); if(!tot) return 0;
+    let saiu = 0;
+    fut.forEach(([dt,w])=>{
+      const v = esperado*w/tot; saiu += v;
+      if(pvUtil(dt)) lanca(dt, v, venc);
+      else { lanca(dt, v*PV_PIX, venc); lanca(pvProxUtil(dt), v*(1-PV_PIX), venc); }
+    });
+    return saiu;
+  };
+  const meses = [];
+  for(let i=-1; i<PV_MESES+1; i++){
     const d = new Date(y0, m0+i, 1), ano = d.getFullYear(), mes = d.getMonth(), k = pvChave(ano, mes);
     const nd = new Date(ano, mes+1, 0).getDate();
     const aj = (cfg.venc && cfg.venc[k]) || {};
-    const pct = (cfg.pct && cfg.pct[k]!=null) ? Number(cfg.pct[k]) : 100;
-    const linhas = {}; let fat = 0, provavel = 0, restante = 0;
+    const temAj = Object.keys(aj).length>0;
+    const pct = (cfg.pct && cfg.pct[k]!=null) ? Number(cfg.pct[k]) : (temAj ? PV_PCT_PROVAVEL : 100);
+    const rk = recVenc[k] || {};
+    const linhas = {}; let fat = 0, provavel = 0, restante = 0, recebido = 0, esperado = 0;
     slots.forEach(s=>{
       const val = aj[s]!=null ? Number(aj[s]) : mediaSlot[s];
-      fat += val; provavel += val*pct/100;
-      let rest = 0, passou = false;
+      const prov = val*pct/100, rec = rk[s]||0, esp = Math.max(prov - rec, 0);
+      fat += val; provavel += prov; recebido += rec; esperado += esp;
+      let rest = 0;
       if(s!=='outros'){
-        const dt = new Date(ano, mes, Math.min(Number(s), nd)); passou = dt < hoje;
-        if(!passou){ rest = Math.round(val*pct)/100; if(rest>0) novo(dt, rest, s); }
-      } else if(val>0){
+        const dt = new Date(ano, mes, Math.min(Number(s), nd));
+        rest = espalha(dt, esp);
+      } else if(esp>0 && totOutros){
         for(let dia=1; dia<=31; dia++){
-          const w = totOutros ? outrosDia[dia]/totOutros : 0; if(!w) continue;
-          const dt = new Date(ano, mes, Math.min(dia, nd)); if(dt < hoje) continue;
-          const v = Math.round(val*pct/100*w*100)/100; if(v<=0) continue;
-          rest += v; novo(dt, v, s);
+          const w = outrosDia[dia]/totOutros; if(!w) continue;
+          rest += espalha(new Date(ano, mes, Math.min(dia, nd)), esp*w);
         }
       }
       restante += rest;
-      linhas[s] = {val, aj:aj[s]!=null, rest, passou};
+      linhas[s] = {val, aj:aj[s]!=null, rec, esp, rest};
     });
-    const recebido = arr.filter(t=>t.status==='Recebido' && t.rec && t.conta==='1.1.01' && t.rec.getFullYear()===ano && t.rec.getMonth()===mes).reduce((t,x)=>t+(Number(x.vrec)||0),0);
-    meses.push({k, ano, mes, fat, pct, ajPct:!!(cfg.pct&&cfg.pct[k]!=null), provavel, restante, recebido, linhas});
+    if(i>=0 && i<PV_MESES) meses.push({k, ano, mes, fat, pct, ajPct:!!(cfg.pct&&cfg.pct[k]!=null), provavel, recebido, esperado, restante, linhas});
   }
-  PV_INFO[emp] = {base, mediaSlot, media, meses};
+  const novos = Object.keys(porDia).sort().map(k=>{ const o = porDia[k], v = Math.round(o.v*100)/100, dt = o.dt;
+    return {id:'PV-'+k.replace(/-/g,''), pv:true, cli:PV_CLI, doc:'', desc:+o.ini===+o.fim ? 'Boletos com vencimento em '+fdate(o.ini) : 'Boletos com vencimento de '+fdate(o.ini)+' a '+fdate(o.fim)+' (curva de pagamento)', conta:'1.1.01', centro:'Receitas', banco:'',
+      comp:compStr(dt), emissao:dt, venc:dt, rec:null, vprev:v, vrec:0, status:'Em aberto', coop:'', regional:'', coopRateio:null, origem:'previsao', vol:'', uid:null, cg:null, placa:'', assoc:''}; })
+    .filter(t=>t.vprev>0);
+  PV_INFO[emp] = {base, mediaSlot, media, meses, curva:resumoCurva};
   RECEBER[emp] = arr.filter(t=>!(t.cli===PV_V10 && t.status!=='Recebido' && t.status!=='Cancelado')).concat(novos);
 }
 function pvCardHtml(){
@@ -4481,16 +4522,20 @@ function pvCardHtml(){
     h += '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Vencimento</th>'+I.meses.map(m=>'<th class="num">'+lbM(m.k)+'</th>').join('')+'</tr></thead><tbody>';
     PV_DIAS.concat(['outros']).forEach(s=>{
       h += '<tr><td>'+(s==='outros'?'Outros dias':'Dia '+Number(s))+'</td>'+I.meses.map(m=>{ const L = m.linhas[s];
-        const passou = L.passou;
-        return '<td class="num"'+(passou?' style="color:var(--text2)" title="vencimento já passou: não entra na previsão"':'')+'>'+(ed?inp('pv_'+m.k+'_'+s, n2(L.val), 105):money(L.val))+(L.aj?marca:'')+'</td>'; }).join('')+'</tr>';
+        const tip = 'já recebido: '+money(L.rec)+' · ainda a entrar: '+money(L.rest);
+        return '<td class="num" title="'+tip+'">'+(ed?inp('pv_'+m.k+'_'+s, n2(L.val), 105):money(L.val))+(L.aj?marca:'')+'</td>'; }).join('')+'</tr>';
     });
     h += '<tr style="font-weight:600"><td>Faturamento previsto</td>'+I.meses.map(m=>'<td class="num">'+money(m.fat)+'</td>').join('')+'</tr>';
-    h += '<tr><td>% provável</td>'+I.meses.map(m=>'<td class="num">'+(ed?inp('pvP_'+m.k, String(m.pct).replace('.',','),60):m.pct+'%')+(m.ajPct?marca:'')+'</td>').join('')+'</tr>';
+    h += '<tr><td>% provável</td>'+I.meses.map(m=>'<td class="num">'+(ed?inp('pvP_'+m.k, String(m.pct).replace('.',','),60):String(m.pct).replace('.',',')+'%')+(m.ajPct?marca:'')+'</td>').join('')+'</tr>';
     h += '<tr><td>Recebimento provável</td>'+I.meses.map(m=>'<td class="num">'+money(m.provavel)+'</td>').join('')+'</tr>';
-    h += '<tr><td>Já recebido no mês</td>'+I.meses.map(m=>'<td class="num">'+(m.recebido?money(m.recebido):'—')+'</td>').join('')+'</tr>';
-    h += '<tr style="font-weight:600"><td>Ainda a entrar (provável)</td>'+I.meses.map(m=>'<td class="num">'+money(m.restante)+'</td>').join('')+'</tr>';
-    h += '</tbody></table></div><div class="card-body" style="font-size:12px;color:var(--text2)">Cada vencimento começa pela média do que foi pago dos boletos com esse vencimento nos 3 últimos meses, então o % provável começa em 100%. '+
-      'Se você colocar o valor faturado real, ajuste o % para o que costuma entrar. A entrada provável cai na data do vencimento. No mês atual, vencimento que já passou não entra na previsão. Deixe o campo vazio para voltar à média.'+
+    h += '<tr><td>Já recebido desses vencimentos</td>'+I.meses.map(m=>'<td class="num">'+(m.recebido?money(m.recebido):'—')+'</td>').join('')+'</tr>';
+    h += '<tr style="font-weight:600"><td>Ainda a entrar (provável)</td>'+I.meses.map(m=>'<td class="num" title="o que cai antes de hoje pela curva não entra">'+money(m.restante)+'</td>').join('')+'</tr>';
+    const C = I.curva, pc = x=>(x*100).toFixed(1).replace('.',',')+'%';
+    h += '</tbody></table></div><div class="card-body" style="font-size:12px;color:var(--text2)">'+
+      '<div style="margin-bottom:6px"><b>Curva de pagamento</b> (boletos que venceram em '+I.base.map(lbM).join(', ')+'): antes do vencimento '+pc(C.antes)+' · no dia '+pc(C.dia)+' · D+1 a D+7 '+pc(C.ate7)+' · depois de D+7 '+pc(C.depois)+'</div>'+
+      'Esperado de cada vencimento = faturado × % provável − o que já entrou daquele vencimento. O esperado é espalhado pela curva, só de hoje em diante (pesos reescalonados, como na v10). '+
+      'Dia sem expediente bancário: metade fica no dia (PIX) e metade vai para o próximo dia útil (boleto). '+
+      'Sem valor digitado, o vencimento usa a média recebida dos 3 últimos meses e o % fica em 100%; digitando o faturamento real, o % padrão é '+String(PV_PCT_PROVAVEL).replace('.',',')+'%. Deixe o campo vazio para voltar à média.'+
       (ed?'<div style="margin-top:10px;display:flex;gap:8px"><button class="btn sm primary" id="pvSalvar" onclick="pvSalvar()">Salvar ajustes</button></div>':'')+'</div>';
   }
   return h+'</div>';
@@ -4506,7 +4551,7 @@ async function pvSalvar(){
       if(Math.abs(v - I.mediaSlot[s]) >= 0.01){ (cfg.venc[m.k] = cfg.venc[m.k]||{})[s] = v; }   // igual à média não é ajuste
     }
     const p = (($('pvP_'+m.k)||{}).value||'').trim();
-    if(p){ const pv = parseValorBR(p); if(!(pv>=0 && pv<=100)) return toast('% provável deve ficar entre 0 e 100'); if(pv!==100) cfg.pct[m.k] = pv; }
+    if(p){ const pv = parseValorBR(p); if(!(pv>=0 && pv<=100)) return toast('% provável deve ficar entre 0 e 100'); const padrao = (cfg.venc[m.k] && Object.keys(cfg.venc[m.k]).length) ? PV_PCT_PROVAVEL : 100; if(Math.abs(pv-padrao)>=0.001) cfg.pct[m.k] = pv; }
   }
   const btn = $('pvSalvar'); if(btn){ btn.disabled = true; btn.textContent = 'Salvando…'; }
   const { error } = await sb.from('receber_previsao_config').upsert({empresa_id:EMPRESA_IDS[emp], cfg, atualizado_em:new Date().toISOString()}, {onConflict:'empresa_id'});
