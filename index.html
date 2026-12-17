@@ -194,6 +194,20 @@ input,select,textarea{font-family:inherit;font-size:13px;color:var(--text)}
 .money.pos{color:var(--pos)}
 .money.navy{color:var(--navy)}
 .tbl-wrap{overflow:auto;border-radius:0 0 var(--r) var(--r)}
+/* Redimensionar tabelas: puxador na divisa das colunas e no pé das tabelas com rolagem.
+   Depois do primeiro arraste a tabela passa a usar larguras fixas (colgroup). */
+.tbl th .rs-col{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;z-index:4;touch-action:none}
+.tbl th .rs-col::after{content:"";position:absolute;top:22%;bottom:22%;left:4px;width:1px;background:var(--border);opacity:0;transition:opacity .12s}
+.tbl th:hover .rs-col::after,.tbl th .rs-col.on::after{opacity:1}
+.tbl th .rs-col:hover::after,.tbl th .rs-col.on::after{width:3px;left:3px;background:var(--accent,#0E5C6E);opacity:1}
+.tbl th:last-child .rs-col{right:0}
+.tbl.tbl-rs{table-layout:fixed;min-width:0 !important}
+.tbl.tbl-rs th,.tbl.tbl-rs td{min-width:0 !important;overflow:hidden;text-overflow:ellipsis}
+.tbl-wrap .rs-alt{position:sticky;bottom:0;left:0;height:9px;margin-top:-9px;cursor:row-resize;z-index:5;touch-action:none}
+.tbl-wrap .rs-alt::after{content:"";position:absolute;left:50%;bottom:2px;width:38px;height:4px;margin-left:-19px;border-radius:3px;background:var(--border);opacity:.9}
+.tbl-wrap .rs-alt:hover::after,.tbl-wrap .rs-alt.on::after{background:var(--accent,#0E5C6E)}
+body.rs-arrastando,body.rs-arrastando *{user-select:none !important}
+@media print{.rs-col,.rs-alt{display:none !important}}
 
 /* hierarchical tree table */
 .tree-toggle{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;border:1px solid var(--border);color:var(--text2);font-size:12px;font-weight:600;margin-right:8px;background:var(--surface);flex:none;line-height:1}
@@ -881,6 +895,132 @@ if(typeof MutationObserver!=='undefined'){
   }).observe(document.documentElement, {childList:true, subtree:true});
   window.addEventListener('scroll', ()=>catPkPos(), true);
   window.addEventListener('resize', ()=>catPkPos());
+}
+
+/* ---------- Redimensionar tabelas ----------
+   Toda table.tbl com cabeçalho ganha um puxador na divisa de cada coluna; as .tbl-wrap
+   com altura máxima (rolagem) ganham um puxador no pé. Duplo clique volta ao tamanho
+   original. Os tamanhos ficam no localStorage, por tela (state.view) e posição da tabela. */
+const RS_KEY = 'nexa_tbl_tam_v1';
+let RS_MEM = null;
+function rsMem(){ if(!RS_MEM){ try{ RS_MEM = JSON.parse(localStorage.getItem(RS_KEY)||'{}')||{}; }catch(e){ RS_MEM = {}; } } return RS_MEM; }
+function rsGravar(){ try{ localStorage.setItem(RS_KEY, JSON.stringify(rsMem())); }catch(e){} }
+function rsView(){ return (typeof state!=='undefined' && state && state.view) || 'x'; }
+/* Monta a grade do cabeçalho (com rowspan/colspan) e devolve as colunas onde cada th termina. */
+function rsGrade(tbl){
+  const rows = tbl.tHead ? [...tbl.tHead.rows] : [];
+  const ocup = []; const fins = []; let n = 0;
+  rows.forEach((tr, r)=>{
+    ocup[r] = ocup[r] || []; let c = 0;
+    [...tr.cells].forEach(th=>{
+      while(ocup[r][c]) c++;
+      const cs = th.colSpan||1, rs = th.rowSpan||1;
+      for(let i=0;i<rs;i++){ ocup[r+i] = ocup[r+i] || []; for(let j=0;j<cs;j++) ocup[r+i][c+j] = th; }
+      fins.push([th, c+cs-1, cs]); c += cs; n = Math.max(n, c);
+    });
+  });
+  return {n, fins};
+}
+function rsChave(tbl, n){
+  const tbls = [...document.querySelectorAll('table.tbl')].filter(t=>t.tHead);
+  const ths = tbl.tHead ? [...tbl.tHead.querySelectorAll('th')].slice(0,3).map(t=>t.textContent.trim().slice(0,20)).join('/') : '';
+  return rsView()+'|'+tbls.indexOf(tbl)+'|'+n+'|'+ths;
+}
+function rsMedir(tbl, n){
+  const ref = [...tbl.rows].find(tr=>tr.cells.length===n && [...tr.cells].every(c=>(c.colSpan||1)===1));
+  if(ref) return [...ref.cells].map(c=>c.getBoundingClientRect().width);
+  const w = tbl.getBoundingClientRect().width / Math.max(1,n);
+  return Array.from({length:n}, ()=>w);
+}
+function rsFixar(tbl, larg){
+  let cg = tbl.querySelector(':scope > colgroup.rs-cg');
+  if(!cg){ cg = document.createElement('colgroup'); cg.className = 'rs-cg'; tbl.insertBefore(cg, tbl.firstChild); }
+  while(cg.children.length < larg.length) cg.appendChild(document.createElement('col'));
+  while(cg.children.length > larg.length) cg.lastChild.remove();
+  larg.forEach((w,i)=>{ cg.children[i].style.width = Math.round(w)+'px'; });
+  tbl.style.width = Math.round(larg.reduce((a,b)=>a+b,0))+'px';
+  tbl.classList.add('tbl-rs');
+}
+function rsSoltar(tbl){
+  const cg = tbl.querySelector(':scope > colgroup.rs-cg'); if(cg) cg.remove();
+  tbl.style.width = ''; tbl.classList.remove('tbl-rs');
+}
+function rsMontarTabela(tbl){
+  if(!tbl.tHead) return;
+  const g = rsGrade(tbl); if(g.n < 2) return;
+  if(!tbl._rsChave || tbl._rsN!==g.n){ tbl._rsChave = rsChave(tbl, g.n); tbl._rsN = g.n; }
+  const salvo = (rsMem().col||{})[tbl._rsChave];
+  if(salvo && salvo.length===g.n && !tbl.querySelector(':scope > colgroup.rs-cg')) rsFixar(tbl, salvo);
+  g.fins.forEach(([th, col])=>{
+    if(th.querySelector(':scope > .rs-col')) return;
+    const h = document.createElement('div'); h.className = 'rs-col'; h.title = 'Arraste para mudar a largura · duplo clique volta ao original';
+    h.addEventListener('click', e=>e.stopPropagation());
+    h.addEventListener('dblclick', e=>{ e.stopPropagation(); e.preventDefault(); rsSoltar(tbl); const m = rsMem(); if(m.col){ delete m.col[tbl._rsChave]; rsGravar(); } });
+    h.addEventListener('pointerdown', e=>{
+      if(e.button!==0) return;
+      e.stopPropagation(); e.preventDefault();
+      const n = rsGrade(tbl).n;
+      const cg = tbl.querySelector(':scope > colgroup.rs-cg');
+      const larg = (cg && cg.children.length===n) ? [...cg.children].map(c=>parseFloat(c.style.width)||60) : rsMedir(tbl, n);
+      rsFixar(tbl, larg);
+      const x0 = e.clientX, w0 = larg[col];
+      h.classList.add('on'); document.body.classList.add('rs-arrastando');
+      try{ h.setPointerCapture(e.pointerId); }catch(_){}
+      const mover = ev=>{ larg[col] = Math.max(40, w0 + ev.clientX - x0); rsFixar(tbl, larg); };
+      const soltar = ()=>{
+        h.removeEventListener('pointermove', mover); h.removeEventListener('pointerup', soltar); h.removeEventListener('pointercancel', soltar);
+        h.classList.remove('on'); document.body.classList.remove('rs-arrastando');
+        const m = rsMem(); (m.col = m.col||{})[tbl._rsChave] = larg.map(Math.round); rsGravar();
+      };
+      h.addEventListener('pointermove', mover); h.addEventListener('pointerup', soltar); h.addEventListener('pointercancel', soltar);
+    });
+    th.appendChild(h);
+  });
+}
+function rsMontarWrap(w){
+  if(w.querySelector(':scope > .rs-alt') || !w.querySelector('table')) return;
+  if(w._rsMax==null){
+    if(getComputedStyle(w).maxHeight==='none') return;   // sem rolagem vertical: nada a puxar
+    w._rsMax = w.style.maxHeight;                       // altura original, para o duplo clique
+    w._rsChave = rsView()+'|'+[...document.querySelectorAll('.tbl-wrap')].indexOf(w);
+    const salvo = (rsMem().alt||{})[w._rsChave];
+    if(salvo){ w.style.height = salvo+'px'; w.style.maxHeight = 'none'; }
+  }
+  const h = document.createElement('div'); h.className = 'rs-alt'; h.title = 'Arraste para mudar a altura · duplo clique volta ao original';
+  h.addEventListener('dblclick', e=>{ e.preventDefault(); w.style.height = ''; w.style.maxHeight = w._rsMax; const m = rsMem(); if(m.alt){ delete m.alt[w._rsChave]; rsGravar(); } });
+  h.addEventListener('pointerdown', e=>{
+    if(e.button!==0) return;
+    e.preventDefault();
+    const y0 = e.clientY, h0 = w.getBoundingClientRect().height;
+    h.classList.add('on'); document.body.classList.add('rs-arrastando');
+    try{ h.setPointerCapture(e.pointerId); }catch(_){}
+    let alt = h0;
+    const mover = ev=>{ alt = Math.max(120, h0 + ev.clientY - y0); w.style.maxHeight = 'none'; w.style.height = Math.round(alt)+'px'; };
+    const soltar = ()=>{
+      h.removeEventListener('pointermove', mover); h.removeEventListener('pointerup', soltar); h.removeEventListener('pointercancel', soltar);
+      h.classList.remove('on'); document.body.classList.remove('rs-arrastando');
+      const m = rsMem(); (m.alt = m.alt||{})[w._rsChave] = Math.round(alt); rsGravar();
+    };
+    h.addEventListener('pointermove', mover); h.addEventListener('pointerup', soltar); h.addEventListener('pointercancel', soltar);
+  });
+  w.appendChild(h);
+}
+function rsVarrer(raiz){
+  if(!raiz || !raiz.querySelectorAll) return;
+  if(raiz.matches && raiz.matches('table.tbl')) rsMontarTabela(raiz);
+  raiz.querySelectorAll('table.tbl').forEach(rsMontarTabela);
+  if(raiz.matches && raiz.matches('.tbl-wrap')) rsMontarWrap(raiz);
+  raiz.querySelectorAll('.tbl-wrap').forEach(rsMontarWrap);
+}
+if(typeof MutationObserver!=='undefined'){
+  let rsFila = null;
+  new MutationObserver(ms=>{
+    for(const m of ms) for(const n of m.addedNodes) if(n.nodeType===1 && (n.tagName==='TABLE' || n.tagName==='THEAD' || n.tagName==='TR' || n.querySelector('table'))){
+      if(rsFila) return;
+      rsFila = requestAnimationFrame(()=>{ rsFila = null; rsVarrer(document.body); });
+      return;
+    }
+  }).observe(document.documentElement, {childList:true, subtree:true});
 }
 
 /* ---------- Bases mensais (Agibens: ancoradas nas despesas fixas reais;
