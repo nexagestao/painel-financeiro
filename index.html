@@ -2148,9 +2148,14 @@ function renderConciliacao(){
     const comPend = contas.find(c=>C.linhas.some(l=>l.conta_bancaria_id===c.id && l.status==='pendente' && l.data>=P0.ini && l.data<=P0.fim));
     f.contaF = (comPend||contas[0]||{}).id;
   }
-  const visaoSeg = '<div class="seg" style="margin-bottom:12px"><button class="'+(f.visao!=='dia'?'on':'')+'" onclick="state.conc.visao=\'mov\';render()">Movimentação da conta</button><button class="'+(f.visao==='dia'?'on':'')+'" onclick="state.conc.visao=\'dia\';render()">Conferência por dia</button></div>';
-  if(f.visao!=='dia') return renderMovimentacao(pageHead('Conciliação bancária', 'Movimentação da conta: categorize cada lançamento do extrato — a receita entra na DRE ao conciliar',
-    op ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '') + visaoSeg);
+  const visaoSeg = '';   // aba "Conferência por dia" removida a pedido da Gabi (17/12): a tela é só a Movimentação da conta
+  if(true) return renderMovimentacao(pageHead('Conciliação bancária', 'Movimentação da conta: categorize cada lançamento do extrato — a receita entra na DRE ao conciliar',
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">'+
+      '<button class="btn" onclick="movExportar()">'+icon('download',15)+' Excel</button>'+
+      (op ? '<button class="btn" onclick="bolImportar()">'+icon('upload',15)+' Boletos SGA + MGF</button>' : '')+
+      (op ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '')+
+      (op ? '<button class="btn primary" id="movBtnSel" onclick="movConciliarSel()" '+(Object.keys(MOV_SEL).length?'':'disabled')+'>'+icon('check',15)+' Conciliar selecionadas ('+Object.keys(MOV_SEL).length+')</button>' : '')+
+    '</div>'));
   let h = pageHead('Conciliação bancária', 'Extrato do banco conferido com o painel, dia a dia',
     op ? '<button class="btn" onclick="concImportar()">'+icon('upload',15)+' Importar extrato</button>' : '') + visaoSeg;
   // 1. faixa das contas
@@ -2426,7 +2431,7 @@ function concDesfazer(id){
    Desfazer apaga o que a conciliação criou. O relatório do SGA (data de crédito) substitui as receitas
    de associados do período (receber_importar_sga). */
 let MOV_ED = {}, MOV_SEL = {};
-const MOV_SIT = [['todas','Todas'],['nao','Não conciliado'],['conc','Conciliado'],['atrasado','Atrasado']];
+const MOV_SIT = [['todas','Todas'],['nao','Não conciliado'],['conc','Conciliado']];
 const MOV_FORN_BANCO = [[/hinova/i,'HINOVA PAYMENTS MEIOS DE PAGAMENTO S/A'],[/asaas/i,'ASAAS GESTAO FINANCEIRA S.A.'],[/ita[uú]/i,'ITAU UNIBANCO S.A.']];
 function movBancoForn(contaId){ const c = ((BANCOS_REAL[state.empresa]||{}).contas||[]).find(k=>k.id===contaId); const m = c && MOV_FORN_BANCO.find(x=>x[0].test(c.banco||'')); return m ? m[1] : (c?c.banco:''); }
 function movCat(code){ const p = PLANO.find(x=>x.c===code); return p ? p.n : (code||''); }
@@ -2589,7 +2594,7 @@ function movLinhas(){
 }
 function renderMovimentacao(head){
   const emp = state.empresa, C = CONC[emp], f = state.conc, op = cpPodeOperar(), P = movPeriodo();
-  if(!f.movSit) f.movSit = 'todas';
+  if(!f.movSit || !MOV_SIT.some(x=>x[0]===f.movSit)) f.movSit = 'todas';
   if(!PLACAS[emp] && !window._movPlacas){ window._movPlacas = true; cpCarregarPlacas(emp).then(render).finally(()=>{ window._movPlacas = false; }); }
   const contas = concContas();
   let h = head;
@@ -2600,11 +2605,7 @@ function renderMovimentacao(head){
     '<label class="cp-sub">até <input type="date" class="select" value="'+P.fim+'" onchange="state.conc.movFim=this.value;render()"></label>'+
     '<div class="seg">'+MOV_SIT.map(x=>'<button class="'+(f.movSit===x[0]?'on':'')+'" onclick="state.conc.movSit=\''+x[0]+'\';render()">'+x[1]+'</button>').join('')+'</div>'+
     '<input class="tit-busca" placeholder="Buscar nome, histórico ou valor…" value="'+esc(f.busca||'')+'" onchange="state.conc.busca=this.value;render()">'+
-    '<div style="margin-left:auto;display:flex;gap:8px">'+
-      '<button class="btn sm" onclick="movExportar()">'+icon('download',13)+' Excel</button>'+
-      (op ? '<button class="btn sm" onclick="bolImportar()">'+icon('upload',13)+' Boletos SGA + MGF</button>' : '')+
-      (op ? '<button class="btn sm primary" id="movBtnSel" onclick="movConciliarSel()" '+(Object.keys(MOV_SEL).length?'':'disabled')+'>'+icon('check',13)+' Conciliar selecionadas ('+Object.keys(MOV_SEL).length+')</button>' : '')+
-    '</div></div>';
+    '</div>';
   const L = movLinhas(), movs = L.filter(x=>x.tipo==='mov');
   const pend = movs.filter(x=>x.sit==='nao'), ent = movs.filter(x=>!x.atr && x.valor>0).reduce((s,x)=>s+x.valor,0), sai = movs.filter(x=>!x.atr && x.valor<0).reduce((s,x)=>s+x.valor,0);
   const recConc = (RECEBER[emp]||[]).filter(t=>t.status==='Recebido' && t.rec && concIso(t.rec)>=P.ini && concIso(t.rec)<=P.fim && /^1\./.test(t.conta||'')).reduce((s,t)=>s+t.vrec,0);
@@ -2652,7 +2653,7 @@ function movRowHtml(x, op, corV){
 function movContaCurta(id){ const c = ((BANCOS_REAL[state.empresa]||{}).contas||[]).find(k=>k.id===id); return c ? c.banco : '—'; }
 function P_BYID(){ const m = {}; (CONC[state.empresa]||{linhas:[]}).linhas.forEach(l=>m[l.id]=l); return m; }
 function movEdit(id, k, v){ MOV_ED[id] = MOV_ED[id]||{}; MOV_ED[id][k] = v; }
-function movSel(id, on){ if(on) MOV_SEL[id]=true; else delete MOV_SEL[id]; const b = $('movBtnSel'); if(b){ b.disabled = !Object.keys(MOV_SEL).length; b.innerHTML = icon('check',13)+' Conciliar selecionadas ('+Object.keys(MOV_SEL).length+')'; } }
+function movSel(id, on){ if(on) MOV_SEL[id]=true; else delete MOV_SEL[id]; const b = $('movBtnSel'); if(b){ b.disabled = !Object.keys(MOV_SEL).length; b.innerHTML = icon('check',15)+' Conciliar selecionadas ('+Object.keys(MOV_SEL).length+')'; } }
 function movSelTudo(){ movLinhas().filter(x=>x.tipo==='mov' && x.sit==='nao' && x.sug && x.sug.acao!=='transf').forEach(x=>MOV_SEL[x.l.id]=true); render(); }
 function movConciliarSel(){ movConciliar(Object.keys(MOV_SEL)); }
 /* transforma as linhas escolhidas em vínculos (conc_vincular_grupos) e categorizações (conc_classificar) */
