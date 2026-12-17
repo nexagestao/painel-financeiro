@@ -3470,7 +3470,7 @@ function renderFluxo(){
   const sp=spTotais();
   const sAtual=saldoAtual();
 
-  let h=pageHead('Fluxo de Caixa','', PERFIS[state.role].importar ? '<button class="btn sm" onclick="openLancarSaldo()">'+icon('wallet',14)+' Lançar saldo</button>' : '');
+  let h=pageHead('Fluxo de Caixa','');
   h+='<div class="kpi-grid">';
   const shF = BASES[state.empresa].saldoHoje;
   h+=kpi('Saldo Atual',money(sAtual,true),null,'consolidado bancário'+(shF?' em '+shF.data.toLocaleDateString('pt-BR'):''),sAtual<0?'neg':sAtual>0?'pos':'zero');
@@ -3665,12 +3665,23 @@ function spLinhas(){
   // o que já venceu dentro dele rola para hoje via spIniEfetiva() abaixo.
   const corteAberto = new Date(ANO, REAL_M, 1);
   const items=[];
-  PAGAR[state.empresa].filter(t=>t.status!=='Pago' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'pagar', nome:t.forn, valor:-t.vprev, venc:t.venc, vencido:t.status==='Vencido'}));
+  // Cancelado (ex.: lançamento da carga anterior substituído pelo gêmeo MGF já
+  // pago) não é compromisso. No Contas a Pagar novo (ctrl), o que já foi pago
+  // (inclusive parcial) sai da previsão: entra só o saldo que falta pagar.
+  PAGAR[state.empresa].forEach(t=>{
+    if(t.status==='Pago' || t.status==='Cancelado' || !t.venc || t.venc<corteAberto) return;
+    const falta = t.ctrl ? t.saldo : t.vprev;
+    if(!(falta>0.005)) return;
+    items.push({t, tipo:'pagar', nome:t.forn, valor:-falta, venc:t.venc, vencido:t.status==='Vencido'});
+  });
   const hojeIni = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate());
   RECEBER[state.empresa].filter(t=>t.status!=='Recebido' && t.venc>=corteAberto).forEach(t=>items.push({t, tipo:'receber', nome:t.cli, valor:t.vprev, venc:t.venc,
     vencido:t.status==='Vencido' || (state.spCenario!=='otimista' && t.venc<hojeIni)}));
   const byDay={};
   items.forEach(it=>{
+    // Cenário provável: previsão de entrada de dia que já passou e não foi
+    // baixada não aparece no dia de hoje — as entradas de hoje são só as de hoje.
+    if(state.spCenario!=='otimista' && it.tipo==='receber' && it.venc<hojeIni)return;
     if(state.spStatus==='Em aberto'&&it.vencido)return;
     if(state.spStatus==='Vencidos'&&!it.vencido)return;
     const eff=it.venc<ini?ini:it.venc;               // vencidos rolam para o primeiro dia
@@ -6526,6 +6537,7 @@ function renderBordero(){
   const bSel = f.num ? B.borderos.find(b=>String(b.numero)===String(f.num)) : null;
 
   let acoes = '';
+  if(PERFIS[state.role].importar) acoes += '<button class="btn sm" onclick="openLancarSaldo()">'+icon('wallet',14)+' Lançar saldo</button>';
   if(editar){
     acoes += '<button class="btn sm primary" onclick="bdNovo()">'+icon('plus',14)+' Novo borderô</button>';
     if(bSel) acoes += '<button class="btn sm" onclick="bdAbrirPicker(\''+bSel.id+'\')">'+icon('plus',14)+' Adicionar títulos</button>';
@@ -6588,7 +6600,7 @@ function renderBordero(){
     h += '<div class="bd-fin-row"><div class="bd-fin-conta">'+icon('wallet',16)+'<div><div style="font-weight:650">'+esc(cid?bdContaNome(emp,cid):'Sem conta pagadora')+'</div>'+
       '<div style="font-size:11.5px;color:var(--text2)">'+rs.length+' lançamento(s) no filtro</div></div></div>'+
       '<div class="bd-fin-val"><div class="lb">Saldo atual</div><div class="vl">'+(s?money(s.valor,true):'<span class="bd-ausente">'+icon('alert',12)+' não informado</span>')+'</div>'+
-        '<div class="sub">'+(s?'lançado em '+fdate(s.data):'lance em Fluxo de Caixa › Lançar saldo')+'</div></div>'+
+        '<div class="sub">'+(s?'lançado em '+fdate(s.data):'use o botão Lançar saldo acima')+'</div></div>'+
       '<div class="bd-fin-val"><div class="lb">Total comprometido</div><div class="vl">'+money(vComp,true)+'</div><div class="sub">'+comp.length+' lançamento(s) a sair do saldo</div></div>'+
       '<div class="bd-fin-val"><div class="lb">Saldo após o borderô</div><div class="vl '+(proj==null?'':proj<0?'neg':'pos')+'">'+(proj==null?'—':money(proj,true))+'</div>'+
         '<div class="sub"><span class="status-badge '+sit[1]+'">'+sit[0]+'</span></div></div></div>';
@@ -7529,7 +7541,7 @@ async function salvarSaldos(){
   const { error } = await sb.from('saldos_bancarios').upsert(rows,{onConflict:'empresa_id,conta_bancaria_id,data'});
   if(error){ console.error(error); toast('Falha ao salvar o saldo — tente novamente'); return; }
   await sb.from('logs').insert({empresa_id:empId, acao:'Saldo bancário lançado', detalhe:rows.length+' conta(s) em '+data, usuario_id:currentUser?currentUser.id:null});
-  closeDrawer(); toast('Saldo salvo — recalculando o Fluxo de Caixa');
+  closeDrawer(); toast('Saldo salvo — recalculando os saldos');
   await recarregarBaseReal(emp);
 }
 async function recarregarBaseReal(emp){
