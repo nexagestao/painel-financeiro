@@ -323,3 +323,10 @@ Todas as funções de escrita conferem a permissão no banco. A tela só esconde
 - **Ainda não feito**: etapa 3 da conciliação (tarifas lançadas direto do extrato, regras aprendidas), geração automática de títulos a partir de Dívidas, calendário de feriados (tabela criada, sem dados) e fluxo diário. Pendentes por decisão: Reserva, Jornada/Sinistro e aba Desconto.
 - **Parcial em outras telas**: a previsão diária de caixa já usa o saldo; listas do report diário e do dashboard ainda mostram o valor cheio do título parcialmente pago.
 - **Segurança (painel Supabase)**: ativar *Leaked password protection* em Authentication › Settings.
+
+## Telas reorganizadas (17/12/2026)
+
+- Lista: sem os cards de totais; avisos de dados pendentes e de nota fiscal viram etiquetas na barra (clicar filtra); botão "Tela cheia" (Esc volta).
+- Importar relatório MGF e Cooperativas, voluntários e placas ficam em Administração › Contas a Pagar.
+- Despesa: sem avatar, Etapa, Descrição, Responsável e botão Anexos (os valores antigos continuam gravados). CPF/CNPJ ao lado do fornecedor. "Data prevista de pagamento" (`titulos_pagar.data_prevista`, migração 33) no lugar da Competência, que foi para Diversos (em branco = mês do vencimento). Documento fiscal e comprovantes na lateral direita. Linha digitável só com forma de pagamento Boleto.
+- Categoria 2.2.07 Administração de Base: exige só a cooperativa.
