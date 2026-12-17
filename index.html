@@ -4508,16 +4508,9 @@ function renderTitulos(tipo){
   const lista = (fil==='aberto'?aberto:fil==='vencido'?vencidos:fil==='liq'?liq:base)
     .filter(t=>!busca || ((t.forn||t.cli||'')+' '+catNomeT(t)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
 
-  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn" onclick="cpMgfAbrir()" title="Carregar os pagamentos reais de meses anteriores a 01/12/2026 (relatório MGF da Hinova)">'+icon('upload',14)+' Importar relatório MGF</button>'+'<button class="btn" onclick="cpCadastros()">'+icon('users',14)+' Cooperativas, voluntários e placas</button><button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
-  if(pagar) h+=cpAlertasHtml(base);
-  if(pagar){
-    h+='<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">';
-    h+=kpi('A pagar', money(soma(aberto),true), null, aberto.length+' título(s) em aberto');
-    h+=kpi('Vencido', money(soma(vencidos),true), null, vencidos.length?vencidos.length+' título(s) em atraso':'nada em atraso', vencidos.length?'neg':'');
-    h+=kpi('Próximos 7 dias', money(soma(prox7),true), null, prox7.length+' vencimento(s) até '+fdate(fim7));
-    h+=kpi('Pago em '+MESES_LONG[hoje.getMonth()], money(somaLiq(liqMes),true), null, liqMes.length+' baixa(s)', '');
-    h+='</div>';
-  } else {
+  let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
+  // Contas a Pagar: sem cards de totais (pedido da Gabi, 16/12); os avisos viram etiquetas na barra da lista
+  if(!pagar){
     const esteMes = aberto.filter(t=>t.venc.getMonth()===hoje.getMonth() && t.venc.getFullYear()===hoje.getFullYear());
     h+='<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">';
     h+=kpi('Total a entrar', money(soma(aberto),true), null, aberto.length+' previsão(ões)'+(vencidos.length?' · '+vencidos.length+' com data já passada':''));
@@ -4543,15 +4536,18 @@ function renderTitulos(tipo){
 
   const modos=[['lista','Lista']].concat(pagar?[['analise','Análise']]:[]).concat([['calendario','Calendário'],['parte',pagar?'Por fornecedor':'Por cliente'],['cat','Por categoria']]);
   const filtros=[['aberto','Em aberto',aberto.length],['vencido','Vencidos',vencidos.length],['liq',pagar?'Pagos':'Recebidos',liq.length],['todos','Todos',base.length]];
+  if(pagar) h+='<div class="tit-area'+(state.titCheia?' tit-cheia':'')+'">';
   h+='<div class="tit-bar">';
   if(pagar) h+='<div class="seg">'+filtros.map(f=>'<button class="'+(fil===f[0]?'on':'')+'" onclick="state.titFiltro=\''+f[0]+'\';render()">'+f[1]+' <span class="tit-n">'+f[2]+'</span></button>').join('')+'</div>';
   h+='<input class="tit-busca" type="text" placeholder="Buscar '+(pagar?'fornecedor':'cliente')+' ou categoria…" value="'+esc(state.titBusca||'')+'" oninput="state.titBusca=this.value;clearTimeout(window._tb);window._tb=setTimeout(()=>{render();const i=document.querySelector(\'.tit-busca\');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)">';
+  if(pagar) h+=cpAlertasHtml(base);
   h+='<div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+
     '<div class="seg">'+modos.map(mo=>'<button class="'+(modo===mo[0]?'on':'')+'" onclick="state.'+(pagar?'pagarModo':'receberModo')+'=\''+mo[0]+'\';render()">'+mo[1]+'</button>').join('')+'</div>'+
     (pagar?cpFiltrosHtml():'')+
     '<input type="date" class="select" title="Vencimento de" value="'+esc(state.titDataIni)+'" onchange="setTitDataFiltro(\'titDataIni\',this.value)">'+
     '<input type="date" class="select" title="Vencimento até" value="'+esc(state.titDataFim)+'" onchange="setTitDataFiltro(\'titDataFim\',this.value)">'+
     ((!pagar && (state.titDataIni||state.titDataFim))?'<button class="btn sm ghost" onclick="limparTitDataFiltro()">'+icon('x',12)+' Limpar</button>':'')+
+    (pagar?'<button class="btn sm'+(state.titCheia?'':' primary')+'" title="'+(state.titCheia?'Voltar ao normal (Esc)':'Ver a lista na tela toda')+'" onclick="titTelaCheia()">'+icon(state.titCheia?'x':'expand',13)+(state.titCheia?' Sair da tela cheia':' Tela cheia')+'</button>':'')+
     '</div></div>';
   if(pagar) h+=cpFiltrosPainelHtml();
 
@@ -4574,7 +4570,7 @@ function renderTitulos(tipo){
     const th = (k, lbl, cls)=>{ const on = O && O.k===k; return '<th class="th-ord'+(cls?' '+cls:'')+(on?' on':'')+'" title="Ordenar" onclick="titOrdenar(\''+k+'\')">'+lbl+
       '<span class="th-seta">'+(on?(O.d>0?'▲':'▼'):'↕')+'</span></th>'; };
     h+='<div class="tit-ordinfo">'+(O?'Ordenado por <b>'+({data:fil==='liq'?'data do pagamento':'vencimento',forn:pagar?'fornecedor':'cliente',doc:'documento',cat:'categoria',centro:'centro',valor:'valor',st:'status'}[O.k])+'</b> ('+(O.d>0?(O.k==='data'?'mais antigo primeiro':'crescente'):(O.k==='data'?'mais recente primeiro':'decrescente'))+') · <a href="#" onclick="state.titOrd=null;render();return false">voltar ao padrão</a>':'Clique no título de uma coluna para ordenar.')+'</div>';
-    h+='<div class="card"><div class="tbl-wrap tit-wrap"><table class="tbl tit-tbl"><thead><tr>'+(sel?'<th class="cp-selcol"><input type="checkbox" title="Selecionar as visíveis" '+(todosVis?'checked ':'')+'onclick="cpSelVisiveis(this.checked)"></th>':'')+th('data', fil==='liq'?(pagar?'Pagamento':'Recebimento'):'Vencimento')+th('forn', pagar?'Fornecedor':'Cliente')+(temDoc?th('doc','Documento'):'')+th('cat','Categoria')+(temCentro?th('centro','Centro'):'')+th('valor','Valor','num')+(pagar?th('st','Status'):'')+'</tr></thead><tbody>';
+    h+='<div class="card"><div class="tbl-wrap tit-wrap"><table class="tbl tit-tbl"><thead><tr>'+(sel?'<th class="cp-selcol"><input type="checkbox" title="Selecionar as visíveis" '+(todosVis?'checked ':'')+'onclick="cpSelVisiveis(this.checked)"></th>':'')+th('data', fil==='liq'?(pagar?'Pagamento':'Recebimento'):'Vencimento','tit-wd')+th('forn', pagar?'Fornecedor':'Cliente')+(temDoc?th('doc','Documento','tit-wdoc'):'')+th('cat','Categoria','tit-wcat')+(temCentro?th('centro','Centro','tit-wcen'):'')+th('valor','Valor','num tit-wval')+(pagar?th('st','Status','tit-wst'):'')+'</tr></thead><tbody>';
     if(!ord.length) h+='<tr><td colspan="'+(7+(sel?1:0))+'"><div class="empty" style="padding:26px"><div class="t1">Nada por aqui</div><div class="t2">Nenhum título com esse filtro.</div></div></td></tr>';
     let grupoAnt = null;
     ord.slice(0,LIM).forEach(t=>{
@@ -4621,6 +4617,7 @@ function renderTitulos(tipo){
     });
     h+='</div>';
   }
+  if(pagar) h+='</div>';
   if(pagar && modo==='lista' && cpPodeOperar()) h+='<div id="cpLoteBar"></div>';
   $('content').innerHTML=h;
   if(pagar && modo==='lista' && cpPodeOperar()) cpLoteBarAtualizar();
@@ -4643,7 +4640,8 @@ function cpPodeOperar(){ return state.role==='Administrador' && state.empresa===
 function cpByUid(uid){ return (PAGAR[state.empresa]||[]).find(t=>t.uid===uid); }
 function cpAlerta(t){
   // pago (ou em aberto) sem documento fiscal: a despesa pode ser paga, mas fica sinalizada
-  return !!(t.ctrl && t.status!=='Cancelado' && (t.etapa==='Aguardando NF' || t.docSit==='Pendente'));
+  // Etapa saiu da tela (16/12): vale só a situação do documento fiscal
+  return !!(t.ctrl && t.status!=='Cancelado' && (t.docSit==='Pendente' || (!t.docSit && t.etapa==='Aguardando NF')));
 }
 /* Campos obrigatórios por categoria (mesma regra de pagar_campos_faltando no banco):
    2.1 Sinistro, 2.2 Assistência, 2.3 Rastreador → placa, cooperativa, voluntário e associado
@@ -4651,7 +4649,8 @@ function cpAlerta(t){
 function cpObrigatorios(conta){
   conta = String(conta||'');
   // coletivas (seguro RC/D&O, mensalidade de rastreamento, central de monitoramento): só cooperativa
-  if(['2.1.07','2.3.01','2.3.04'].includes(conta)) return ['cooperativa'];
+  // 2.2.07 Administração de Base (17/12): só cooperativa
+  if(['2.1.07','2.2.07','2.3.01','2.3.04'].includes(conta)) return ['cooperativa'];
   if(/^2\.(1|2|3)(\.|$)/.test(conta)) return ['placa','cooperativa','voluntario','associado'];
   if(/^3\.3\.6(\.|$)/.test(conta)) return ['cooperativa'];
   return [];
@@ -4689,7 +4688,7 @@ function cpMarcas(t){
   const pd = cpPend(t);
   if(pd.length) m+='<span class="cp-tag warn" title="Falta: '+esc(pd.map(k=>CP_CAMPO_NOME[k]).join(', '))+'">Dados</span>';
   if(t.x && Array.isArray(t.x.rateio) && t.x.rateio.length>1 && !rp) m+='<span class="cp-tag" title="'+esc(t.x.rateio.map(z=>z.cooperativa+' '+fmtPct(z.pct)).join(' · '))+'">Rateio '+t.x.rateio.length+'</span>';
-  if(cpAlerta(t)) m+='<span class="cp-tag warn" title="'+esc(t.etapa==='Aguardando NF'?'Aguardando nota fiscal':'Documento pendente')+'">NF</span>';
+  if(cpAlerta(t)) m+='<span class="cp-tag warn" title="Nota fiscal / documento ainda não recebido">sem NF</span>';
   return m;
 }
 /* Filtros do Contas a Pagar (despesas do sistema e lançamentos antigos). Texto: placa, NF e
@@ -4738,7 +4737,6 @@ function cpFiltrosPainelHtml(){
       (coops.length?sel('coop','Cooperativa',coops.map(c=>[c,c])):'')+
       txt('placa','Placa','ex.: ABC1D23')+txt('nf','Nota fiscal','número')+
       txt('resp','Responsável','nome','cpRespDL')+
-      sel('etapa','Etapa',CP_ETAPAS.map(e=>[e,e]))+
       sel('docsit','Documento fiscal',CP_DOCSIT.map(e=>[e,e]))+
       sel('cb','Conta de pagamento',[['-','Sem conta definida']].concat(((BANCOS_REAL[state.empresa]||{}).contas||[]).filter(c=>c.ativa).map(c=>[c.id, c.banco+' — '+c.nome])))+
       sel('origem','Origem',[['sistema','Lançadas no sistema (desde 01/12)'],['antigo','Lançamentos antigos (meses anteriores)']])+
@@ -4749,20 +4747,22 @@ function cpFiltrosPainelHtml(){
 function cpAlertasHtml(base){
   return cpPendHtml(base) + cpAlertaNfHtml(base);
 }
+// Avisos da lista: etiquetas na barra de filtros; clicar mostra só essas despesas (clicar de novo volta)
 function cpPendHtml(base){
   const pd = base.filter(t=>cpPend(t).length);
   if(!pd.length && !state.cpF.pend) return '';
-  return '<div class="cp-alert">'+icon('alert',14)+'<span><b>'+pd.length+'</b> despesa(s) de assistência, sinistro, rastreador ou viagem com dados pendentes (placa, cooperativa, voluntário ou associado).</span>'+
-    '<button class="btn sm ghost" onclick="cpSetF(\'pend\','+(state.cpF.pend?'\'\'':'\'1\'')+')">'+(state.cpF.pend?'Mostrar todas':'Ver só essas')+'</button></div>';
+  return '<button class="cp-chip'+(state.cpF.pend?' on':'')+'" title="Assistência, sinistro, rastreador ou viagem sem placa, cooperativa, voluntário ou associado" onclick="cpSetF(\'pend\','+(state.cpF.pend?'\'\'':'\'1\'')+')">'+icon('alert',12)+
+    ' '+pd.length+' com dados de veículo pendentes'+(state.cpF.pend?' '+icon('x',11):'')+'</button>';
 }
 function cpAlertaNfHtml(base){
   const al = base.filter(t=>cpAlerta(t));
   if(!al.length && !state.cpF.alerta) return '';
   const pagos = al.filter(t=>t._st==='Pago');
-  return '<div class="cp-alert">'+icon('alert',14)+'<span><b>'+al.length+'</b> despesa(s) sem nota fiscal / documento'+
-    (pagos.length?' — <b>'+pagos.length+'</b> já paga(s)':'')+'.</span>'+
-    '<button class="btn sm ghost" onclick="cpSetF(\'alerta\','+(state.cpF.alerta?'\'\'':'\'1\'')+')">'+(state.cpF.alerta?'Mostrar todas':'Ver só essas')+'</button></div>';
+  return '<button class="cp-chip'+(state.cpF.alerta?' on':'')+'" title="Documento fiscal pendente" onclick="cpSetF(\'alerta\','+(state.cpF.alerta?'\'\'':'\'1\'')+')">'+icon('alert',12)+
+    ' '+al.length+' sem nota fiscal'+(pagos.length?' · '+pagos.length+' já paga'+(pagos.length>1?'s':''):'')+(state.cpF.alerta?' '+icon('x',11):'')+'</button>';
 }
+function titTelaCheia(v){ state.titCheia = v===undefined ? !state.titCheia : !!v; document.body.classList.toggle('tit-cheia-on', !!state.titCheia); render(); }
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && state.titCheia && !document.querySelector('#overlay.on')) titTelaCheia(false); });
 async function cpCarregarFornecedores(emp){
   const { data, error } = await sb.from('fornecedores').select('id,nome,documento,pix_tipo,pix_chave,banco,agencia,conta,ativo,recebe_por,hinova_cadastrado,dispensa_dados_veiculo').eq('empresa_id', EMPRESA_IDS[emp]).order('nome');
   if(error){ console.error(error); FORNECEDORES[emp] = []; return; }
@@ -5227,7 +5227,8 @@ async function cpForm(uid){
   const hoje = isoDate(hojeReal());
   const cats = analiticas().filter(a=>!String(a.c).startsWith('1')).sort((a,b)=>String(a.c).localeCompare(String(b.c),undefined,{numeric:true}));
   const deps = (DEPTOS[emp]||[]).filter(d=>d.ativo!==false || d.id===x.departamento_id);
-  const comp = x.competencia_data ? x.competencia_data.slice(0,7) : (t ? isoDate(t.venc).slice(0,7) : hoje.slice(0,7));
+  // competência (mês da DRE): fica em Diversos; em branco, o banco usa o mês do vencimento
+  const comp = x.competencia_data ? x.competencia_data.slice(0,7) : (t ? isoDate(t.venc).slice(0,7) : '');
   const opt = (v, l, cur)=>'<option value="'+esc(v).replace(/"/g,'&quot;')+'"'+(v===cur?' selected':'')+'>'+esc(l)+'</option>';
   const f2 = (a,b)=>'<div class="cp-row">'+a+b+'</div>';
   // Tela no modelo Omie: cabeçalho fixo (fornecedor, categoria, vencimento, valor, conta), abas e ações à direita.
@@ -5236,7 +5237,6 @@ async function cpForm(uid){
   const trv = html=>travaPago ? html.replace('<input ','<input disabled title="Despesa paga: para corrigir, estorne o pagamento" ') : html;
   const st = t ? titStatus(t,true) : 'Novo';
   const parc = x.parcela_num ? String(x.parcela_num).padStart(3,'0')+'/'+String(x.parcela_total||cpParcelasDaSerie(x.serie_id||'-').length||x.parcela_num).padStart(3,'0') : '';
-  const ini = String((t?t.forn:'')||'').trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase() || icon('plus',22);
   let h = '<div class="drawer-head cpo-head"><div class="drawer-title">'+(t?'Conta a Pagar':'Nova conta a pagar')+'</div>'+
     (t?'<span class="status-badge '+stClass(st)+'">'+st+'</span><span class="cp-sub">'+esc(t.id)+'</span>':'')+
     '<div style="flex:1"></div><button class="btn sm ghost" onclick="closeDrawer()">Fechar '+icon('x',14)+'</button></div>';
@@ -5245,15 +5245,16 @@ async function cpForm(uid){
   if(t){ const pend = cpPend(t); if(pend.length) h+='<div class="cp-alert">'+icon('alert',14)+'<span>Dados obrigatórios pendentes para esta categoria: <b>'+pend.map(k=>CP_CAMPO_NOME[k]).join(', ')+'</b>.</span></div>'; }
   if(t && cpAlerta(t)) h+='<div class="cp-alert">'+icon('alert',14)+'<span>'+(t.etapa==='Aguardando NF'?'Aguardando nota fiscal.':'Documento fiscal pendente.')+'</span></div>';
   // ---- cabeçalho ----
-  h += '<div class="cpo-top"><div class="cpo-av">'+ini+'</div><div class="cpo-grid">';
+  h += '<div class="cpo-top"><div class="cpo-grid">';
   h += '<div class="field cp-forn-campo cpo-span2"><label>Favorecido / Fornecedor *</label><div class="cp-sug-wrap"><input type="text" id="cpForn" autocomplete="off" placeholder="Buscar por nome ou CNPJ…" value="'+esc(t?t.forn:'').replace(/"/g,'&quot;')+'" oninput="cpFornInfo();cpFornSug();cpObrigUI()" onfocus="cpFornSug()" onblur="setTimeout(cpFornSugFechar,200)" onkeydown="cpFornSugTecla(event)">'+
        '<div id="cpFornSug" class="cp-sug" style="display:none"></div></div><div id="cpFornInfo" class="cp-sub"></div></div>';
-  h += trv(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date'));
+  h += fld('cfDoc','CPF / CNPJ','');
   h += trv(fld('cpValor','Valor da conta (R$) *'+(parc?' <span class="cpo-parc">'+parc+'</span>':''), t?String(t.vprev.toFixed(2)).replace('.',','):''));
   const nCat = Array.isArray(x.rateio)&&x.rateio.length>1 ? ' <span class="cp-sub">(rateio em '+x.rateio.length+')</span>' : '';
   h += '<div class="field cpo-span2"><label>Categoria *'+nCat+'</label><select id="cpConta" data-cat onchange="cpObrigUI()">'+catOptsHtml(t?t.conta:'', a=>cats.includes(a), [['','Buscar categoria…']])+'</select>'+
        '<label class="cp-rc-on"><input type="checkbox" id="cpRcOn" onchange="cpRcToggle()"> Ratear entre categorias</label></div>';
-  h += fld('cpComp','Competência', comp, 'month');
+  h += trv(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date'));
+  h += fld('cpPrev','Data prevista de pagamento', x.data_prevista||'', 'date');
   h += '<div class="field"><label>Conta corrente</label><select id="cpContaPg"><option value="">—</option>'+
        ((BANCOS_REAL[emp]||{}).contas||[]).filter(c=>c.ativa || c.id===x.conta_bancaria_id).map(c=>opt(c.id, c.banco+' — '+c.nome, x.conta_bancaria_id||'')).join('')+'</select></div>';
   h += '</div></div>';
@@ -5266,13 +5267,12 @@ async function cpForm(uid){
        (a[0]==='pag'&&t&&t.pagamentos.length?' <span class="tit-n">'+t.pagamentos.filter(g=>!g.estornado).length+'</span>':'')+'</button>').join('')+'</div>';
   const pane = (id, html, on)=>'<div class="cpo-pane'+(on?' on':'')+'" id="cpoP_'+id+'">'+html+'</div>';
   // Detalhes
-  let d = '<div class="cpo-g4">'+fld('cpNF','Nota fiscal', x.nota_fiscal||'')+fld('cpEmis','Data de emissão', x.emissao||'', 'date')+
-    '<div class="field"><label>Documento fiscal</label><select id="cpDocSit">'+CP_DOCSIT.map(o=>opt(o,o,x.doc_situacao||'Pendente')).join('')+'</select></div>'+
-    '<div class="field"><label>Etapa</label><select id="cpEtapa"><option value="">—</option>'+CP_ETAPAS.map(o=>opt(o,o,x.etapa||'')).join('')+'</select></div></div>';
-  d += fld('cpDesc','Descrição', t?x.descricao:'');
-  d += '<div class="cp-row"><div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(o=>opt(o.id,o.nome,x.departamento_id||'')).join('')+'</select>'+
-       '<button class="btn sm ghost" type="button" onclick="cpNovoDepto()">'+icon('plus',12)+' Novo</button></div></div>'+fld('cpResp','Responsável', x.responsavel||'')+'</div>';
-  d += fld('cpAnexo','Link do documento / anexo (Google Drive)', x.anexo_url||'', 'url');
+  // Etapa, Descrição e Responsável saíram da tela (16/12); os valores que já existem continuam gravados
+  const hid = (id,v)=>'<input type="hidden" id="'+id+'" value="'+esc(v||'').replace(/"/g,'&quot;')+'">';
+  let d = hid('cpEtapa', x.etapa) + hid('cpDesc', t?x.descricao:'') + hid('cpResp', x.responsavel);
+  d += '<div class="cpo-g3">'+fld('cpNF','Nota fiscal', x.nota_fiscal||'')+fld('cpEmis','Data de emissão', x.emissao||'', 'date')+
+    '<div class="field"><label>Departamento (setor de origem)</label><div class="cp-inline"><select id="cpDep"><option value="">—</option>'+deps.map(o=>opt(o.id,o.nome,x.departamento_id||'')).join('')+'</select>'+
+       '<button class="btn sm ghost" type="button" onclick="cpNovoDepto()">'+icon('plus',12)+' Novo</button></div></div></div>';
   d += '<div class="field"><label>Observações</label><textarea id="cpObs" rows="3">'+esc(x.observacao||'')+'</textarea></div>';
   if(t) d += '<div class="cpo-g2 cpo-meta"><div><div class="cp-sub">Última alteração</div><div id="cpoAlt">'+(x.updated_at?new Date(x.updated_at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'—')+'</div></div>'+
        '<div><div class="cp-sub">Inclusão</div><div id="cpoInc">'+(x.created_at?new Date(x.created_at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'—')+'</div></div></div>';
@@ -5302,29 +5302,35 @@ async function cpForm(uid){
   if(!t) g = '<div class="cp-vazio">Salve a conta para registrar pagamentos.</div>';
   else {
     const vivos = t.pagamentos.filter(z=>!z.estornado), sm = k=>vivos.reduce((a,z)=>a+(Number(z[k])||0),0);
-    g += '<div class="cpo-pg"><div>';
+    const jm = sm('juros')+sm('multa');
+    // faixa de totais (mesmo desenho dos campos) e uma linha por pagamento
+    g += '<div class="cpo-pgsum">'+
+      '<div><span>Valor da conta</span><b>'+cpMoney(t.vprev)+'</b></div>'+
+      '<div><span>Já pago</span><b>'+cpMoney(t.principal)+'</b></div>'+
+      '<div><span>Descontos</span><b'+(sm('desconto')?'':' class="z"')+'>'+cpMoney(sm('desconto'))+'</b></div>'+
+      '<div><span>Juros e multa</span><b'+(jm?'':' class="z"')+'>'+cpMoney(jm)+'</b></div>'+
+      '<div class="ap"><span>Falta pagar</span><b>'+cpMoney(t.saldo)+'</b></div></div>';
     if(!t.pagamentos.length) g += '<div class="cp-vazio">Nenhum pagamento registrado.</div>';
-    else g += '<table class="tbl cp-pg"><thead><tr><th>Data do pagamento</th><th class="num">Valor pago</th><th class="num">Desconto</th><th class="num">Juros</th><th class="num">Multa</th><th>Banco</th><th></th></tr></thead><tbody>'+
-      t.pagamentos.map(z=>{ const c = ((BANCOS_REAL[emp]||{}).contas||[]).find(k=>k.id===z.conta_bancaria_id);
-        return '<tr'+(z.estornado?' class="cp-estornado"':'')+'><td>'+fdate(parseYMD(z.data_pagamento))+(z.forma_pagamento?'<div class="cp-sub">'+esc(z.forma_pagamento)+'</div>':'')+
-          (!z.estornado&&(z.extrato_id||z.conciliado_manual)?'<div class="cp-sub"><span class="status-badge st-pago">'+(z.extrato_id?'Conciliado pelo extrato':'Conciliado')+'</span></div>':'')+
-          (z.estornado?'<div class="cp-sub neg">Estornado: '+esc(z.estorno_motivo||'')+'</div>':'')+'</td>'+
-          '<td class="num">'+cpMoney(z.valor_total)+'</td><td class="num">'+cpMoney(z.desconto)+'</td><td class="num">'+cpMoney(z.juros)+'</td><td class="num">'+cpMoney(z.multa)+'</td>'+
-          '<td>'+esc(c?c.banco:'—')+(z.comprovante_url?'<div class="cp-sub"><a href="'+esc(z.comprovante_url).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener">comprovante</a></div>':'')+'</td>'+
-          '<td>'+(op&&!z.estornado?'<button type="button" class="btn sm ghost" onclick="cpEstornar(\''+z.id+'\',\''+t.uid+'\')">Cancelar pagamento</button>':'')+'</td></tr>'; }).join('')+'</tbody></table>';
-    g += '</div><div class="cpo-tot">'+
-      '<div><span>Total já pago da conta</span><b>'+cpMoney(t.principal)+'</b></div>'+
-      '<div><span>Total de descontos</span><b>'+cpMoney(sm('desconto'))+'</b></div>'+
-      '<div><span>Total de juros e multas</span><b>'+cpMoney(sm('juros')+sm('multa'))+'</b></div>'+
-      '<div class="cpo-apagar"><span>$ A pagar da conta</span><b>'+cpMoney(t.saldo)+'</b></div>'+
-      (op&&t.saldo>0?'<button type="button" class="btn primary" onclick="cpBaixa(\''+t.uid+'\')">'+icon('check',14)+' Registrar pagamento</button>':'')+'</div></div>';
+    t.pagamentos.forEach(z=>{
+      const c = ((BANCOS_REAL[emp]||{}).contas||[]).find(k=>k.id===z.conta_bancaria_id);
+      const ext = [Number(z.desconto)?'desconto '+cpMoney(z.desconto):'', Number(z.juros)?'juros '+cpMoney(z.juros):'', Number(z.multa)?'multa '+cpMoney(z.multa):''].filter(Boolean);
+      g += '<div class="cpo-pgl'+(z.estornado?' cp-estornado':'')+'"><div class="cpo-pgf">'+esc((z.forma_pagamento||'—').slice(0,6))+'</div>'+
+        '<div class="cpo-pgi"><b>'+cpMoney(z.valor_total)+' em '+fdate(parseYMD(z.data_pagamento))+'</b>'+
+        '<span>'+esc(c?c.banco:'Sem conta')+(ext.length?' · '+ext.join(' · '):'')+'</span>'+
+        (z.estornado?'<span class="neg">Estornado: '+esc(z.estorno_motivo||'')+'</span>':'')+'</div>'+
+        (!z.estornado&&(z.extrato_id||z.conciliado_manual)?'<span class="status-badge st-pago">'+(z.extrato_id?'Conciliado pelo extrato':'Conciliado')+'</span>':'')+
+        '<div style="flex:1"></div>'+
+        (z.comprovante_url?'<a href="'+esc(z.comprovante_url).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener">Ver comprovante</a>':(z.estornado?'':'<span class="cp-sub">sem comprovante</span>'))+
+        (op&&!z.estornado?'<button type="button" class="btn sm ghost cpo-pgx" onclick="cpEstornar(\''+z.id+'\',\''+t.uid+'\')">Cancelar pagamento</button>':'')+'</div>';
+    });
+    if(op&&t.saldo>0) g += '<div style="margin-top:12px"><button type="button" class="btn primary" onclick="cpBaixa(\''+t.uid+'\')">'+icon('check',14)+' Registrar pagamento</button></div>';
   }
   h += pane('pag', g);
   // Integração bancária
-  let bn = '<div class="cp-row"><div class="field"><label>Forma de pagamento prevista</label><select id="cpForma"><option value="">—</option>'+CP_FORMAS.map(o=>opt(o,o,t?t.banco:'')).join('')+'</select></div><div></div></div>';
-  bn += fld('cpLinha','Linha digitável / código de barras (boleto)', x.linha_digitavel||'');
-  bn += '<details class="cp-forn" id="cpFornBox" open><summary>Dados do fornecedor (CPF/CNPJ, como recebe, PIX, banco)</summary>'+
-       '<div class="cp-row">'+fld('cfDoc','CPF / CNPJ','')+'<div class="field"><label>Recebe por</label><select id="cfRecebe" onchange="cpFornRecebeUI()">'+['','PIX','Transferência','Boleto'].map(o=>opt(o,o||'—','')).join('')+'</select></div></div>'+
+  let bn = '<div class="cp-row"><div class="field"><label>Forma de pagamento prevista</label><select id="cpForma" onchange="cpFormaUI()"><option value="">—</option>'+CP_FORMAS.map(o=>opt(o,o,t?t.banco:'')).join('')+'</select></div><div></div></div>';
+  bn += '<div id="cpLinhaBox">'+fld('cpLinha','Linha digitável / código de barras (boleto)', x.linha_digitavel||'')+'</div>';
+  bn += '<details class="cp-forn" id="cpFornBox" open><summary>Dados do fornecedor (como recebe, PIX, banco)</summary>'+
+       '<div class="cp-row"><div class="field"><label>Recebe por</label><select id="cfRecebe" onchange="cpFornRecebeUI()">'+['','PIX','Transferência','Boleto'].map(o=>opt(o,o||'—','')).join('')+'</select></div><div></div></div>'+
        '<div id="cfBoletoNota" class="cp-sub" style="display:none;margin:-4px 0 10px">Boleto: os dados bancários não são obrigatórios. Informe a linha digitável na despesa.</div>'+
        '<div id="cfPixBox"><div class="cp-row"><div class="field"><label>Tipo de chave PIX</label><select id="cfPixT">'+['','CPF/CNPJ','E-mail','Telefone','Aleatória'].map(o=>opt(o,o||'—','')).join('')+'</select></div>'+fld('cfPix','Chave PIX','')+'</div></div>'+
        '<div id="cfBancoBox"><div class="cp-row">'+fld('cfBanco','Banco','')+fld('cfAg','Agência','')+'</div>'+fld('cfConta','Conta','')+'</div>'+
@@ -5341,8 +5347,11 @@ async function cpForm(uid){
       '<div class="field"><label>Número da parcela</label><input type="text" disabled value="'+(parc||'—')+'"></div>'+
       '<div class="field"><label>Origem</label><input type="text" disabled value="'+esc(ORIG[t.origem]||(x.serie_id?ORIG.serie:t.origem||'Manual')).replace(/"/g,'&quot;')+'"></div>'+
       '<div class="field"><label>Código</label><input type="text" disabled value="'+esc(t.id)+'"></div></div>';
+    dv += '<div class="cpo-g4">'+fld('cpComp','Competência (mês da DRE)', comp, 'month')+'</div>';
     dv += '<div class="cp-sec">Histórico de alterações</div><div id="cpHist" class="cp-vazio"><button type="button" class="btn sm ghost" onclick="cpHistorico(\''+t.uid+'\')">Ver alterações</button></div>';
-  } else dv = '<div class="cp-vazio">Número da parcela, origem e histórico aparecem depois de salvar.</div>';
+  } else dv = '<div class="cpo-g4">'+fld('cpComp','Competência (mês da DRE)', comp, 'month')+'</div>'+
+    '<div class="cp-sub" style="margin:-4px 0 12px">Em branco, vale o mês do vencimento.</div>'+
+    '<div class="cp-vazio">Número da parcela, origem e histórico aparecem depois de salvar.</div>';
   h += pane('div', dv);
   h += '</div>';
   // ---- ações à direita ----
@@ -5356,12 +5365,12 @@ async function cpForm(uid){
       h += ac('copy','Duplicar',"cpDuplicar('"+t.uid+"')");
       if(cpReciboBotao(t)) h += ac('file','Gerar recibo',"cpGerarRecibo('"+t.uid+"')");
       if(!x.serie_id) h += ac('repeat','Criar repetição',"cpSerieForm('"+t.uid+"')");
-      h += ac('paperclip','Anexos',"cpoAba('det');$('cpAnexo').focus()");
       h += ac('history','Histórico',"cpoAba('div');cpHistorico('"+t.uid+"')");
       h += '<div class="cpo-sep"></div>';
       if(!t.pagamentos.some(z=>!z.estornado)) h += ac('ban','Cancelar conta a pagar',"cpCancelar('"+t.uid+"')",'neg');
     }
   }
+  h += cpDocsRailHtml(t, x, opt);
   h += '</div></div>';
   openDrawer(h); $('drawer').classList.add('cp-modal','cpo');
   if(t) cpoQuem(t);
@@ -5376,6 +5385,45 @@ async function cpForm(uid){
   cpRatRender(); cpObrigUI();
   if($('cpValor')) $('cpValor').addEventListener('change', ()=>{ cpRatRender(); cpRcRender(); });
   cpPlacaBusca(false);
+  cpFormaUI(); cpDocLinkUI();
+}
+/* Lateral da despesa: documento fiscal (situação + link do Drive) e comprovantes dos pagamentos */
+function cpDocsRailHtml(t, x, opt){
+  let h = '<div class="cpo-docs"><div class="cpo-docs-t">Documentos</div>';
+  h += '<div class="cpo-doc"><div class="cpo-doc-h"><b>Nota fiscal / documento</b></div>'+
+    '<select id="cpDocSit" onchange="cpDocLinkUI()">'+CP_DOCSIT.map(o=>opt(o,o,x.doc_situacao||'Pendente')).join('')+'</select>'+
+    '<div id="cpAnexoVer" class="cpo-doc-link"></div>'+
+    '<div id="cpAnexoBox"><input type="url" id="cpAnexo" placeholder="Colar link do Drive" value="'+esc(x.anexo_url||'').replace(/"/g,'&quot;')+'" onchange="cpDocLinkUI()"></div></div>';
+  if(t && t.pagamentos.length){
+    const vivos = t.pagamentos.filter(z=>!z.estornado);
+    h += '<div class="cpo-doc"><div class="cpo-doc-h"><b>Comprovante'+(vivos.length>1?'s':'')+'</b></div>'+
+      (vivos.length ? vivos.map(z=>z.comprovante_url
+        ? '<a href="'+esc(z.comprovante_url).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener">'+esc(z.forma_pagamento||'Pagamento')+' de '+fdate(parseYMD(z.data_pagamento))+' · '+cpMoney(z.valor_total)+'</a>'
+        : '<div class="cpo-doc-falta">'+fdate(parseYMD(z.data_pagamento))+' · '+cpMoney(z.valor_total)+': sem comprovante</div>').join('')
+      : '<div class="cp-sub">Pagamento estornado.</div>')+'</div>';
+  }
+  return h+'</div>';
+}
+function cpDocLinkUI(){
+  const inp = $('cpAnexo'), ver = $('cpAnexoVer'), box = $('cpAnexoBox'); if(!inp || !ver) return;
+  const u = inp.value.trim(), editando = inp.dataset.editando==='1';
+  if(u && !editando){
+    const host = (u.match(/^https?:\/\/([^\/]+)/)||[])[1]||'';
+    const curto = /(drive|docs)\.google\.com$/.test(host) ? 'Documento no Google Drive' : (host ? 'Link em '+host.replace(/^www\./,'') : u.slice(0,30));
+    ver.innerHTML = '<a href="'+esc(u).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener" title="'+esc(u).replace(/"/g,'&quot;')+'">'+icon('file',13)+' '+esc(curto)+'</a>'+
+      '<div class="cpo-doc-ac"><a href="'+esc(u).replace(/"/g,'&quot;')+'" target="_blank" rel="noopener">Abrir</a><a href="#" onclick="event.preventDefault();$(\'cpAnexo\').dataset.editando=\'1\';cpDocLinkUI();$(\'cpAnexo\').focus()">Trocar link</a>'+
+      '<a href="#" onclick="event.preventDefault();$(\'cpAnexo\').value=\'\';cpDocLinkUI()">Remover</a></div>';
+    box.style.display = 'none';
+  } else {
+    ver.innerHTML = ($('cpDocSit')&&$('cpDocSit').value==='Pendente') ? '<div class="cpo-doc-falta">Documento ainda não recebido.</div>' : '';
+    box.style.display = '';
+    inp.onblur = ()=>{ inp.dataset.editando=''; setTimeout(cpDocLinkUI, 150); };
+  }
+}
+// linha digitável só aparece quando a forma prevista é Boleto (o valor já salvo não se perde)
+function cpFormaUI(){
+  const f = $('cpForma'), b = $('cpLinhaBox'); if(!f || !b) return;
+  b.style.display = (f.value==='Boleto' || (!f.value && $('cpLinha') && $('cpLinha').value.trim())) ? '' : 'none';
 }
 let CP_DETALHE_LEITURA = false;
 function cpoAba(id){
@@ -5561,7 +5609,7 @@ function cpCamposCoopHtml(t, x){
   h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:-4px 0 8px;cursor:pointer"><input type="checkbox" id="cpZeroKm" onchange="cpZeroKm()"'+(cpNormPlaca(x.placa)==='0KM'?' checked':'')+'> Veículo 0km (ainda sem placa): cooperativa e voluntário vêm pelo associado</label>';
   h += '<div id="cpPlacaInfo" style="margin:-4px 0 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"></div></div>';
   h += '<datalist id="cpAssocDL"></datalist><datalist id="cpVolDL">'+vols.map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
-  if(!(COOPS[state.empresa]||[]).length) h += '<div class="cp-sub" style="margin:-4px 0 10px">Nenhuma cooperativa cadastrada ainda: o campo fica livre. Cadastre em "Cooperativas, voluntários e placas" para padronizar.</div>';
+  if(!(COOPS[state.empresa]||[]).length) h += '<div class="cp-sub" style="margin:-4px 0 10px">Nenhuma cooperativa cadastrada ainda: o campo fica livre. Cadastre em Administração › "Cooperativas, voluntários e placas" para padronizar.</div>';
   h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0 8px;cursor:pointer"><input type="checkbox" id="cpRatOn" onchange="cpRatToggle()"> Ratear o valor (entre cooperativas ou por placa — NF com várias placas)</label>';
   h += '<div id="cpRatBox" style="display:none"></div>';
   return h;
@@ -6290,7 +6338,7 @@ async function cpSalvar(uid, confirmarDup, escopoEscolhido){
     departamento_id:g('cpDep'), competencia_data:g('cpComp')?g('cpComp')+'-01':'', emissao:g('cpEmis'), vencimento:g('cpVenc'),
     valor_previsto:Math.round(valor*100)/100, nota_fiscal:g('cpNF'), doc_situacao:g('cpDocSit'), etapa:g('cpEtapa'),
     forma_pagamento:g('cpForma'), conta_bancaria_id:g('cpContaPg'), linha_digitavel:g('cpLinha'), placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), responsavel:g('cpResp'),
-    rateio:rat, rateio_categorias:rcat, anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
+    rateio:rat, rateio_categorias:rcat, data_prevista:g('cpPrev'), anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
   if(uid && !escopoEscolhido){
     const t0 = cpByUid(uid), prox = cpProximasDaSerie(t0);
     if(prox.length || cpEditaveisDaSerie(t0).length){
@@ -7248,6 +7296,12 @@ function renderAdmin(){
       h+='<button class="admin-card" onclick="goAdmin(\''+c.id+'\')"><div class="ic">'+icon(c.ic,18)+'</div><div><div class="t">'+c.t+'</div><div class="d">'+c.d+'</div></div></button>';
     });
     h+='</div>';
+    // Contas a Pagar: importação do relatório MGF e cadastro de cooperativas saíram da tela de contas (16/12)
+    if(cat==='Estrutura financeira' && typeof cpPodeOperar==='function' && cpPodeOperar()){
+      h+='<div class="admin-cat">Contas a Pagar</div><div class="admin-grid">'+
+        '<button class="admin-card" onclick="cpMgfAbrir()"><div class="ic">'+icon('upload',18)+'</div><div><div class="t">Importar relatório MGF</div><div class="d">Despesas pagas e receitas recebidas de meses anteriores a 01/12/2026 (relatório da Hinova).</div></div></button>'+
+        '<button class="admin-card" onclick="cpCadastros()"><div class="ic">'+icon('users',18)+'</div><div><div class="t">Cooperativas, voluntários e placas</div><div class="d">Cadastro usado nas despesas de sinistro, assistência, rastreador e viagens.</div></div></button></div>';
+    }
   });
   $('content').innerHTML=h;
 }
@@ -8270,7 +8324,12 @@ body.dark .rp-ia{background:#0F2026;border-color:#1D3B42}
 .tit-n{font-size:11px;color:var(--text2);margin-left:3px}
 .seg button.on .tit-n{color:inherit;opacity:.7}
 .tit-busca{padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);min-width:260px;font-size:13px}
-.tit-wrap{max-height:calc(100vh - 330px);overflow:auto}
+.tit-wrap{max-height:calc(100vh - 230px);overflow:auto}
+.tit-tbl th.tit-wd{width:110px}.tit-tbl th.tit-wdoc{width:110px}.tit-tbl th.tit-wcat{width:24%}.tit-tbl th.tit-wcen{width:15%}.tit-tbl th.tit-wval{width:130px}.tit-tbl th.tit-wst{width:96px}
+.tit-cheia{position:fixed;inset:0;z-index:35;background:var(--bg);padding:16px 22px;overflow:auto}
+.tit-cheia .tit-wrap{max-height:calc(100vh - 130px)}
+.cp-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid rgba(217,119,6,.35);background:var(--warn-soft);color:var(--warn);border-radius:999px;padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}
+.cp-chip.on{background:var(--warn);color:#fff;border-color:var(--warn)}
 .tit-tbl td{padding:8px 14px}
 .tit-tbl td.tit-d{color:var(--text2);white-space:nowrap;width:110px}
 .tit-tbl td.tit-f{font-weight:500}
@@ -8859,7 +8918,7 @@ tr.cp-sel td{background:var(--accent-soft)}
 .cpo-head{gap:10px;align-items:center}.cpo-head .drawer-title{color:var(--accent);font-size:20px}
 .cpo-wrap{flex:1;min-height:0;display:flex}
 .cpo-main{flex:1;min-width:0;overflow:auto}
-.cpo-rail{width:210px;flex-shrink:0;border-left:1px solid var(--border);background:var(--bg);padding:16px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.cpo-rail{width:260px;flex-shrink:0;border-left:1px solid var(--border);background:var(--bg);padding:16px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto}
 .cpo-ac{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:0;background:none;border-radius:10px;color:var(--accent);font:inherit;font-size:14px;cursor:pointer;text-align:left}
 .cpo-ac:hover{background:var(--accent-soft)}.cpo-ac.pri{font-weight:650}.cpo-ac.neg{color:var(--neg)}.cpo-ac.neg:hover{background:var(--neg-soft)}
 .cpo-sep{height:1px;background:var(--border);margin:8px 4px}
@@ -8874,6 +8933,22 @@ tr.cp-sel td{background:var(--accent-soft)}
 .cpo-tabs button.on{color:var(--text);background:var(--surface);border-color:var(--border);box-shadow:inset 0 2px 0 var(--accent);font-weight:600}
 .cpo-pane{display:none}.cpo-pane.on{display:block}
 .cpo-g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 12px}
+.cpo-g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px}
+.cpo-docs{margin-top:10px;padding-top:12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
+.cpo-docs-t{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text2);padding:0 4px}
+.cpo-doc{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 11px;display:flex;flex-direction:column;gap:7px;font-size:12.5px}
+.cpo-doc-h{font-size:13px}.cpo-doc select,.cpo-doc input{width:100%;box-sizing:border-box;font-size:12.5px;padding:6px 8px}
+.cpo-doc a{color:var(--accent);word-break:break-all}.cpo-doc-link a:first-child{display:flex;gap:5px;align-items:center}
+.cpo-doc-ac{display:flex;gap:12px;margin-top:5px;font-size:12px}.cpo-doc-falta{color:var(--warn);font-size:12px}
+.cpo-pgsum{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:14px}
+.cpo-pgsum div{padding:10px 14px;border-right:1px solid var(--border)}.cpo-pgsum div:last-child{border-right:0}
+.cpo-pgsum span{display:block;font-size:11.5px;color:var(--text2)}.cpo-pgsum b{display:block;font-size:16px;font-weight:600;margin-top:3px}.cpo-pgsum b.z{color:var(--text2);font-weight:500}
+.cpo-pgsum .ap{background:var(--accent-soft)}.cpo-pgsum .ap b{color:var(--accent)}
+.cpo-pgl{display:flex;align-items:center;gap:14px;border:1px solid var(--border);border-radius:10px;padding:11px 14px;margin-bottom:8px;font-size:13px}
+.cpo-pgl a{color:var(--accent)}
+.cpo-pgf{width:42px;height:38px;border-radius:9px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;flex-shrink:0;text-align:center;line-height:1.1}
+.cpo-pgi{display:flex;flex-direction:column;gap:2px}.cpo-pgi span{font-size:12px;color:var(--text2)}.cpo-pgi span.neg{color:var(--neg)}
+.cpo-pgl.cp-estornado{opacity:.6}.cpo-pgl.cp-estornado b{text-decoration:line-through}
 .cpo-g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .cpo-meta{margin-top:6px;padding-top:12px;border-top:1px dashed var(--border);font-size:13px}.cpo-meta div div:last-child{color:var(--accent);margin-top:2px}
 .cpo-pg{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:18px;align-items:start}
@@ -8881,7 +8956,7 @@ tr.cp-sel td{background:var(--accent-soft)}
 .cpo-tot>div{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--text2)}
 .cpo-tot>div b{font-family:var(--font-mono);font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:7px 10px;text-align:right;font-weight:600}
 .cpo-tot .cpo-apagar b{color:var(--accent);font-size:16px}
-@media (max-width:900px){.cpo-wrap{flex-direction:column}.cpo-rail{width:auto;border-left:0;border-top:1px solid var(--border);flex-direction:row;flex-wrap:wrap}.cpo-rail .cpo-ac{width:auto}.cpo-grid,.cpo-g4,.cpo-pg{grid-template-columns:1fr}.cpo-top{flex-direction:column}.cpo-av{display:none}}
+@media (max-width:900px){.cpo-wrap{flex-direction:column}.cpo-rail{width:auto;border-left:0;border-top:1px solid var(--border);flex-direction:row;flex-wrap:wrap}.cpo-rail .cpo-ac{width:auto}.cpo-grid,.cpo-g4,.cpo-g3,.cpo-pg{grid-template-columns:1fr}.cpo-pgsum{grid-template-columns:repeat(2,minmax(0,1fr))}.cpo-docs{width:100%}.cpo-pgl{flex-wrap:wrap}.cpo-top{flex-direction:column}.cpo-av{display:none}}
 .cp-grp>summary{cursor:pointer;list-style:none;padding:11px 0;font-size:12px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--text2);display:flex;align-items:center;gap:8px}
 .cp-grp>summary::-webkit-details-marker{display:none}
 .cp-grp>summary::before{content:'▸';transition:transform .15s}
@@ -11928,7 +12003,7 @@ async function hydrateEmpresaReal(emp){
 const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio,descricao,nota_fiscal,documento,placa,departamento_id,voluntario,associado,responsavel,anexo_url,observacao,origem,juros,multa,desconto,conc_grupo,conta_bancaria_id,cancelamento_motivo';
 // Colunas do novo Contas a Pagar (títulos com controle_pagamentos = true) — lidas
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
-const COLS_PAGAR_CTRL = 'id,origem,created_by,updated_at,updated_by,documento,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at,rateio_categorias';
+const COLS_PAGAR_CTRL = 'id,origem,created_by,updated_at,updated_by,documento,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at,rateio_categorias,data_prevista';
 const CP_PGTOS = {}, DEPTOS = {};
 const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem,voluntario,conc_grupo,placa,associado';
 async function carregarEmpresaReal(emp){
@@ -11942,9 +12017,10 @@ async function carregarEmpresaReal(emp){
     fetchAllRows(o=>sb.from('titulos_receber').select(COLS_RECEBER, o).eq('empresa_id', EMP_ID).order('id')),
     sb.from('contas_bancarias').select('*').eq('empresa_id', EMP_ID).eq('ativa', true),
     sb.from('saldos_bancarios').select('*').eq('empresa_id', EMP_ID).order('data',{ascending:false}),
-    // rateio_categorias vem da migração 31; enquanto ela não estiver no banco, lê sem a coluna
+    // rateio_categorias (migração 31) e data_prevista (migração 33): enquanto não estiverem no banco, lê sem elas
     fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL, o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id'))
-      .catch(()=>fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL.replace(',rateio_categorias',''), o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')))
+      .catch(()=>fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL.replace(',data_prevista',''), o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')))
+      .catch(()=>fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL.replace(',rateio_categorias','').replace(',data_prevista',''), o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')))
       .catch(e=>{ console.error(e); return []; }),
     fetchAllRows(o=>sb.from('pagar_pagamentos').select('*', o).eq('empresa_id', EMP_ID).order('id')).catch(e=>{ console.error(e); return []; }),
     sb.from('departamentos').select('id,nome,ativo').eq('empresa_id', EMP_ID).order('nome'),
