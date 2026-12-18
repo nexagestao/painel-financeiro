@@ -52,8 +52,8 @@ details.cfg summary{font-weight:600;font-size:13px}
 .pill.bad{background:var(--orange-soft);color:var(--bad)}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
 label.inline{display:flex;gap:8px;align-items:center;font-weight:500}
-input[type=text],input[type=number]{font:inherit;font-size:13px;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-width:0}
-input[type=text]:focus,input[type=number]:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+input[type=text],input[type=number],select{font:inherit;font-size:13px;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-width:0}
+input[type=text]:focus,input[type=number]:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 input[type=number]{width:70px;text-align:right;font-variant-numeric:tabular-nums}
 input[type=checkbox]{width:17px;height:17px;accent-color:var(--orange)}
 .chips{display:flex;gap:8px;flex-wrap:wrap}
@@ -209,13 +209,13 @@ details.adv[open]{padding-bottom:18px}
         <strong>Cooperativas e voluntários</strong> <span class="note">Desmarque “Ativo” para tirar da lista quem saiu da base. Aqui também ficam os nomes nos arquivos, a separação por voluntário e o % de ganhos (0 = não mostra o quadro de ganhos no PDF). Fica salvo no Nexa para todos os usuários da empresa. <button class="btn" id="resetBtn" type="button" style="margin-left:6px">Restaurar padrão</button></span>
         <h4 class="sub-h">Cooperativas</h4>
         <div class="tablebox"><table>
-          <thead><tr><th class="c">Ativo</th><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th></tr></thead>
+          <thead><tr><th class="c">Ativo</th><th>Cooperativa</th><th>Nome no arquivo</th><th>Rótulo da cooperativa</th><th class="c">Separar por voluntário</th><th class="c">Arquivo geral</th><th class="num">% ganhos</th><th>Relatório no envio</th><th>Também enviar para</th></tr></thead>
           <tbody id="coopRows"></tbody>
         </table></div>
         <div id="volBox">
         <h4 class="sub-h">Voluntários das cooperativas separadas</h4>
         <div class="tablebox"><table>
-          <thead><tr><th class="c">Ativo</th><th>Voluntário</th><th>Cooperativa</th><th>Nome no arquivo</th><th class="num">% ganhos</th></tr></thead>
+          <thead><tr><th class="c">Ativo</th><th>Voluntário</th><th>Cooperativa</th><th>Nome no arquivo</th><th class="num">% ganhos</th><th>Relatório no envio</th></tr></thead>
           <tbody id="volRows"></tbody>
         </table></div>
         </div>
@@ -303,7 +303,7 @@ const SEED = {AGIBENS: {
     "ES - VILA VELHA - DANILA": {nome: "Danila", rotulo: "ES Vila Velha", porVol: false, geral: false, pct: 10},
     "ES - SERRA - ELVIS": {nome: "Elvis", rotulo: "ES Serra", porVol: false, geral: false, pct: 0},
     "BH - AGIBENS BENEFICIOS E AJUDA MUTUA": {nome: "BH Agibens", rotulo: "BH Agibens Beneficios", porVol: false, geral: false, pct: 0},
-    "PR - PARANA - MAILON": {nome: "Mailon (GERAL)", rotulo: "PR Parana Mailon", porVol: true, geral: true, pct: 0},
+    "PR - PARANA - MAILON": {nome: "Mailon (GERAL)", rotulo: "PR Parana Mailon", porVol: true, geral: true, pct: 0, envio: "xlsx", copia: "vol:ADELISA PORTELA"},
     "PR - PARANA - BARBARA": {nome: "Barbara (GERAL)", rotulo: "PR Parana Barbara", porVol: true, geral: true, pct: 0},
   },
   vols: {
@@ -791,6 +791,15 @@ function presentCoops() {
   if (!data) return Object.keys(cfg.coops).filter(k => k in DEFAULTS.coops);
   return [...new Set(data.rows.flatMap(r => r.coops))];
 }
+const envioSel = c => `<td><select data-f="envio" aria-label="Formato do relatório no envio">
+  <option value="pdf"${c.envio === "xlsx" ? "" : " selected"}>PDF</option><option value="xlsx"${c.envio === "xlsx" ? " selected" : ""}>Excel</option></select></td>`;
+function copiaSel(c, selfKey) {
+  const ops = [...Object.entries(cfg.vols).map(([k, v]) => ["vol:" + k, v.nome]), ...Object.entries(cfg.coops).map(([k, v]) => ["coop:" + k, v.nome])]
+    .filter(([k]) => k !== selfKey).sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
+  return `<td><select data-f="copia" aria-label="Também enviar o relatório para"><option value="">Ninguém</option>${ops.map(([k, n]) =>
+    `<option value="${esc(k)}"${c.copia === k ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></td>`;
+}
+function cfgDaChave(k) { if (!k) return null; const [t, ...r] = k.split(":"); const key = r.join(":"); return (t === "vol" ? cfg.vols : cfg.coops)[key] || null; }
 function renderCfg() {
   const coops = presentCoops().sort();
   document.getElementById("coopRows").innerHTML = coops.map(k => {
@@ -803,7 +812,7 @@ function renderCfg() {
       <td><input type="text" data-f="rotulo" value="${esc(c.rotulo)}" aria-label="Rótulo"></td>
       <td class="c"><input type="checkbox" data-f="porVol" ${c.porVol ? "checked" : ""} aria-label="Separar por voluntário"></td>
       <td class="c"><input type="checkbox" data-f="geral" ${c.geral ? "checked" : ""} ${c.porVol ? "" : "disabled"} aria-label="Arquivo geral"></td>
-      <td class="num"><input type="number" min="0" max="100" step="0.5" data-f="pct" value="${c.pct || 0}" aria-label="% ganhos"></td></tr>`;
+      <td class="num"><input type="number" min="0" max="100" step="0.5" data-f="pct" value="${c.pct || 0}" aria-label="% ganhos"></td>${envioSel(c)}${copiaSel(c, "coop:" + k)}</tr>`;
   }).join("");
   let vrows = [];
   if (data) {
@@ -821,8 +830,8 @@ function renderCfg() {
       <td class="c"><input type="checkbox" data-f="ativo" ${x.cfg.inativo ? "" : "checked"} aria-label="Voluntário ativo"></td>
       <td>${esc(x.raw)}</td><td>${esc(x.c ? cfg.coops[x.c].rotulo : "")}</td>
       <td><input type="text" data-f="nome" value="${esc(x.cfg.nome)}" aria-label="Nome no arquivo"></td>
-      <td class="num"><input type="number" min="0" max="100" step="0.5" data-f="pct" value="${x.cfg.pct || 0}" aria-label="% ganhos"></td></tr>`).join("")
-    : `<tr><td colspan="5" class="note">Nenhuma cooperativa marcada para separar por voluntário.</td></tr>`;
+      <td class="num"><input type="number" min="0" max="100" step="0.5" data-f="pct" value="${x.cfg.pct || 0}" aria-label="% ganhos"></td>${envioSel(x.cfg)}</tr>`).join("")
+    : `<tr><td colspan="6" class="note">Nenhuma cooperativa marcada para separar por voluntário.</td></tr>`;
 }
 /* ---------- envio do relatório pelo WhatsApp Web ---------- */
 const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm.01 18.15h-.01a8.23 8.23 0 0 1-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.18 8.18 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.23 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.16.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.01-.38.11-.51.11-.11.25-.29.37-.43.13-.15.17-.25.25-.42.08-.16.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.41-.42-.56-.43h-.48c-.17 0-.43.06-.66.31-.23.25-.86.85-.86 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.52.59.19 1.13.16 1.56.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.29z"/></svg>';
@@ -859,6 +868,8 @@ function waMsg(gs, nome) {
 }
 /* um consultor = todos os arquivos que vão para o mesmo WhatsApp (mesmo cadastro de cooperativa/voluntário) */
 let consultores = [];
+const envioDe = C => ((C.copiaDe || C).cfg.envio === "xlsx" ? "xlsx" : "pdf");
+const envKey = C => C.copiaDe ? `${C.nome} (cópia de ${C.copiaDe.nome})` : C.nome;
 const pagavel = r => { const v = parseDate(r.vd || r.vo); if (!v) return false; const lim = new Date(v); lim.setDate(lim.getDate() + DIAS_PRAZO); return lim >= today0(); };
 function boletosDe(C) {
   const seen = new Set(), out = [];
@@ -890,17 +901,25 @@ function renderOut() {
   const m = new Map();
   for (const g of groups) { const c = waCfgOf(g); if (!m.has(c)) m.set(c, {cfg: c, nome: g.nome, rotulo: cfg.coops[g.coop].rotulo + (g.vol ? "" : (cfg.coops[g.coop].porVol ? " · geral da cooperativa" : "")), gs: []}); m.get(c).gs.push(g); }
   consultores = [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  // "Também enviar para": a mesma lista de relatórios vai para outra pessoa (sem os boletos)
+  for (const C of [...consultores]) {
+    const T = cfgDaChave(C.cfg.copia); if (!T || T === C.cfg || T.inativo) continue;
+    if (T.wa && waNumber(T.wa) === waNumber(C.cfg.wa || "")) continue;   // mesmo WhatsApp: não manda duas vezes
+    const i = consultores.indexOf(C);
+    consultores.splice(i + 1, 0, {cfg: T, nome: T.nome, rotulo: `cópia do relatório de ${C.nome.replace(/\s*\(.*?\)/g, "")}`, gs: C.gs, copiaDe: C});
+  }
   const env = enviados();
   document.getElementById("outAside").textContent = `${consultores.length} consultores` + (inativosOcultos.size ? ` · ${inativosOcultos.size} inativo${inativosOcultos.size > 1 ? "s" : ""} fora da lista (${[...inativosOcultos].join(", ")})` : "");
   out.innerHTML = `<div class="tablebox"><table>
     <thead><tr><th>Consultor</th><th>O que vai no envio</th><th class="num">WhatsApp do consultor</th><th></th></tr></thead>
     <tbody>${consultores.map((C, i) => {
       const rows = C.gs.flatMap(g => g.rows), vig = rows.filter(r => sepDates.has(r.vo)), ger = rows.filter(r => !sepDates.has(r.vo));
-      const nb = boletosDe(C).length, num = waNumber(C.cfg.wa || ""), e = env[C.nome];
+      const nb = C.copiaDe ? 0 : boletosDe(C).length, num = waNumber(C.cfg.wa || ""), e = env[envKey(C)], xl = envioDe(C) === "xlsx";
       return `<tr>
       <td><span class="cons">${esc(C.nome)}<small>${esc(C.rotulo)}</small></span></td>
       <td><div class="vai">${vig.length ? `<span class="tag vig">Venc. vigente: ${vig.length} · ${brl(vig.reduce((s, r) => s + r.v, 0))}</span>` : ""}
         ${ger.length ? `<span class="tag">Inadimplência geral: ${ger.length} · ${brl(ger.reduce((s, r) => s + r.v, 0))}</span>` : ""}
+        ${xl ? `<span class="tag">Relatório em Excel</span>` : ""}
         ${nb ? `<span class="tag bol">${nb} boleto${nb > 1 ? "s" : ""} em PDF</span>` : ""}</div></td>
       <td class="num"><input type="text" class="wa-in" data-wa-in="${i}" value="${esc(C.cfg.wa || "")}" placeholder="(31) 99999-9999" aria-label="WhatsApp de ${esc(C.nome)}"></td>
       <td class="num"><button class="btn btn-wa go${num ? "" : " off"}" type="button" data-wa="${i}" title="Baixar o relatório e os boletos de ${esc(C.nome)} e abrir o WhatsApp Web com a mensagem padrão">${WA_ICON}<span>Enviar</span></button>
@@ -1123,10 +1142,10 @@ document.getElementById("out").addEventListener("click", async e => {
   try {
     // 1) relatório (vencimento vigente + inadimplência geral)
     w.querySelector("span").textContent = "Gerando…";
-    const rels = C.gs.map(g => [g.file, makePdf(g)]);
+    const rels = envioDe(C) === "xlsx" ? await Promise.all(C.gs.map(async g => [g.file.replace(/\.pdf$/, ".xlsx"), await makeXlsx(g)])) : C.gs.map(g => [g.file, makePdf(g)]);
     for (const [nm, bl] of rels) { await saveFile(nm, bl); await pausa(300); }
     // 2) boletos do vencimento vigente
-    const bols = boletosDe(C); let ok = 0; const falha = [];
+    const bols = C.copiaDe ? [] : boletosDe(C); let ok = 0; const falha = [];
     if (bols.length && SB) {
       const got = await baixarBoletos(bols.map(b => b.link), (n, t) => { w.querySelector("span").textContent = `Boletos ${n}/${t}…`; });
       for (const b of bols) { const r = got.get(b.link); if (r && r.blob) { await saveFile(b.file, r.blob); ok++; await pausa(300); } else falha.push(b.r.nome); }
@@ -1134,7 +1153,7 @@ document.getElementById("out").addEventListener("click", async e => {
     // 3) WhatsApp Web com a mensagem padrão
     const win = window.open(url, "nexa-whatsapp");
     const hora = new Date().toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
-    const env = enviados(); env[C.nome] = hora; try { localStorage.setItem(ENV_KEY(), JSON.stringify(env)); } catch (err) {}
+    const env = enviados(); env[envKey(C)] = hora; try { localStorage.setItem(ENV_KEY(), JSON.stringify(env)); } catch (err) {}
     const nArq = rels.length + ok;
     st.innerHTML = `✓ ${nArq} arquivo${nArq > 1 ? "s" : ""} baixado${nArq > 1 ? "s" : ""}` + (win ? "" : `<br><a class="btn btn-wa go" style="margin-top:6px" href="${esc(url)}" target="nexa-whatsapp" rel="noopener">${WA_ICON}<span>Abrir WhatsApp</span></a>`);
     msg.className = falha.length ? "msg bad" : "msg ok";
