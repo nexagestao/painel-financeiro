@@ -194,6 +194,7 @@ input,select,textarea{font-family:inherit;font-size:13px;color:var(--text)}
 .money.pos{color:var(--pos)}
 .money.navy{color:var(--navy)}
 .tbl-wrap{overflow:auto;border-radius:0 0 var(--r) var(--r)}
+.cp-exp{position:relative}.cp-exp-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:60;background:var(--card,#fff);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:6px;min-width:190px;display:flex;flex-direction:column}.cp-exp-menu button{all:unset;cursor:pointer;padding:8px 10px;border-radius:7px;font-size:13px}.cp-exp-menu button:hover{background:var(--bg2,#eef3f4)}.cp-exp-n{font-size:11px;color:var(--text2);padding:6px 10px 2px;border-top:1px solid var(--border);margin-top:4px}
 
 /* hierarchical tree table */
 .tree-toggle{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;border:1px solid var(--border);color:var(--text2);font-size:12px;font-weight:600;margin-right:8px;background:var(--surface);flex:none;line-height:1}
@@ -4559,6 +4560,48 @@ async function pvSalvar(){
     if(btn){ btn.disabled=false; btn.textContent='Salvar ajustes'; } return; }
   PV_CFG[emp] = cfg; pvAplicar(emp); toast('Previsão atualizada'); render();
 }
+/* Exportar a tela de Contas a Pagar (pedido da Gabi, 18/12/2026): sai exatamente a lista da tela,
+   com o filtro (em aberto/vencidos/pagos/todos), a busca, as datas, os filtros avançados e a ordem. */
+let CP_EXPORT = {lista:[], fil:'aberto', dLiq:t=>t.pgto};
+document.addEventListener('click', ()=>{ if(state && state.cpExpAberto){ state.cpExpAberto = false; render(); } });
+async function cpExportar(fmt){
+  state.cpExpAberto = false;
+  if(!PERFIS[state.role] || !PERFIS[state.role].exportar){ toast('Seu perfil não tem permissão para exportar'); render(); return; }
+  const {lista, fil, dLiq} = CP_EXPORT, O = state.titOrd;
+  const dCol = t=>fil==='liq' ? (dLiq(t)||t.venc) : t.venc;
+  const chave = {data:t=>dCol(t)?dCol(t).getTime():0, forn:t=>cpNorm(t.forn), doc:t=>cpNorm(t.doc), cat:t=>cpNorm(catNomeT(t)), centro:t=>cpNorm(t.centro), valor:t=>Number(t.vprev)||0, st:t=>t._st};
+  const ord = O && chave[O.k]
+    ? [...lista].sort((x,y)=>{ const a=chave[O.k](x), b=chave[O.k](y); return (a<b?-1:a>b?1:0)*O.d || ((x.venc||0)-(y.venc||0)); })
+    : fil==='liq' ? [...lista].sort((x,y)=>(dLiq(y)||0)-(dLiq(x)||0)) : [...lista].sort((x,y)=>(x.venc||0)-(y.venc||0));
+  if(!ord.length){ toast('Nada para exportar com esse filtro'); render(); return; }
+  const n2 = v=>Math.round((Number(v)||0)*100)/100;
+  const rows = ord.map(t=>{
+    const pago = n2(t.vpago), saldo = t.ctrl && t.saldo!=null ? n2(t.saldo) : ((t._st==='Pago')?0:n2(t.vprev));
+    return [fdate(t.venc), dLiq(t)?fdate(dLiq(t)):'', t.forn||'', t.doc||'', t.conta||'', catNomeT(t), t.centro||'', t.depto||'', t.coop||'', t.placa||'', t.desc||'', n2(t.vprev), pago, saldo, t._st];
+  });
+  const tot = c=>n2(rows.reduce((a,r)=>a+(Number(r[c])||0),0));
+  rows.push(['Total ('+ord.length+')','','','','','','','','','','',tot(11),tot(12),tot(13),'']);
+  const filNome = {aberto:'Em aberto', vencido:'Vencidos', liq:'Pagos', todos:'Todos'}[fil]||fil;
+  const partes = [filNome];
+  if(state.titBusca) partes.push('busca "'+state.titBusca.trim()+'"');
+  if(state.titDataIni||state.titDataFim) partes.push('vencimento '+(state.titDataIni?fdate(parseYMD(state.titDataIni)):'…')+' a '+(state.titDataFim?fdate(parseYMD(state.titDataFim)):'…'));
+  else partes.push(state.periodoLabel);
+  const rep = {title:'Contas a Pagar', sub:partes.join(' · '), filename:reportFilename('Contas_a_Pagar_'+filNome.replace(/\s+/g,'_')),
+    sections:[{heading:'Contas a Pagar — '+filNome,
+      cols:['Vencimento','Pagamento','Fornecedor','Documento','Código','Categoria','Centro','Departamento','Cooperativa','Placa','Descrição','Valor','Valor pago','Saldo','Status'],
+      moneyCols:[11,12,13], rows}]};
+  if(fmt==='pdf'){ // no PDF, colunas que cabem na folha
+    const keep = [0,1,2,3,5,8,9,11,12,14];
+    rep.sections[0] = Object.assign({}, rep.sections[0], {cols:keep.map(i=>rep.sections[0].cols[i]), rows:rows.map(r=>keep.map(i=>r[i])), moneyCols:[7,8]});
+  }
+  try{
+    if(fmt==='xlsx' && typeof XLSX!=='undefined') exportXLSX(rep);
+    else if(fmt==='pdf') await exportPDF(rep);
+    else exportCSV(rep);
+    toast('Arquivo gerado: '+rep.filename+'.'+(fmt==='xlsx'&&typeof XLSX==='undefined'?'csv':fmt));
+  }catch(e){ console.error('Falha ao exportar Contas a Pagar', e); toast('Falha ao gerar o arquivo — tente novamente'); }
+  render();
+}
 function renderTitulos(tipo){
   // Contas a Receber mostra só o que vai entrar: sem Análise (que é sobre o já recebido).
   if(tipo!=='pagar' && state.receberModo==='analise') state.receberModo='lista';
@@ -4592,6 +4635,7 @@ function renderTitulos(tipo){
   const liqMes = liq.filter(t=>dLiq(t) && dLiq(t).getMonth()===hoje.getMonth() && dLiq(t).getFullYear()===hoje.getFullYear());
   const lista = (fil==='aberto'?aberto:fil==='vencido'?vencidos:fil==='liq'?liq:base)
     .filter(t=>!busca || ((t.forn||t.cli||'')+' '+catNomeT(t)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
+  if(pagar) CP_EXPORT = {lista, fil, dLiq};
 
   let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
   // Contas a Pagar: sem cards de totais (pedido da Gabi, 16/12); os avisos viram etiquetas na barra da lista
@@ -4632,6 +4676,8 @@ function renderTitulos(tipo){
     '<input type="date" class="select" title="Vencimento de" value="'+esc(state.titDataIni)+'" onchange="setTitDataFiltro(\'titDataIni\',this.value)">'+
     '<input type="date" class="select" title="Vencimento até" value="'+esc(state.titDataFim)+'" onchange="setTitDataFiltro(\'titDataFim\',this.value)">'+
     ((!pagar && (state.titDataIni||state.titDataFim))?'<button class="btn sm ghost" onclick="limparTitDataFiltro()">'+icon('x',12)+' Limpar</button>':'')+
+    (pagar && PERFIS[state.role] && PERFIS[state.role].exportar ? '<div class="cp-exp"><button class="btn sm" title="Exportar a lista como está na tela" onclick="event.stopPropagation();state.cpExpAberto=!state.cpExpAberto;render()">'+icon('download',13)+' Exportar</button>'+
+      (state.cpExpAberto?'<div class="cp-exp-menu" onclick="event.stopPropagation()">'+[['xlsx','Excel (.xlsx)'],['pdf','PDF'],['csv','CSV']].map(f=>'<button onclick="cpExportar(\''+f[0]+'\')">'+f[1]+'</button>').join('')+'<div class="cp-exp-n">'+CP_EXPORT.lista.length+' lançamento(s) da tela</div></div>':'')+'</div>' : '')+
     (pagar?'<button class="btn sm'+(state.titCheia?'':' primary')+'" title="'+(state.titCheia?'Voltar ao normal (Esc)':'Ver a lista na tela toda')+'" onclick="titTelaCheia()">'+icon(state.titCheia?'x':'expand',13)+(state.titCheia?' Sair da tela cheia':' Tela cheia')+'</button>':'')+
     '</div></div>';
   if(pagar) h+=cpFiltrosPainelHtml();
