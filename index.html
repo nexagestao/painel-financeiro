@@ -194,6 +194,7 @@ input,select,textarea{font-family:inherit;font-size:13px;color:var(--text)}
 .money.pos{color:var(--pos)}
 .money.navy{color:var(--navy)}
 .tbl-wrap{overflow:auto;border-radius:0 0 var(--r) var(--r)}
+.rt-info{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);margin-right:4px}.rt-dot{width:7px;height:7px;border-radius:50%;background:#B9C4C8;display:inline-block}.rt-dot.vivo{background:#20A6A5;box-shadow:0 0 0 3px rgba(32,166,165,.18)}.rt-wrap{display:inline-flex;align-items:center;gap:8px}.rt-wrap.rt-on .rt-dot{animation:rtpulse 1s infinite}@keyframes rtpulse{50%{opacity:.3}}
 .cp-exp{position:relative}.cp-exp-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:60;background:var(--card,#fff);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:6px;min-width:190px;display:flex;flex-direction:column}.cp-exp-menu button{all:unset;cursor:pointer;padding:8px 10px;border-radius:7px;font-size:13px}.cp-exp-menu button:hover{background:var(--bg2,#eef3f4)}.cp-exp-n{font-size:11px;color:var(--text2);padding:6px 10px 2px;border-top:1px solid var(--border);margin-top:4px}
 
 /* hierarchical tree table */
@@ -585,7 +586,8 @@ const ICON_PATHS = {
   repeat:'M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4',
   zap:'M13 2 4 14h7l-1 8 9-12h-7z',
   paperclip:'M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8',
-  ban:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8'
+  ban:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
+  rotate:'M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6'
 };
 function icon(name, size){
   size = size || 17;
@@ -10259,7 +10261,10 @@ function rpHtmlBordero(D){
 
 /* ---------- 4) prestação de contas mensal ---------- */
 // padrão: sempre dois meses atrás (em nov → setembro), limitado ao que já tem realizado
-function rpMesPadrao(){ if(RP.mes!=null) return RP.mes; const h=hojeReal(); const m=h.getFullYear()===ANO ? h.getMonth()-2 : REAL_M-2; return Math.max(0, Math.min(REAL_M, m)); }
+// Prestação de contas: até o mês corrente (parcial). Padrão: o último mês fechado (19/12/2026: antes era
+// "mês atual − 2" limitado a REAL_M, e a tela abria em outubro em pleno dezembro).
+function rpUltMes(){ const h=hojeReal(); return h.getFullYear()===ANO ? h.getMonth() : h.getFullYear()>ANO ? 11 : REAL_M; }
+function rpMesPadrao(){ if(RP.mes!=null) return Math.min(RP.mes, rpUltMes()); const h=hojeReal(), u=rpUltMes(); return Math.max(0, h.getFullYear()===ANO ? u-1 : u); }
 function rpDadosMensal(){
   const m = rpMesPadrao(), ant = m-1;
   const cfg = (DRE_CFG[state.empresa]||[]).filter(l=>l.ativa!==false);
@@ -10285,7 +10290,7 @@ function rpDadosMensal(){
 function rpHtmlMensal(D){
   const L = D._lin, pc = (a,b)=> (b && Math.abs(b)>0.5) ? pct((a-b)/Math.abs(b)*100) : '—';
   let h = '<div class="rp-mesbar no-print"><label>Mês</label><select onchange="RP.mes=+this.value;RP.ia.mensal=null;render()">'+
-    MESES_LONG.map((n,i)=>i<=REAL_M?'<option value="'+i+'"'+(i===L.m?' selected':'')+'>'+n+'/'+ANO+(i===REAL_M?' (parcial)':'')+'</option>':'').join('')+'</select></div>';
+    MESES_LONG.map((n,i)=>i<=rpUltMes()?'<option value="'+i+'"'+(i===L.m?' selected':'')+'>'+n+'/'+ANO+(i===rpUltMes()&&hojeReal().getFullYear()===ANO?' (parcial, até '+fdate(hojeReal()).slice(0,5)+')':'')+'</option>':'').join('')+'</select></div>';
   h += rpKpis([
     ['Receita bruta', rpM(D.receita_bruta)],
     ['Resultado líquido', rpM(D.resultado_liquido), D.margem_liquida!=null?'margem '+pct(D.margem_liquida):'', D.resultado_liquido<0?'neg':'pos'],
@@ -10387,6 +10392,64 @@ function rpPDF(){
   document.body.classList.add('rp-printing'); document.body.classList.toggle('rp-resumo', RP.aba==='resumo');
   setTimeout(()=>{ window.print(); document.title = t; document.body.classList.remove('rp-printing'); }, 50);
 }
+/* =========================== ATUALIZAÇÃO AUTOMÁTICA (19/12/2026) ===========================
+   Os dados são carregados no login/troca de empresa. Para os Reports e as telas de resumo acompanharem
+   as movimentações (baixas, borderôs, conciliação, importações, rotina, outros usuários):
+   - Realtime: avisos de mudança nas tabelas da migração 34, só da empresa aberta;
+   - ao voltar para a aba depois de 3 min sem atualizar, recarrega;
+   - botão "Atualizar" no Reports.
+   O recarregamento é silencioso (sem tela de carregamento) e espera o usuário terminar o que está
+   editando (drawer, modal ou campo em foco). */
+const RT = {canal:null, emp:null, timer:null, carregando:{}, pend:{}, em:{}, vivo:false};
+const RT_TABELAS = ['titulos_pagar','pagar_pagamentos','titulos_receber','saldos_bancarios','extrato_lancamentos','borderos','bordero_itens','contas_bancarias'];
+const RT_VIEWS_AUTO = ['reports','dashboard','fluxo','dre','indicadores','cooperativas'];
+function rtAssinar(emp){
+  if(typeof sb==='undefined' || !sb.channel || !EMPRESA_IDS[emp]) return;
+  if(RT.emp===emp && RT.canal) return;
+  try{ if(RT.canal) sb.removeChannel(RT.canal); }catch(e){}
+  RT.emp = emp; RT.vivo = false;
+  if(!RT.em[emp]) RT.em[emp] = new Date();
+  let ch = sb.channel('mov-'+EMPRESA_IDS[emp]);
+  RT_TABELAS.forEach(t=>{ ch = ch.on('postgres_changes', {event:'*', schema:'public', table:t, filter:'empresa_id=eq.'+EMPRESA_IDS[emp]}, ()=>rtAgendar(emp)); });
+  RT.canal = ch.subscribe(st=>{ RT.vivo = st==='SUBSCRIBED'; if(state.view==='reports' && state.empresa===emp){ const el=$('rtInfo'); if(el) el.outerHTML = rtInfoHtml(emp); } });
+}
+function rtAgendar(emp, ms){
+  RT.pend[emp] = true;
+  clearTimeout(RT.timer);
+  RT.timer = setTimeout(()=>rtRecarregar(emp), ms==null ? 4000 : ms);   // junta rajadas (importação, lote)
+}
+function rtOcupado(){
+  const d = $('drawer'); if(d && d.classList.contains('on')) return true;
+  if(($('modal') && $('modal').classList.contains('on')) || document.querySelector('.cp-exp-menu')) return true;
+  const a = document.activeElement;
+  return !!(a && a!==document.body && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !a.classList.contains('tit-busca'));
+}
+async function rtRecarregar(emp, forcar){
+  if(!EMPRESA_IDS[emp] || !HYDRATED[emp]) return;
+  if(RT.carregando[emp]){ RT.pend[emp] = true; return; }
+  if(!forcar && (document.hidden || rtOcupado())){ rtAgendar(emp, 5000); return; }   // tenta de novo em 5 s
+  RT.carregando[emp] = true; RT.pend[emp] = false;
+  const el = $('rtInfo'); if(el) el.classList.add('rt-on');
+  try{
+    await Promise.all([loadBancosReal(emp), BORDERO[emp] ? loadBorderos(emp) : null]);
+    await carregarEmpresaReal(emp);
+    RT.em[emp] = new Date();
+  }catch(e){ console.error('Falha ao atualizar os dados', e); if(forcar) toast('Não consegui atualizar agora — tente de novo'); }
+  finally{ RT.carregando[emp] = false; }
+  if(state.empresa===emp && (forcar || RT_VIEWS_AUTO.includes(state.view)) && (forcar || !rtOcupado())){ RP.ia = {}; render(); }
+  if(RT.pend[emp]) rtAgendar(emp);
+}
+function rtInfoHtml(emp){
+  const em = RT.em[emp], hora = em ? em.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}) : '—';
+  return '<span id="rtInfo" class="rt-wrap'+(RT.carregando[emp]?' rt-on':'')+'"><span class="rt-info" title="'+(RT.vivo?'Ao vivo: atualiza sozinho quando houver movimentação':'Atualiza ao voltar para a aba ou pelo botão')+'">'+
+    '<i class="rt-dot'+(RT.vivo?' vivo':'')+'"></i>Atualizado às '+hora+'</span>'+
+    '<button class="btn sm ghost" onclick="rtRecarregar(state.empresa,true)" title="Buscar as últimas movimentações">'+icon('rotate',14)+' Atualizar</button></span>';
+}
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden || typeof state==='undefined') return;
+  const emp = state.empresa, em = RT.em[emp];
+  if(HYDRATED[emp] && (RT.pend[emp] || !em || Date.now()-em.getTime() > 3*60*1000)) rtAgendar(emp, 300);
+});
 async function renderReports(){
   const emp = state.empresa;
   if(!BANCOS_REAL[emp] || !BORDERO[emp]){
@@ -10398,6 +10461,7 @@ async function renderReports(){
   const sub = aba==='resumo' ? 'Posição em '+D.data : aba==='dia' ? D.data : aba==='fluxo' ? D.periodo : aba==='mensal' ? D.mes : 'todos os borderôs';
   let acoes = '<button class="btn sm primary" onclick="rpGerarIA(\''+aba+'\')" '+(RP.iaLoading[aba]?'disabled':'')+'>'+icon('spark',14)+' '+(RP.ia[aba]?'Gerar novamente':'Gerar resumo com IA')+'</button>'+
     '<button class="btn sm" onclick="rpPDF()">'+icon('download',14)+' PDF</button>';
+  acoes = rtInfoHtml(emp) + acoes;
   let h = pageHead('Reports','', acoes);
   h += '<div class="rp-tabs no-print">'+RP_ABAS.map(([k,n])=>'<button class="'+(k===aba?'on':'')+'" onclick="RP.aba=\''+k+'\';render()">'+n+'</button>').join('')+'</div>';
   const emitido = new Date().toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -12065,6 +12129,7 @@ function render(){
   if(DIV.emp && DIV.emp!==state.empresa){ DIV.emp=null; }
   applyBrand(); applyChrome();
   renderSidebar(); renderTopbar();
+  if(HYDRATED[state.empresa]) rtAssinar(state.empresa);
   if(CARREGANDO[state.empresa] && !HYDRATED[state.empresa]){
     $('content').innerHTML='<div class="card" style="margin:40px auto;max-width:440px;text-align:center;padding:32px">'+
       '<div class="card-title" style="margin-bottom:8px">Carregando dados reais da '+esc(EMPRESAS[state.empresa].curto)+'…</div>'+
