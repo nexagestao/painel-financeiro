@@ -5387,7 +5387,7 @@ async function cpForm(uid){
   h += '<div class="field cpo-span2"><label>Categoria *'+nCat+'</label><select id="cpConta" data-cat onchange="cpObrigUI()">'+catOptsHtml(t?t.conta:'', a=>cats.includes(a), [['','Buscar categoria…']])+'</select>'+
        '<label class="cp-rc-on"><input type="checkbox" id="cpRcOn" onchange="cpRcToggle()"> Ratear entre categorias</label></div>';
   h += trv(fld('cpVenc','Vencimento *', t?isoDate(t.venc):'', 'date'));
-  h += fld('cpPrev','Data prevista de pagamento', x.data_prevista||'', 'date');
+  h += '<input type="hidden" id="cpPrev" value="'+esc(x.data_prevista||'')+'">';   // campo retirado da tela a pedido da Gabi (22/12); o valor gravado não se perde
   h += '<div class="field"><label>Conta corrente</label><select id="cpContaPg"><option value="">—</option>'+
        ((BANCOS_REAL[emp]||{}).contas||[]).filter(c=>c.ativa || c.id===x.conta_bancaria_id).map(c=>opt(c.id, c.banco+' — '+c.nome, x.conta_bancaria_id||'')).join('')+'</select></div>';
   h += '</div></div>';
@@ -6653,7 +6653,8 @@ async function cpLoteAbrir(tipo){
     const cats = analiticas().filter(a=>!String(a.c).startsWith('1')).sort((a,b)=>String(a.c).localeCompare(String(b.c),undefined,{numeric:true}));
     const deps = (DEPTOS[emp]||[]).filter(d=>d.ativo!==false);
     const linha = (k, lbl, campo)=>'<div class="cp-lote-campo"><label class="cp-chk"><input type="checkbox" id="clOn_'+k+'" onchange="cpLoteMudou()"> '+lbl+'</label><div>'+campo+'</div></div>';
-    h += '<p class="cp-sub" style="margin:8px 0 12px">Marque só o que quer trocar; o resto fica como está. <b>Datas e valores nunca mudam em lote.</b> Ao trocar categoria, placa ou cooperativa, o banco cobra os campos obrigatórios da categoria.</p>';
+    h += '<p class="cp-sub" style="margin:8px 0 12px">Marque só o que quer trocar; o resto fica como está. <b>Valores nunca mudam em lote.</b> Trocar só o vencimento não revalida rateio nem campos obrigatórios; despesa paga é recusada. Ao trocar categoria, placa ou cooperativa, o banco cobra os campos obrigatórios da categoria.</p>';
+    h += linha('vencimento','Vencimento','<input type="date" id="clV_vencimento" onchange="$(\'clOn_vencimento\').checked=true;cpLoteMudou()">');
     h += linha('conta_codigo','Categoria','<select id="clV_conta_codigo" data-cat onchange="$(\'clOn_conta_codigo\').checked=true;cpLoteMudou()">'+catOptsHtml('', a=>cats.includes(a), [['','Buscar categoria…']])+'</select>');
     h += linha('departamento_id','Departamento','<select id="clV_departamento_id" onchange="$(\'clOn_departamento_id\').checked=true;cpLoteMudou()"><option value="">— (sem departamento)</option>'+deps.map(d=>'<option value="'+d.id+'">'+esc(d.nome)+'</option>').join('')+'</select>');
     h += linha('cooperativa','Cooperativa', cpCoopSelect('clV_cooperativa','','onchange="$(\'clOn_cooperativa\').checked=true;cpLoteMudou()"'));
@@ -6671,7 +6672,7 @@ function cpLoteParams(){
   if(t==='baixar') return {data:v('clData'), conta:v('clConta'), forma:v('clForma')};
   if(t==='cancelar') return {motivo:v('clMotivo')};
   const campos = {};
-  ['conta_codigo','departamento_id','cooperativa','fornecedor','placa','observacao'].forEach(k=>{ if($('clOn_'+k)&&$('clOn_'+k).checked) campos[k]=v('clV_'+k); });
+  ['vencimento','conta_codigo','departamento_id','cooperativa','fornecedor','placa','observacao'].forEach(k=>{ if($('clOn_'+k)&&$('clOn_'+k).checked) campos[k]=v('clV_'+k); });
   return {campos};
 }
 function cpLoteMudou(){ if(!CP_LOTE) return; CP_LOTE.previa=null; if($('cpLotePrevia')) $('cpLotePrevia').innerHTML=''; if($('clOkBtn')){ $('clOkBtn').disabled=true; $('clOkBtn').textContent='Confirmar'; } }
@@ -6681,13 +6682,14 @@ async function cpLotePrevia(){
   if(t==='baixar' && p.data > isoDate(hojeReal())) return toast('A data do pagamento não pode ser futura');
   if(t==='cancelar' && !p.motivo) return toast('Informe o motivo');
   if(t==='editar' && !Object.keys(p.campos).length) return toast('Marque pelo menos um campo para alterar');
+  if(t==='editar' && 'vencimento' in p.campos && !/^\d{4}-\d{2}-\d{2}$/.test(p.campos.vencimento)) return toast('Informe a nova data de vencimento');
   const btn = $('clPrevBtn'); btn.disabled=true; btn.textContent='Conferindo…';
   const { data, error } = await sb.rpc('pagar_lote', {p_empresa:EMPRESA_IDS[state.empresa], p_tipo:t, p_ids:CP_LOTE.ids, p, p_simular:true, p_chave:null});
   btn.disabled=false; btn.textContent='Ver prévia';
   if(error) return cpRpcErro(error);
   CP_LOTE.previa = data; CP_LOTE.params = p;
   const lin = x=>'<tr><td>'+fdate(parseYMD(x.vencimento))+'</td><td>'+esc(x.fornecedor||'—')+'</td><td class="num">'+cpMoney(x.valor)+'</td>'+(x.motivo!==undefined?'<td class="cp-sub">'+esc(x.motivo)+'</td>':'')+'</tr>';
-  let h = '<div class="cp-lote-res"><div class="cp-li"><span>'+icon('check',13)+' Serão '+({baixar:'baixadas',editar:'alteradas',cancelar:'canceladas'}[t])+'</span><span><b>'+data.qtd+'</b> · '+cpMoney(data.valor)+'</span></div>';
+  let h = '<div class="cp-lote-res">'+(t==='editar' && p.campos.vencimento ? '<div class="cp-li"><span>Novo vencimento</span><span><b>'+fdate(parseYMD(p.campos.vencimento))+'</b></span></div>' : '')+'<div class="cp-li"><span>'+icon('check',13)+' Serão '+({baixar:'baixadas',editar:'alteradas',cancelar:'canceladas'}[t])+'</span><span><b>'+data.qtd+'</b> · '+cpMoney(data.valor)+'</span></div>';
   if(data.recusados.length){
     h += '<div class="cp-li" style="color:var(--neg)"><span>'+icon('alert',13)+' Recusadas (ficam como estão)</span><span><b>'+data.recusados.length+'</b></span></div>';
     h += '<div class="tbl-wrap" style="max-height:220px;overflow:auto"><table class="tbl"><thead><tr><th>Venc.</th><th>Fornecedor</th><th class="num">Valor</th><th>Motivo</th></tr></thead><tbody>'+data.recusados.map(lin).join('')+'</tbody></table></div>';
