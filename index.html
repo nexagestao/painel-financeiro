@@ -597,7 +597,7 @@ function icon(name, size){
 /* ---------- Constantes ---------- */
 const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 const MESES_LONG = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
-const REAL_M = 10;                // realizado até Novembro (índice 10, parcial: pagamentos até 25/11) — conciliado via MGF/DRE
+const REAL_M = 11;                // realizado até Dezembro (índice 11, mês em andamento) — virado em 19/12/2026 a pedido da Gabi; ago–nov conciliados via MGF/DRE, dez pelo banco
 const HOJE = new Date(2026,6,31); // 31/07/2026 — data-base simulada do restante da plataforma (realizado até jul/2026)
 const ANO = 2026;
 // Data real de hoje no fuso America/Sao_Paulo (independe do relógio local do
@@ -6126,7 +6126,7 @@ async function cpMgfLer(arq){
     const brutas = usados.reduce((s,b)=>s+b.linhas.length,0) + usadosR.reduce((s,b)=>s+b.linhas.length,0);
     const ds = linhas.concat(receitas).map(x=>x.pgto).sort(), dmin = ds[0], dmax = ds[ds.length-1];
     CP_MGF = {arquivo:arq.name, linhas, receitas, dmin, dmax};
-    const fim = dmax > '2026-11-30' ? '2026-11-30' : dmax;
+    const ultReal = isoDate(new Date(ANO, REAL_M+1, 0)), fim = dmax > ultReal ? ultReal : dmax;   // até o fim do mês realizado
     info.innerHTML = '<div class="cp-alert" style="margin-bottom:10px">'+icon('check',14)+'<span>'+linhas.length+' despesa(s) paga(s) e '+receitas.length+' receita(s) recebida(s) de '+fdate(new Date(dmin+'T12:00'))+' a '+fdate(new Date(dmax+'T12:00'))+
       ' em '+Math.max(usados.length,usadosR.length)+' bloco(s)'+(brutas>linhas.length+receitas.length?' · '+(brutas-linhas.length-receitas.length)+' linha(s) repetidas entre blocos foram ignoradas':'')+'.</span></div>'+
       '<div class="cp-row">'+fld('mgfIni','Período: de', dmin.slice(0,8)+'01','date')+fld('mgfFim','até', fim,'date')+'</div>'+
