@@ -4461,9 +4461,10 @@ function pvAplicar(emp){
   const mediaSlot = {}; slots.forEach(s=>mediaSlot[s]=soma[s]/base.length);
   const media = slots.reduce((t,s)=>t+mediaSlot[s],0);
   const totOutros = outrosDia.reduce((t,x)=>t+x,0);
-  // espalha o esperado de um vencimento pela curva, só de hoje em diante
+  // espalha o esperado de um vencimento pela curva, só de hoje em diante.
+  // A parte que cairia HOJE não vai para o fluxo: os boletos entram cedo e o saldo do dia é atualizado à mão.
   const porDia = {};                                   // 'AAAA-MM-DD' -> {v, venc:Set}
-  const lanca = (dt, v, venc)=>{ const k = isoDate(dt); const o = porDia[k] = porDia[k]||{dt:new Date(dt), v:0, ini:venc, fim:venc}; o.v += v; if(venc<o.ini) o.ini = venc; if(venc>o.fim) o.fim = venc; };
+  const lanca = (dt, v, venc)=>{ if(+rpDia(dt)===+hoje) return; const k = isoDate(dt); const o = porDia[k] = porDia[k]||{dt:new Date(dt), v:0, ini:venc, fim:venc}; o.v += v; if(venc<o.ini) o.ini = venc; if(venc>o.fim) o.fim = venc; };
   const espalha = (venc, esperado)=>{
     if(!(esperado>0)) return 0;
     const fut = pesos.map(([d,w])=>{ const dt = new Date(venc); dt.setDate(dt.getDate()+d); return [dt, w]; }).filter(([dt])=>dt>=hoje);
