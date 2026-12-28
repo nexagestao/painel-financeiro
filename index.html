@@ -5264,6 +5264,9 @@ function cpSerieResumoHtml(t){
        '<input type="text" id="cpSerBusca" placeholder="Nº ou vencimento (ex.: 5 ou 10/03)" value="'+esc(CP_SER_FIL.q).replace(/"/g,'&quot;')+'" oninput="CP_SER_FIL.q=this.value;cpSerieLista(\''+t.uid+'\')" style="flex:1;min-width:150px;padding:5px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:inherit;font:inherit;font-size:12.5px"></div>';
   h += '<div id="cpSerieLista">'+cpSerieListaHtml(t)+'</div>';
   h += '<div class="cp-sub" style="margin-top:4px">Clique numa parcela para abrir. Ao editar, você escolhe: só ela, ela e as próximas, ou toda a série (parcelas pagas nunca mudam em lote).</div>';
+  if(cpPodeOperar() && t.status==='Em aberto' && !(t.pagamentos||[]).some(g=>!g.estornado))
+    h += '<div style="margin-top:8px"><button type="button" class="btn sm" onclick="cpSerieEditar(\''+t.uid+'\')">'+icon('repeat',13)+' Editar repetição a partir desta parcela</button>'+
+         '<div class="cp-sub" style="margin-top:4px">Frequência, dia do vencimento e quantidade de parcelas. Valor, categoria e rateio: edite a despesa e escolha "esta e as próximas".</div></div>';
   return h;
 }
 function cpSerieListaHtml(t){
@@ -5500,6 +5503,7 @@ async function cpForm(uid){
       h += ac('copy','Duplicar',"cpDuplicar('"+t.uid+"')");
       if(cpReciboBotao(t)) h += ac('file','Gerar recibo',"cpGerarRecibo('"+t.uid+"')");
       if(!x.serie_id) h += ac('repeat','Criar repetição',"cpSerieForm('"+t.uid+"')");
+      else if(t.status==='Em aberto' && !(t.pagamentos||[]).some(g=>!g.estornado)) h += ac('repeat','Editar repetição',"cpSerieEditar('"+t.uid+"')");
       h += ac('history','Histórico',"cpoAba('div');cpHistorico('"+t.uid+"')");
       h += '<div class="cpo-sep"></div>';
       if(!t.pagamentos.some(z=>!z.estornado)) h += ac('ban','Cancelar conta a pagar',"cpCancelar('"+t.uid+"')",'neg');
@@ -6257,6 +6261,68 @@ function cpSerieForm(uid){
   openDrawer(h);
   ['csQtd','csFim','csInt'].forEach(k=>$(k)&&$(k).addEventListener('input', cpSerieLimpar));
   CP_SERIE_PLANO = null;
+}
+/* Editar repetição já criada: a partir da parcela aberta, muda frequência, vencimento e quantidade/data final. */
+function cpSeriePerAtual(t){
+  const ps = cpParcelasDaSerie(t.x.serie_id).filter(o=>o.status!=='Cancelado');
+  if(ps.length<2) return {per:'mensal', int:''};
+  const d = Math.round((ps[1].venc-ps[0].venc)/86400000);
+  if(d>=27 && d<=32) return {per:'mensal', int:''}; if(d===7) return {per:'semanal', int:''};
+  if(d===15) return {per:'quinzenal', int:''}; if(d>=364 && d<=366) return {per:'anual', int:''};
+  return {per:'personalizada', int:String(d)};
+}
+function cpSerieEditar(uid){
+  const t = cpByUid(uid); if(!t) return;
+  const ps = cpParcelasDaSerie(t.x.serie_id).filter(o=>o.status!=='Cancelado');
+  const cur = cpSeriePerAtual(t);
+  const opt=(v,l)=>'<option value="'+v+'"'+(cur.per===v?' selected':'')+'>'+l+'</option>';
+  let h = drawerHead('Editar repetição', esc(t.forn));
+  h += '<div class="drawer-body">';
+  h += '<div class="cp-sub" style="margin-bottom:12px;line-height:1.5">Vale da <b>parcela '+(t.x.parcela_num||'?')+'</b> ('+fdate(t.venc)+') em diante. As anteriores e as pagas não mudam. '+
+       'Se aumentar a quantidade, as novas parcelas copiam esta; se diminuir, as que sobrarem no fim são canceladas.</div>';
+  h += '<div class="field"><label>Repete</label><select id="csPer" onchange="$(\'csIntBox\').style.display=this.value===\'personalizada\'?\'\':\'none\';cpSerieLimpar()">'+
+       opt('mensal','Todo mês')+opt('semanal','Toda semana')+opt('quinzenal','A cada 15 dias')+opt('anual','Todo ano')+opt('personalizada','Intervalo personalizado')+'</select></div>';
+  h += '<div id="csIntBox" style="display:'+(cur.per==='personalizada'?'':'none')+'">'+fld('csInt','A cada quantos dias',cur.int,'number')+'</div>';
+  h += fld('csVenc','Vencimento desta parcela (as próximas seguem este dia)', isoDate(t.venc), 'date');
+  h += '<div class="cp-row">'+fld('csQtd','Total de parcelas da repetição', String(ps.length), 'number')+fld('csFim','Ou até a data','','date')+'</div>';
+  h += '<div class="cp-inline" style="margin-bottom:12px"><button class="btn sm" onclick="cpSerieEdPrevia(\''+uid+'\')">Ver prévia</button></div>';
+  h += '<div id="csPrevia"></div>';
+  h += '</div><div class="drawer-foot"><button class="btn" onclick="cpDetalhe(\''+uid+'\')">Voltar</button>'+
+       '<button class="btn primary" id="csBtn" disabled onclick="cpSerieEdConfirmar(\''+uid+'\')">Aplicar</button></div>';
+  openDrawer(h);
+  ['csQtd','csFim','csInt','csVenc'].forEach(k=>$(k)&&$(k).addEventListener('input', cpSerieLimpar));
+  CP_SERIE_PLANO = null;
+}
+function cpSerieEdArgs(uid, simular){
+  const v=k=>($(k)&&$(k).value||'').trim();
+  return {p_titulo:uid, p_periodicidade:v('csPer'), p_intervalo:v('csInt')?parseInt(v('csInt'),10):null, p_vencimento:v('csVenc')||null,
+    p_quantidade:v('csFim')?null:(v('csQtd')?parseInt(v('csQtd'),10):null), p_data_fim:v('csFim')||null, p_simular:simular};
+}
+async function cpSerieEdPrevia(uid){
+  const { data, error } = await sb.rpc('pagar_serie_editar', cpSerieEdArgs(uid, true));
+  if(error){ cpRpcErro(error); return; }
+  CP_SERIE_PLANO = data.plano||[];
+  const n = a=>CP_SERIE_PLANO.filter(p=>p.acao===a).length;
+  let h = '<div class="cp-sec">Prévia: repetição com '+data.total+' parcela(s) — '+n('alterar')+' ajustada(s), '+n('criar')+' nova(s), '+n('cancelar')+' cancelada(s)</div>';
+  h += '<table class="tbl cp-pg"><thead><tr><th>#</th><th>Vencimento</th><th>O que acontece</th></tr></thead><tbody>';
+  CP_SERIE_PLANO.forEach(p=>{
+    const d = parseYMD(p.vencimento);
+    const acao = p.acao==='alterar' ? (p.de===p.vencimento ? 'Sem mudança de data' : 'Vencimento de '+fdate(parseYMD(p.de))+' para '+fdate(d)) :
+                 p.acao==='criar' ? 'Nova parcela ('+cpMoney(p.valor)+')' : '<span class="neg">Cancelada (sobra)</span>';
+    h += '<tr><td>'+(p.parcela||'—')+'</td><td>'+fdate(d)+'</td><td>'+acao+'</td></tr>';
+  });
+  h += '</tbody></table>';
+  $('csPrevia').innerHTML = h; $('csBtn').disabled = false;
+}
+async function cpSerieEdConfirmar(uid){
+  if(!CP_SERIE_PLANO){ toast('Veja a prévia antes'); return; }
+  const btn=$('csBtn'); btn.disabled=true; btn.textContent='Aplicando…';
+  const { data, error } = await sb.rpc('pagar_serie_editar', cpSerieEdArgs(uid, false));
+  btn.disabled=false; btn.textContent='Aplicar';
+  if(error){ cpRpcErro(error); return; }
+  closeDrawer();
+  toast('Repetição atualizada: '+data.total+' parcela(s)');
+  await recarregarBaseReal(state.empresa);
 }
 function cpSerieLimpar(){ CP_SERIE_PLANO=null; if($('csPrevia')) $('csPrevia').innerHTML=''; if($('csBtn')) $('csBtn').disabled=true; }
 function cpSerieArgs(uid, simular, naoVinc){
