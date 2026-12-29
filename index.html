@@ -2868,12 +2868,14 @@ async function bolLer(inp, tipoCampo){
     const hi = L.findIndex(r=>{ const c = (r||[]).map(bolNorm); return c.includes('NOSSO NUMERO') || (c.includes('NOME') && c.some(x=>x.startsWith('DATA CREDITO'))); });
     if(hi<0) throw new Error('Não reconheci o relatório (esperava o de boletos do SGA ou o Relatório / Resultado do MGF).');
     const cab = L[hi].map(bolNorm), col = (...ns)=>{ for(const n of ns){ const i = cab.findIndex(c=>c===n || c.startsWith(n)); if(i>=0) return i; } return -1; };
-    const tipo = cab.includes('NOSSO NUMERO') ? 'mgf' : 'sga';
+    // O relatório do SGA passou a trazer "Nosso Numero" também: SGA = tem Placas/Matrícula/Data Crédito Banco; MGF = o resto com Nosso Número.
+    const ehSga = cab.some(c=>c==='PLACAS' || c==='PLACA') || cab.includes('MATRICULA') || cab.some(c=>c.startsWith('DATA CREDITO BANCO'));
+    const tipo = !ehSga && cab.includes('NOSSO NUMERO') ? 'mgf' : 'sga';
     const ix = tipo==='mgf'
       ? {nome:col('ASSOCIADO CLIENTE','ASSOCIADO','CLIENTE'), nn:col('NOSSO NUMERO'), dp:col('DATA PAGAMENTO'), dc:col('DATA CREDITO'), valor:col('VALOR PAGAMENTO','VALOR'),
          tarifa:col('TARIFA'), modulo:col('MODULO'), parcela:col('PARCELA BOLETO')}
       : {matricula:col('MATRICULA'), nome:col('NOME'), placas:col('PLACAS','PLACA'), coop:col('COOPERATIVA'), vol:col('VOLUNTARIO'),
-         dc:col('DATA CREDITO'), venc:col('DATA VENCIMENTO'), dp:col('DATA PAGAMENTO'), valor:col('VALOR PAGAMENTO','VALOR')};
+         dc:col('DATA CREDITO'), venc:col('DATA VENCIMENTO'), dp:col('DATA PAGAMENTO'), valor:col('VALOR PAGAMENTO','VALOR'), nn:col('NOSSO NUMERO'), tarifa:col('TARIFA')};
     const g = (r,k)=>ix[k]>=0 && r[ix[k]]!=null && r[ix[k]]!=='' ? r[ix[k]] : null;
     const regs = L.slice(hi+1).map((r,i)=>({r:r||[], n:hi+2+i})).map(({r,n})=>{
       const o = {linha:String(n), associado:g(r,'nome')!=null?String(g(r,'nome')).trim():null, valor:rhNum(g(r,'valor')),
@@ -2881,7 +2883,7 @@ async function bolLer(inp, tipoCampo){
       if(tipo==='mgf') Object.assign(o, {nosso_numero:g(r,'nn')!=null?String(g(r,'nn')):null, tarifa:rhNum(g(r,'tarifa'))||0,
                                          parcela:g(r,'parcela')!=null?String(g(r,'parcela')):null, modulo:g(r,'modulo')});
       else Object.assign(o, {matricula:g(r,'matricula')!=null?String(g(r,'matricula')):null, placas:g(r,'placas'), cooperativa:g(r,'coop'),
-                             voluntario:g(r,'vol'), vencimento:sgaData(g(r,'venc'))});
+                             voluntario:g(r,'vol'), vencimento:sgaData(g(r,'venc')), nosso_numero:g(r,'nn')!=null?String(g(r,'nn')):null, tarifa:rhNum(g(r,'tarifa'))||0});
       return o;
     }).filter(o=>o.associado && o.data_credito && o.valor>0);
     if(!regs.length) throw new Error('Nenhum boleto com data de crédito e valor.');
