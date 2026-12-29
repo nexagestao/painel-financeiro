@@ -1252,6 +1252,7 @@ function pct(x,dec){ return x.toLocaleString('pt-BR',{maximumFractionDigits:dec=
 function fmtPct(x){ return pct(Number(x)||0, 2); }
 function fdate(dt){ return dt ? dt.toLocaleDateString('pt-BR') : '—'; }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function escA(s){ return esc(s==null?'':s).replace(/"/g,'&quot;'); }
 </script>
 <script>
 /* =========================== UTILITÁRIOS DE UI =========================== */
@@ -3583,7 +3584,7 @@ function renderFluxo(){
     '<div class="card-body" style="padding-top:4px">'+c.build(230)+'</div></div>').join('')+'</div>';
   h+=saldosProjetadosCard(sp);
 
-  h+='<div class="card" style="margin-top:16px"><div class="card-head"><div class="card-title">Demonstrativo do Fluxo</div></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th style="min-width:250px">Descrição</th>';
+  h+='<div class="card'+(state.fxCheia==='dem'?' fx-cheia':'')+'" style="margin-top:16px"><div class="card-head"><div class="card-title">Demonstrativo do Fluxo</div><div style="margin-left:auto">'+fxCheiaBtn('dem')+'</div></div><div class="tbl-wrap"><table class="tbl fx-dem"><thead><tr><th style="min-width:250px">Descrição</th>';
   cols.forEach(c=>h+='<th class="num">'+c.label+'</th>');
   h+='<th class="num">Total</th></tr></thead><tbody>';
   h+='<tr class="row-total"><td>Saldo Inicial</td>'+saldosCol.map(x=>'<td class="num">'+resultMoney(x.ini,true)+'</td>').join('')+'<td class="num">'+resultMoney(saldo0,true)+'</td></tr>';
@@ -3621,6 +3622,12 @@ function renderFluxo(){
   h+='</tbody></table></div></div>';
   $('content').innerHTML=h;
 }
+/* Tela cheia (29/12) da Previsão diária de caixa ('sp') e do Demonstrativo do Fluxo ('dem'):
+   a tabela cobre a tela toda; Esc ou o botão volta. Fica em state, então sobrevive aos re-renders. */
+function fxCheiaBtn(k){ const on = state.fxCheia===k;
+  return '<button class="btn sm'+(on?'':' ghost')+'" title="'+(on?'Voltar ao normal (Esc)':'Ver a tabela na tela toda')+'" onclick="fxTelaCheia(\''+k+'\')">'+icon(on?'x':'expand',13)+(on?' Sair da tela cheia':' Tela cheia')+'</button>'; }
+function fxTelaCheia(k){ state.fxCheia = state.fxCheia===k ? null : k; document.body.classList.toggle('fx-cheia-on', !!state.fxCheia); render(); }
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && state.fxCheia && !document.querySelector('#overlay.on')){ state.fxCheia=null; document.body.classList.remove('fx-cheia-on'); render(); } });
 function fluxoChartDrill(i){ const c=FLUXO_COLS[i]; if(c) drill('1', c.m!=null?c.m:c.m0); }
 
 /* Participação de cada grupo do plano (filhos diretos de 2, 3, 5 e 6 — ex.:
@@ -3786,7 +3793,7 @@ function exportSpCsv(){
 function saldosProjetadosCard(sp){
   const dias=sp.dias;
   const hj=hojeReal(), fimEf=spFimEfetiva();
-  let h='<div class="card" style="margin-top:16px"><div class="pc-head"><div style="flex:1;min-width:220px"><div class="pc-title">Previsão diária de caixa</div>'+
+  let h='<div class="card'+(state.fxCheia==='sp'?' fx-cheia':'')+'" style="margin-top:16px"><div class="pc-head"><div style="flex:1;min-width:220px"><div class="pc-title">Previsão diária de caixa</div>'+
     '<div class="page-sub" style="margin-top:2px">De hoje ('+hj.toLocaleDateString('pt-BR')+') até '+fimEf.toLocaleDateString('pt-BR')+'</div></div>'+
     '<div class="pc-actions">'+
     '<div class="seg">'+[['30','30 dias'],['60','60 dias'],['90','90 dias'],['custom','Personalizado']].map(q=>
@@ -3801,7 +3808,7 @@ function saldosProjetadosCard(sp){
       [['provavel','Provável'],['otimista','Otimista']].map(q=>'<button class="'+(state.spCenario===q[0]?'on':'')+'" onclick="state.spCenario=\''+q[0]+'\';render()">'+q[1]+'</button>').join('')+'</div>'+
     '<span style="font-size:12px;font-weight:600;color:var(--text2)">Status</span>'+
     '<select class="select" onchange="state.spStatus=this.value;render()">'+['Todos','Em aberto','Vencidos'].map(s=>'<option'+(state.spStatus===s?' selected':'')+'>'+s+'</option>').join('')+'</select>'+
-    '<button class="icon-btn" style="width:28px;height:28px" title="Exportar CSV" '+(dias.length?'onclick="exportSpCsv()"':'disabled')+'>'+icon('download',13)+'</button></div></div>';
+    '<button class="icon-btn" style="width:28px;height:28px" title="Exportar CSV" '+(dias.length?'onclick="exportSpCsv()"':'disabled')+'>'+icon('download',13)+'</button>'+fxCheiaBtn('sp')+'</div></div>';
   h+='<div class="tbl-wrap sp-wrap"><table class="tbl sp-tbl"><thead><tr><th style="min-width:200px">Data</th><th class="num">Entradas</th><th class="num">Saídas</th><th class="num">Geração de Caixa</th><th class="num">Saldo Previsto</th></tr></thead><tbody>';
   if(!dias.length) h+='<tr><td colspan="5"><div class="empty" style="padding:26px"><div class="t1">Nenhum título no período</div><div class="t2">Não há vencimentos em aberto entre hoje e o fim do período selecionado.</div></div></td></tr>';
   dias.forEach(d2=>{
@@ -4755,8 +4762,8 @@ function renderTitulos(tipo){
           h+='<tr class="tit-grp"><td colspan="'+(5+(temDoc?1:0)+(temCentro?1:0)+(sel?1:0))+'">'+g+'<span>'+n.length+' · '+money(soma(n),true)+'</span></td></tr>'; grupoAnt=g; }
       }
       const st = t._st, cls = st==='Vencido'?'st-vencido':st==='Parcial'?'st-parcial':(st==='Pago'||st==='Recebido')?(pagar?'st-pago':'st-recebido'):'st-aberto';
-      h+='<tr class="hoverable'+(sel&&CP_SEL[t.uid]?' cp-sel':'')+'" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')">'+(sel?'<td class="cp-selcol" onclick="event.stopPropagation()">'+(t.uid?'<input type="checkbox" '+(CP_SEL[t.uid]?'checked ':'')+'onchange="cpSelUm(\''+t.uid+'\',this.checked,this)">':'')+'</td>':'')+'<td class="tit-d">'+fdate(fil==='liq'&&dLiq(t)?dLiq(t):t.venc)+'</td><td class="tit-f">'+esc(t.forn||t.cli||'—')+(t.ctrl?cpMarcas(t):'')+'</td>'+
-        (temDoc?'<td class="tit-s">'+esc(t.doc||'')+'</td>':'')+'<td class="tit-s">'+esc(catNomeT(t))+'</td>'+(temCentro?'<td class="tit-s">'+esc(t.centro||'')+'</td>':'')+
+      h+='<tr class="hoverable'+(sel&&CP_SEL[t.uid]?' cp-sel':'')+'" onclick="detTitulo(\''+t.id+'\',\''+tipo+'\')">'+(sel?'<td class="cp-selcol" onclick="event.stopPropagation()">'+(t.uid?'<input type="checkbox" '+(CP_SEL[t.uid]?'checked ':'')+'onchange="cpSelUm(\''+t.uid+'\',this.checked,this)">':'')+'</td>':'')+'<td class="tit-d">'+fdate(fil==='liq'&&dLiq(t)?dLiq(t):t.venc)+'</td><td class="tit-f" title="'+escA(t.forn||t.cli)+'">'+esc(t.forn||t.cli||'—')+(t.ctrl?cpMarcas(t):'')+'</td>'+
+        (temDoc?'<td class="tit-s" title="'+escA(t.doc)+'">'+esc(t.doc||'')+'</td>':'')+'<td class="tit-s" title="'+escA(catNomeT(t))+'">'+esc(catNomeT(t))+'</td>'+(temCentro?'<td class="tit-s" title="'+escA(t.centro)+'">'+esc(t.centro||'')+'</td>':'')+
         '<td class="num">'+money(t.vprev,true)+(t.ctrl&&t.principal>0&&t.saldo>0?'<div class="cp-sub">saldo '+money(t.saldo,true)+'</div>':'')+'</td>'+(pagar?'<td><span class="status-badge '+cls+'">'+st+'</span></td>':'')+'</tr>';
     });
     h+='</tbody></table></div>'+(ord.length>LIM?'<div class="tit-mais">Mostrando '+LIM+' de '+ord.length+' — use a busca ou o filtro de datas.</div>':'')+'</div>';
@@ -8499,7 +8506,14 @@ body.dark .rp-ia{background:#0F2026;border-color:#1D3B42}
 .seg button.on .tit-n{color:inherit;opacity:.7}
 .tit-busca{padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);min-width:260px;font-size:13px}
 .tit-wrap{max-height:calc(100vh - 230px);overflow:auto}
-.tit-tbl th.tit-wd{width:110px}.tit-tbl th.tit-wdoc{width:110px}.tit-tbl th.tit-wcat{width:24%}.tit-tbl th.tit-wcen{width:15%}.tit-tbl th.tit-wval{width:130px}.tit-tbl th.tit-wst{width:96px}
+.tit-tbl th.tit-wd{width:122px}.tit-tbl th.tit-wdoc{width:126px}.tit-tbl th.tit-wcat{width:20%}.tit-tbl th.tit-wcen{width:12%}.tit-tbl th.tit-wval{width:122px}.tit-tbl th.tit-wst{width:118px}
+/* 29/12: a lista cabe na largura da tela (sem rolagem para o lado). Larguras fixas pelo cabeçalho;
+   Fornecedor fica com o que sobra e textos longos terminam em "…" (o nome inteiro aparece ao passar o mouse). */
+.tit-tbl{table-layout:fixed;width:100%}
+.tit-tbl th.cp-selcol{width:34px}
+.tit-tbl td{overflow:hidden;text-overflow:ellipsis}
+.tit-tbl th{overflow:hidden;text-overflow:ellipsis}
+.tit-tbl tr.tit-grp td{overflow:visible}
 .tit-cheia{position:fixed;inset:0;z-index:35;background:var(--bg);padding:16px 22px;overflow:auto}
 .tit-cheia .tit-wrap{max-height:calc(100vh - 130px)}
 .cp-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid rgba(217,119,6,.35);background:var(--warn-soft);color:var(--warn);border-radius:999px;padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}
@@ -8515,6 +8529,12 @@ body.dark .tit-tbl tr.tit-grp td{background:#0F1720}
 
 /* ---------- Fluxo: previsão diária compacta ---------- */
 .sp-wrap{max-height:460px;overflow:auto}
+.fx-cheia{position:fixed;inset:0;z-index:35;margin:0 !important;border-radius:0 !important;display:flex;flex-direction:column;padding:6px 10px}
+.fx-cheia .tbl-wrap{max-height:none;flex:1;min-height:0;overflow:auto}
+body.fx-cheia-on{overflow:hidden}
+.fx-dem tbody td:first-child,.fx-dem thead th:first-child{position:sticky;left:0;z-index:1}
+.fx-dem tbody tr:not(.row-total):not(.row-sub) td:first-child{background:var(--surface)}
+.fx-dem thead th:first-child{z-index:3}
 .sp-tbl td{padding:6px 14px;font-size:12.5px}
 .sp-tbl tr.sp-dia td{font-weight:400}
 .sp-tbl .sp-sem{color:var(--text2);font-size:11px;margin-left:4px}
@@ -12343,6 +12363,7 @@ function render(){
   aplicarRotaInicial();
   if(currentUser && !podeVer(state.view)){ state.view = PERFIS[state.role].mods[0]; state.adminPage = null; }
   gravarRota(); sincPeriodo();
+  if(state.fxCheia && state.view!=='fluxo'){ state.fxCheia=null; document.body.classList.remove('fx-cheia-on'); }
   if(COB.emp && COB.emp!==state.empresa){ COB.emp=null; COB.boletos=[]; }
   if(REC.emp && REC.emp!==state.empresa){ REC.emp=null; REC.papel=null; recPapelCarregar().then(render); }
   if(RH.emp && RH.emp!==state.empresa){ RH.emp=null; RH.pode=false; rhPapelCarregar().then(render); }
