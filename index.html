@@ -3469,6 +3469,45 @@ function drillCol(code,ci){
   const col=FLUXO_COLS[ci];
   drill(code, col.m!=null?col.m:col.m0);
 }
+/* ---------- Simular pagamento: "consigo pagar R$ X no dia D?" ----------
+   Só consulta: usa a mesma previsão diária do card "Previsão diária de caixa" (cenário provável),
+   soma a saída simulada no dia e mostra o saldo do dia e o menor saldo dos 45 dias seguintes. Nada é lançado. */
+const FXSIM = {valor:'', data:''};
+function fxSimPrev(fimIso){
+  const k = ['spQuick','spIniCustom','spFimCustom','spStatus','spCenario'], bak = {}; k.forEach(x=>bak[x]=state[x]);
+  Object.assign(state, {spQuick:'custom', spIniCustom:isoDate(hojeReal()), spFimCustom:fimIso, spStatus:'Todos', spCenario:'provavel'});
+  let dias = []; try{ dias = spLinhas(); } finally { k.forEach(x=>state[x]=bak[x]); }
+  return {s0:saldoAtual(), dias:dias.map(d=>({iso:isoDate(d.data), saldo:d.saldo}))};
+}
+function fxSimSaldo(pv, iso){ let s = pv.s0; for(const d of pv.dias){ if(d.iso<=iso) s = d.saldo; else break; } return s; }
+/* menor saldo de "iso" até "fim", com a saída simulada a partir de "iso" */
+function fxSimMenor(pv, iso, fim, valor){
+  let r = {v:fxSimSaldo(pv, iso)-valor, iso};
+  pv.dias.forEach(d=>{ if(d.iso>iso && d.iso<=fim && d.saldo-valor<r.v) r = {v:d.saldo-valor, iso:d.iso}; });
+  return r;
+}
+function fxSimCard(){
+  const hoje = isoDate(hojeReal()), valor = parseValorBR(FXSIM.valor||''), data = FXSIM.data;
+  let h = '<div class="card" style="padding:14px 16px;margin:-4px 0 16px"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">'+
+    '<div style="font-weight:600;align-self:center;margin-right:4px">Consigo pagar?</div>'+
+    '<div class="field" style="margin:0;max-width:160px"><label>Valor</label><input id="fxSimV" placeholder="0,00" value="'+esc(FXSIM.valor)+'" onchange="FXSIM.valor=this.value;render()"></div>'+
+    '<div class="field" style="margin:0"><label>Data</label><input type="date" id="fxSimD" min="'+hoje+'" value="'+esc(data)+'" onchange="FXSIM.data=this.value;render()"></div>'+
+    (FXSIM.valor||data?'<button class="btn sm ghost" onclick="FXSIM.valor=\'\';FXSIM.data=\'\';render()">Limpar</button>':'');
+  if(!(valor>0) || !data){ return h+'<div class="cp-sub" style="align-self:center">Informe valor e data para ver o saldo previsto (nada é lançado).</div></div></div>'; }
+  const dia = data<hoje ? hoje : data, fim = isoDate(new Date(parseYMD(dia).getTime()+45*86400000)), pv = fxSimPrev(fim);
+  const antes = fxSimSaldo(pv, dia), depois = antes-valor, menor = fxSimMenor(pv, dia, fim, valor), ok = menor.v >= -0.005;
+  let sug = '';
+  if(!ok){ for(let i=1;i<=90 && !sug;i++){ const dt = new Date(parseYMD(dia).getTime()+i*86400000), iso = isoDate(dt);
+    if(dt.getDay()===0||dt.getDay()===6) continue; const f2 = isoDate(new Date(dt.getTime()+45*86400000)), p2 = fxSimPrev(f2);
+    if(fxSimMenor(p2, iso, f2, valor).v >= -0.005) sug = iso; } }
+  const br = iso=>iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4), cor = v=>v<0?'var(--neg)':'var(--pos)';
+  h += '<div style="display:flex;gap:22px;flex-wrap:wrap;align-items:flex-end;font-size:13px">'+
+    '<div><div class="cp-sub">Saldo previsto em '+br(dia)+'</div><b>'+money(antes,true)+'</b></div>'+
+    '<div><div class="cp-sub">Depois do pagamento</div><b style="color:'+cor(depois)+'">'+money(depois,true)+'</b></div>'+
+    '<div><div class="cp-sub">Menor saldo até '+br(fim)+'</div><b style="color:'+cor(menor.v)+'">'+money(menor.v,true)+'</b> <small>em '+br(menor.iso)+'</small></div>'+
+    '<div style="font-weight:600;color:'+(ok?'var(--pos)':'var(--neg)')+'">'+(ok?'✓ Cabe nessa data':'✗ Não cabe nessa data'+(sug?' · primeira data que cabe: '+br(sug):''))+'</div></div>';
+  return h+'</div></div>';
+}
 function renderFluxo(){
   const reg = state.regime==='pxr'?'proj':state.regime;
   const cols = fluxoColunas(); FLUXO_COLS=cols;
@@ -3495,6 +3534,7 @@ function renderFluxo(){
   h+=kpi('Saídas Previstas',money(sp.sai,true),null,'títulos em aberto a partir de hoje','neg');
   h+=kpi('Saldo Final Previsto',money(sp.saldoFinal,true),null,'até '+esc(state.periodoLabel),sp.saldoFinal<0?'neg':sp.saldoFinal>0?'pos':'zero');
   h+='</div>';
+  h+=fxSimCard();
   const fora=BASES[state.empresa].foraFluxo||[];
   if(fora.length) h+='<div style="display:flex;gap:16px;flex-wrap:wrap;margin:-4px 0 14px;font-size:12px;color:var(--text2)">'+
     fora.map(c=>'<span>'+icon('wallet',12)+' '+esc(c.nome)+': <b style="color:var(--text)">'+money(c.saldo,true)+'</b> '+
