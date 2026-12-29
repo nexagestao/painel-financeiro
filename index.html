@@ -11887,8 +11887,22 @@ function rotOcorre(t, dt, iso){
   // mensal: dia 29, 30 ou 31 cai no último dia dos meses mais curtos
   return dt.getDate()===Math.min(+t.data.slice(8,10), new Date(dt.getFullYear(), dt.getMonth()+1, 0).getDate());
 }
-/* Tudo o que a pessoa selecionada tem no dia. "ch" identifica o item nos cliques. */
+/* Tudo o que a pessoa selecionada tem no dia. "ch" identifica o item nos cliques.
+   Fim de semana: o que cairia no sábado ou no domingo é ANTECIPADO para a sexta anterior
+   (só as rotinas de "todos os dias" continuam no próprio dia). O item guarda a data original em "nat",
+   que segue sendo a chave do feito; "iso" passa a ser a sexta (atraso e "era para" contam dela). */
 function rotItens(dt){
+  const ds = dt.getDay();
+  if(ds===0 || ds===6) return rotItensNat(dt).filter(x=>x.diario);
+  let L = rotItensNat(dt);
+  if(ds===5){
+    const iso = isoDate(dt), ant = [1,2].flatMap(k=>rotItensNat(new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()+k)).filter(x=>!x.diario))
+      .map(x=>Object.assign(x, {nat:x.iso, iso, antecipado:true}));
+    L = L.filter(x=>!x.diario).concat(ant, L.filter(x=>x.diario));
+  }
+  return L;
+}
+function rotItensNat(dt){
   const iso = isoDate(dt), r = rotResp(), L = [];
   ROT.tar.forEach(t=>{ if((!r || t.responsavel===r) && rotOcorre(t, dt, iso)){
     const f = t.repete==='nao' ? (t.feito?t:null) : ROT.feitas[t.id+'|'+iso];
@@ -11972,10 +11986,10 @@ function rotAcoes(t, iso){
 }
 function rotLinha(x, atrasada){
   const quem = [x.venc?x.quem:'', rotResp()?'':x.resp].filter(Boolean).map(esc).join(' · ');
-  const tx = '<b>'+(x.venc?'Vencimento '+rotDM(x.venc):esc(x.n))+'</b>'+(quem?' · '+quem:'')+(atrasada?' · <span class="rot-atr">era para '+rotDM(x.iso)+'</span>':'')+(!x.f&&ROT.and[x.ch]?' · <span class="rot-st">'+(ROT.and[x.ch].status==='travado'?'Travado':'Em andamento')+'</span>':'')+
+  const tx = '<b>'+(x.venc?'Vencimento '+rotDM(x.venc):esc(x.n))+'</b>'+(quem?' · '+quem:'')+(atrasada?' · <span class="rot-atr">era para '+rotDM(x.iso)+'</span>':'')+(x.antecipado?' · <span class="rot-st">antecipado de '+['dom.','sáb.'][parseYMD(x.nat).getDay()?1:0]+' '+rotDM(x.nat)+'</span>':'')+(!x.f&&ROT.and[x.ch]?' · <span class="rot-st">'+(ROT.and[x.ch].status==='travado'?'Travado':'Em andamento')+'</span>':'')+
     '<small>'+(x.f?'Feito por '+esc(x.f.feito_por_nome||'—')+(x.f.feito_em?' em '+new Date(x.f.feito_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''):esc(x.msg))+'</small>';
   return '<div class="rot-li'+(x.f?' ok':'')+'"><input type="checkbox" aria-label="Marcar como feito: '+rotAttr(x.n)+'"'+(x.f?' checked':'')+' onchange="rotMarcar(\''+x.ch+'\')"><span class="rot-tag rot-'+x.k+'">'+x.tag+'</span>'+
-    (x.t?'<button class="rot-tx" title="Editar tarefa" onclick="rotTarefa(\''+x.t.id+'\',\''+x.iso+'\')">'+tx+'</button>'+rotAcoes(x.t, x.iso):'<span class="rot-tx">'+tx+'</span>')+'</div>';
+    (x.t?'<button class="rot-tx" title="Editar tarefa" onclick="rotTarefa(\''+x.t.id+'\',\''+(x.nat||x.iso)+'\')">'+tx+'</button>'+rotAcoes(x.t, x.nat||x.iso):'<span class="rot-tx">'+tx+'</span>')+'</div>';
 }
 /* Não feitas dos últimos 60 dias. As diárias não acumulam: cada dia começa de novo. */
 function rotAtrasadas(hoje){
@@ -11994,7 +12008,7 @@ function rotKanbanHtml(){
   const col = x=>x.f?'feito':ROT.and[x.ch]?ROT.and[x.ch].status:'fazer';
   const card = x=>{ const c = col(x), atr = !x.f && x.iso<hojeIso;
     return '<div class="rot-card'+(atr?' atr':'')+'" draggable="true" data-ch="'+x.ch+'" ondragstart="event.dataTransfer.setData(\'text/plain\',this.dataset.ch);event.dataTransfer.effectAllowed=\'move\';this.classList.add(\'arr\')" ondragend="this.classList.remove(\'arr\')">'+
-      '<div class="rot-cab"><span class="rot-tag rot-'+x.k+'">'+x.tag+'</span>'+(x.t?rotAcoes(x.t, x.iso):'')+'</div>'+
+      '<div class="rot-cab"><span class="rot-tag rot-'+x.k+'">'+x.tag+'</span>'+(x.t?rotAcoes(x.t, x.nat||x.iso):'')+'</div>'+
       '<b>'+(x.venc?x.quem+' · vencimento '+rotDM(x.venc):esc(x.n))+'</b>'+(x.msg?'<small>'+esc(x.msg)+'</small>':'')+
       '<div class="rot-pe"><span class="'+(atr?'rot-atr':'')+'">'+(atr?'Era para '+rotDM(x.iso):x.iso===hojeIso?'Hoje':rotDM(x.iso))+(rotResp()?'':' · '+esc(x.resp))+'</span>'+
       '<select class="select" aria-label="Mover: '+rotAttr(x.n)+'" onchange="rotMover(\''+x.ch+'\',this.value)">'+ROT_COLS.map(([k,n])=>'<option value="'+k+'"'+(k===c?' selected':'')+'>'+n+'</option>').join('')+'</select></div></div>'; };
@@ -12025,7 +12039,7 @@ function rotPainelHtml(){
     h += '<div class="rot-dia'+(iso===hojeIso?' hoje':'')+(fds?' fds':'')+'"><div class="rot-nl"><button class="rot-n" title="Ver o dia" aria-label="Ver '+fdate(dt)+'" onclick="rotDia(\''+iso+'\')">'+d+'</button><button class="rot-add" title="Nova tarefa neste dia" aria-label="Nova tarefa em '+fdate(dt)+'" onclick="rotTarefa(null,\''+iso+'\')">+</button></div>'+
       (di.length?'<button class="rot-ev rot-dr'+(df===di.length?' ok':'')+'" title="Abrir a lista do dia" onclick="rotDia(\''+iso+'\')"><b>'+(df===di.length?'✓ ':'')+'Rotina diária</b><span>'+df+' de '+di.length+' feitas</span></button>':'')+
       L.filter(x=>!x.diario).map(x=>{ const atr = !x.f && iso<hojeIso && (!x.venc || x.venc>=ROT_INICIO);
-        return (x.t?'<div class="rot-evw">':'')+'<button class="rot-ev rot-'+x.k+(x.f?' ok':'')+(atr?' atr':'')+'" aria-pressed="'+!!x.f+'" title="'+rotAttr((x.msg?x.msg+' — ':'')+(x.f?'feito por '+(x.f.feito_por_nome||'—')+'. Clique para desmarcar.':'clique para marcar como feito'))+'" onclick="rotMarcar(\''+x.ch+'\')"><b>'+(x.f?'✓ ':'')+esc(x.n)+'</b><span>'+(x.venc?'venc. '+rotDM(x.venc):r?'':esc(x.resp))+'</span></button>'+(x.t?rotAcoes(x.t, x.iso)+'</div>':''); }).join('')+'</div>';
+        return (x.t?'<div class="rot-evw">':'')+'<button class="rot-ev rot-'+x.k+(x.f?' ok':'')+(atr?' atr':'')+'" aria-pressed="'+!!x.f+'" title="'+rotAttr((x.msg?x.msg+' — ':'')+(x.f?'feito por '+(x.f.feito_por_nome||'—')+'. Clique para desmarcar.':'clique para marcar como feito'))+'" onclick="rotMarcar(\''+x.ch+'\')"><b>'+(x.f?'✓ ':'')+esc(x.n)+'</b><span>'+(x.venc?'venc. '+rotDM(x.venc):r?'':esc(x.resp))+'</span></button>'+(x.t?rotAcoes(x.t, x.nat||x.iso)+'</div>':''); }).join('')+'</div>';
   }
   h += '</div></div><div class="rot-leg">Clique em um item para marcar como feito, ou no número do dia para ver a lista completa. O lápis edita e a lixeira exclui a tarefa. Contorno vermelho: atrasada.'+
     (!r||r===ROT_COBRANCA?' Cobrança: <span class="rot-tag rot-rel">Relatório + boleto</span> 1, 4 e 5 dias depois do vencimento <span class="rot-tag rot-c1">1ª</span> 4 dias <span class="rot-tag rot-c2">2ª</span> 5 dias, último sem revistoria <span class="rot-tag rot-c3">3ª</span> 6 dias, já com revistoria.':'')+'</div></div>';
