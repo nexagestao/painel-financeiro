@@ -3475,7 +3475,44 @@ function drillCol(code,ci){
 /* ---------- Simular pagamento: "consigo pagar R$ X no dia D?" ----------
    Só consulta: usa a mesma previsão diária do card "Previsão diária de caixa" (cenário provável),
    soma a saída simulada no dia e mostra o saldo do dia e o menor saldo dos 45 dias seguintes. Nada é lançado. */
-const FXSIM = {valor:'', data:''};
+const FXSIM = {valor:'', data:'', lendo:'', erro:''};
+/* Lê valor e data de um pedido (texto colado ou o que o OCR leu do print): "R$ 250,75 | 13/01/2027". */
+function fxSimTexto(txt){
+  const t = String(txt||'').replace(/\u00a0/g,' ').replace(/R\s*\$\s*/gi,'R$ ');
+  const mv = t.match(/R\$ ?(\d{1,3}(?:[.\s]\d{3})*,\d{2}|\d+,\d{2})/), md = t.match(/(\d{2})\s*\/\s*(\d{2})\s*\/\s*(\d{4})/);
+  return {valor: mv ? mv[1].replace(/\s/g,'.') : '', data: md ? md[3]+'-'+md[2]+'-'+md[1] : ''};
+}
+function fxSimAplicar(txt, origem){
+  const r = fxSimTexto(txt);
+  if(!r.valor && !r.data){ FXSIM.erro = 'Não encontrei valor (R$) nem data no '+origem+'. Digite à mão.'; FXSIM.lendo=''; render(); return; }
+  if(r.valor) FXSIM.valor = r.valor; if(r.data) FXSIM.data = r.data;
+  FXSIM.erro = (!r.valor?'Não achei o valor no '+origem+'. ':'')+(!r.data?'Não achei a data no '+origem+'. ':''); FXSIM.lendo=''; render();
+}
+let FXSIM_OCR = null;
+function fxSimOcrLib(){
+  if(window.Tesseract) return Promise.resolve();
+  if(!FXSIM_OCR) FXSIM_OCR = new Promise((ok,err)=>{ const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    sc.onload = ok; sc.onerror = ()=>{ FXSIM_OCR = null; err(new Error('não carregou o leitor de imagem')); }; document.head.appendChild(sc); });
+  return FXSIM_OCR;
+}
+/* O print é lido aqui no navegador (OCR); a imagem não é enviada nem guardada. */
+async function fxSimImagem(file){
+  if(!file) return;
+  FXSIM.lendo = 'Lendo o print…'; FXSIM.erro = ''; render();
+  try{
+    await fxSimOcrLib();
+    const r = await Tesseract.recognize(file, 'por');
+    fxSimAplicar(r && r.data ? r.data.text : '', 'print');
+  }catch(e){ console.error(e); FXSIM.lendo=''; FXSIM.erro = 'Não consegui ler o print ('+(e.message||e)+'). Digite valor e data.'; render(); }
+}
+document.addEventListener('paste', e=>{
+  if(state.view!=='fluxo' || !$('fxSimV')) return;
+  const it = [...((e.clipboardData||{}).items||[])].find(i=>i.type && i.type.startsWith('image/'));
+  if(it){ e.preventDefault(); fxSimImagem(it.getAsFile()); return; }
+  const tg = e.target; if(tg && (tg.id==='fxSimV' || tg.id==='fxSimD')) return;
+  const txt = (e.clipboardData||window.clipboardData).getData('text');
+  if(txt && /R\s*\$/.test(txt)){ e.preventDefault(); fxSimAplicar(txt, 'texto'); }
+});
 function fxSimPrev(fimIso){
   const k = ['spQuick','spIniCustom','spFimCustom','spStatus','spCenario'], bak = {}; k.forEach(x=>bak[x]=state[x]);
   Object.assign(state, {spQuick:'custom', spIniCustom:isoDate(hojeReal()), spFimCustom:fimIso, spStatus:'Todos', spCenario:'provavel'});
@@ -3495,7 +3532,10 @@ function fxSimCard(){
     '<div style="font-weight:600;align-self:center;margin-right:4px">Consigo pagar?</div>'+
     '<div class="field" style="margin:0;max-width:160px"><label>Valor</label><input id="fxSimV" placeholder="0,00" value="'+esc(FXSIM.valor)+'" onchange="FXSIM.valor=this.value;render()"></div>'+
     '<div class="field" style="margin:0"><label>Data</label><input type="date" id="fxSimD" min="'+hoje+'" value="'+esc(data)+'" onchange="FXSIM.data=this.value;render()"></div>'+
-    (FXSIM.valor||data?'<button class="btn sm ghost" onclick="FXSIM.valor=\'\';FXSIM.data=\'\';render()">Limpar</button>':'');
+    '<label class="btn sm" style="cursor:pointer">📷 Print do pedido<input type="file" accept="image/*" style="display:none" onchange="fxSimImagem(this.files[0])"></label>'+
+    (FXSIM.valor||data?'<button class="btn sm ghost" onclick="FXSIM.valor=\'\';FXSIM.data=\'\';FXSIM.erro=\'\';render()">Limpar</button>':'')+
+    '</div><div class="cp-sub" style="margin:6px 0 0">'+(FXSIM.lendo?'<b>'+FXSIM.lendo+'</b>':FXSIM.erro?'<span style="color:var(--neg)">'+esc(FXSIM.erro)+'</span>':'Dica: copie o print do WhatsApp e aperte Ctrl+V aqui no Fluxo de Caixa (ou cole o texto do pedido).')+'</div>'+
+    '<div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:8px">';
   if(!(valor>0) || !data){ return h+'<div class="cp-sub" style="align-self:center">Informe valor e data para ver o saldo previsto (nada é lançado).</div></div></div>'; }
   const dia = data<hoje ? hoje : data, fim = isoDate(new Date(parseYMD(dia).getTime()+45*86400000)), pv = fxSimPrev(fim);
   const antes = fxSimSaldo(pv, dia), depois = antes-valor, menor = fxSimMenor(pv, dia, fim, valor), ok = menor.v >= -0.005;
