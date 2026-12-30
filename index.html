@@ -4708,10 +4708,10 @@ async function cpExportar(fmt){
   const n2 = v=>Math.round((Number(v)||0)*100)/100;
   const rows = ord.map(t=>{
     const pago = n2(t.vpago), saldo = t.ctrl && t.saldo!=null ? n2(t.saldo) : ((t._st==='Pago')?0:n2(t.vprev));
-    return [fdate(t.venc), dLiq(t)?fdate(dLiq(t)):'', t.forn||'', t.doc||'', t.conta||'', catNomeT(t), t.centro||'', t.depto||'', t.coop||'', t.placa||'', t.desc||'', n2(t.vprev), pago, saldo, t._st];
+    return [fdate(t.venc), dLiq(t)?fdate(dLiq(t)):'', t.forn||'', t.doc||'', t.conta||'', catNomeT(t), t.centro||'', t.depto||'', t.coop||'', t.placa||'', (t.lx&&t.lx.placa_terceiro)||'', t.desc||'', n2(t.vprev), pago, saldo, t._st];
   });
   const tot = c=>n2(rows.reduce((a,r)=>a+(Number(r[c])||0),0));
-  rows.push(['Total ('+ord.length+')','','','','','','','','','','',tot(11),tot(12),tot(13),'']);
+  rows.push(['Total ('+ord.length+')','','','','','','','','','','','',tot(12),tot(13),tot(14),'']);
   const filNome = {aberto:'Em aberto', vencido:'Vencidos', liq:'Pagos', todos:'Todos'}[fil]||fil;
   const partes = [filNome];
   if(state.titBusca) partes.push('busca "'+state.titBusca.trim()+'"');
@@ -4719,10 +4719,10 @@ async function cpExportar(fmt){
   else partes.push(state.periodoLabel);
   const rep = {title:'Contas a Pagar', sub:partes.join(' · '), filename:reportFilename('Contas_a_Pagar_'+filNome.replace(/\s+/g,'_')),
     sections:[{heading:'Contas a Pagar — '+filNome,
-      cols:['Vencimento','Pagamento','Fornecedor','Documento','Código','Categoria','Centro','Departamento','Cooperativa','Placa','Descrição','Valor','Valor pago','Saldo','Status'],
-      moneyCols:[11,12,13], rows}]};
+      cols:['Vencimento','Pagamento','Fornecedor','Documento','Código','Categoria','Centro','Departamento','Cooperativa','Placa','Placa do terceiro','Descrição','Valor','Valor pago','Saldo','Status'],
+      moneyCols:[12,13,14], rows}]};
   if(fmt==='pdf'){ // no PDF, colunas que cabem na folha
-    const keep = [0,1,2,3,5,8,9,11,12,14];
+    const keep = [0,1,2,3,5,8,9,12,13,15];
     rep.sections[0] = Object.assign({}, rep.sections[0], {cols:keep.map(i=>rep.sections[0].cols[i]), rows:rows.map(r=>keep.map(i=>r[i])), moneyCols:[7,8]});
   }
   try{
@@ -4765,7 +4765,7 @@ function renderTitulos(tipo){
   const dLiq = t=>pagar?t.pgto:t.rec;
   const liqMes = liq.filter(t=>dLiq(t) && dLiq(t).getMonth()===hoje.getMonth() && dLiq(t).getFullYear()===hoje.getFullYear());
   const lista = (fil==='aberto'?aberto:fil==='vencido'?vencidos:fil==='liq'?liq:base)
-    .filter(t=>!busca || ((t.forn||t.cli||'')+' '+catNomeT(t)+' '+(t.placa||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
+    .filter(t=>!busca || ((t.forn||t.cli||'')+' '+catNomeT(t)+' '+(t.placa||'')+' '+((t.lx&&t.lx.placa_terceiro)||'')+' '+(t.doc||'')+' '+(t.depto||'')+' '+(t.coop||'')+' '+(t.desc||'')).toLowerCase().includes(busca));
   if(pagar) CP_EXPORT = {lista, fil, dLiq};
 
   let h=pageHead(pagar?'Contas a Pagar':'Contas a Receber','', (pagar && cpPodeOperar()) ? '<button class="btn primary" onclick="cpForm()">'+icon('plus',14)+' Nova despesa</button>' : '');
@@ -5311,6 +5311,7 @@ function cpDetalhe(uid){
   const pend = cpPend(t);
   if(pend.length) h = h.replace('<div class="drawer-body">','<div class="drawer-body"><div class="cp-alert">'+icon('alert',14)+'<span>Dados obrigatórios pendentes para esta categoria: <b>'+pend.map(k=>CP_CAMPO_NOME[k]).join(', ')+'</b>.'+(op?' Clique em Editar para completar.':'')+'</span></div>');
   if(x.placa) h+=li('Placa', esc(x.placa));
+  if(x.placa_terceiro) h+=li('Placa do terceiro', esc(x.placa_terceiro));
   if(t.coop) h+=li('Cooperativa', esc(t.coop));
   if(x.voluntario) h+=li('Voluntário', esc(x.voluntario));
   if(x.associado) h+=li('Associado', esc(x.associado));
@@ -5421,7 +5422,7 @@ function cpSerieLista(uid){
 const CP_HIST_ROT = {descricao:'Descrição', fornecedor:'Fornecedor', fornecedor_id:'Fornecedor (cadastro)', conta_codigo:'Categoria', departamento_id:'Departamento',
   competencia_data:'Competência', competencia:'Competência', emissao:'Emissão', vencimento:'Vencimento', valor_previsto:'Valor', valor_pago:'Valor pago', pagamento:'Data do pagamento',
   juros:'Juros', multa:'Multa', desconto:'Desconto', status:'Situação', nota_fiscal:'Nota fiscal', doc_situacao:'Documento fiscal', etapa:'Etapa', banco:'Forma de pagamento',
-  conta_bancaria_id:'Conta de pagamento', linha_digitavel:'Linha digitável', placa:'Placa', cooperativa:'Cooperativa', voluntario:'Voluntário', associado:'Associado',
+  conta_bancaria_id:'Conta de pagamento', linha_digitavel:'Linha digitável', placa:'Placa', placa_terceiro:'Placa do terceiro', cooperativa:'Cooperativa', voluntario:'Voluntário', associado:'Associado',
   rateio:'Rateio (cooperativas ou placas)', rateio_categorias:'Rateio por categoria', cooperativa_rateio:'Rateio (cooperativas)', responsavel:'Responsável', anexo_url:'Link do documento', observacao:'Observações',
   documento:'Documento', parcela_num:'Parcela', parcela_total:'Total de parcelas', serie_id:'Repetição', cancelamento_motivo:'Motivo do cancelamento',
   data_pagamento:'Data do pagamento', valor_principal:'Valor principal', valor_total:'Valor total', forma_pagamento:'Forma de pagamento', comprovante_url:'Comprovante',
@@ -5707,7 +5708,7 @@ async function cpDuplicar(uid){   // nova conta com os mesmos dados (sem pagamen
   const x = t.x, set = (id,v)=>{ if($(id) && v!=null) $(id).value = v; };
   set('cpForn', t.forn); set('cpDesc', x.descricao||''); set('cpConta', t.conta); set('cpValor', String(t.vprev.toFixed(2)).replace('.',','));
   set('cpContaPg', x.conta_bancaria_id||''); set('cpDep', x.departamento_id||''); set('cpEtapa', x.etapa||''); set('cpResp', x.responsavel||'');
-  set('cpForma', t.banco||''); set('cpPlaca', x.placa||''); set('cpCoop', t.coop||''); set('cpVol', x.voluntario||''); set('cpAssoc', x.associado||''); set('cpObs', x.observacao||'');
+  set('cpForma', t.banco||''); set('cpPlaca', x.placa||''); set('cpPlacaTerc', x.placa_terceiro||''); set('cpCoop', t.coop||''); set('cpVol', x.voluntario||''); set('cpAssoc', x.associado||''); set('cpObs', x.observacao||'');
   if(t.rcat && $('cpRcOn')){ CP_RC = t.rcat.map(z=>({conta:z.conta, valor:Number(z.valor)||0})); $('cpRcOn').checked = true; cpRcRender(); }
   cpZeroKmSync(); cpFornInfo(); cpObrigUI();
   toast('Cópia aberta: informe o vencimento e salve');
@@ -5872,6 +5873,7 @@ function cpCamposCoopHtml(t, x){
           fld('cpAssoc','<span data-ob="associado">Associado</span>', x.associado||'').replace('id="cpAssoc"','id="cpAssoc" list="cpAssocDL" autocomplete="off" oninput="cpAssocSugerir(this)" onchange="cpAssocBusca(true,true)"'));
   h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:-4px 0 8px;cursor:pointer"><input type="checkbox" id="cpZeroKm" onchange="cpZeroKm()"'+(cpNormPlaca(x.placa)==='0KM'?' checked':'')+'> Veículo 0km (ainda sem placa): cooperativa e voluntário vêm pelo associado</label>';
   h += '<div id="cpPlacaInfo" style="margin:-4px 0 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"></div></div>';
+  h += f2(fld('cpPlacaTerc','Placa do terceiro <span class="cp-sub" style="font-weight:400">(sinistro com terceiro)</span>', x.placa_terceiro||'').replace('id="cpPlacaTerc"','id="cpPlacaTerc" autocomplete="off" style="text-transform:uppercase"'), '');
   h += '<datalist id="cpAssocDL"></datalist><datalist id="cpVolDL">'+vols.map(v=>'<option value="'+esc(v.nome).replace(/"/g,'&quot;')+'">').join('')+'</datalist>';
   if(!(COOPS[state.empresa]||[]).length) h += '<div class="cp-sub" style="margin:-4px 0 10px">Nenhuma cooperativa cadastrada ainda: o campo fica livre. Cadastre em Administração › "Cooperativas, voluntários e placas" para padronizar.</div>';
   h += '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0 8px;cursor:pointer"><input type="checkbox" id="cpRatOn" onchange="cpRatToggle()"> Ratear o valor (entre cooperativas ou por placa — NF com várias placas)</label>';
@@ -6591,7 +6593,7 @@ async function cpSalvar(uid, confirmarDup, escopoEscolhido){
   const p = {empresa_id:EMPRESA_IDS[emp], id:uid||'', fornecedor:g('cpForn'), descricao:g('cpDesc'), conta_codigo:g('cpConta'),
     departamento_id:g('cpDep'), competencia_data:g('cpComp')?g('cpComp')+'-01':'', emissao:g('cpEmis'), vencimento:g('cpVenc'),
     valor_previsto:Math.round(valor*100)/100, nota_fiscal:g('cpNF'), doc_situacao:g('cpDocSit'), etapa:g('cpEtapa'),
-    forma_pagamento:g('cpForma'), conta_bancaria_id:g('cpContaPg'), linha_digitavel:g('cpLinha'), placa:g('cpPlaca'), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), responsavel:g('cpResp'),
+    forma_pagamento:g('cpForma'), conta_bancaria_id:g('cpContaPg'), linha_digitavel:g('cpLinha'), placa:g('cpPlaca'), placa_terceiro:cpNormPlaca(g('cpPlacaTerc')), cooperativa:g('cpCoop'), voluntario:g('cpVol'), associado:g('cpAssoc'), responsavel:g('cpResp'),
     rateio:rat, rateio_categorias:rcat, data_prevista:g('cpPrev'), anexo_url:g('cpAnexo'), observacao:g('cpObs'), escopo:escopoEscolhido||'esta', confirmar_duplicidade:!!confirmarDup};
   if(uid && !escopoEscolhido){
     const t0 = cpByUid(uid), prox = cpProximasDaSerie(t0);
@@ -12878,7 +12880,7 @@ async function hydrateEmpresaReal(emp){
 const COLS_PAGAR = 'id,fornecedor,conta_codigo,centro,banco,vencimento,pagamento,valor_previsto,valor_pago,status,cooperativa,regional,cooperativa_rateio,descricao,nota_fiscal,documento,placa,departamento_id,voluntario,associado,responsavel,anexo_url,observacao,origem,juros,multa,desconto,conc_grupo,conta_bancaria_id,cancelamento_motivo';
 // Colunas do novo Contas a Pagar (títulos com controle_pagamentos = true) — lidas
 // só para esses títulos, para não pesar a carga da Dunorte (~47 mil títulos).
-const COLS_PAGAR_CTRL = 'id,origem,created_by,updated_at,updated_by,documento,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at,rateio_categorias,data_prevista,rateio_pendente';
+const COLS_PAGAR_CTRL = 'id,origem,created_by,updated_at,updated_by,documento,voluntario,associado,rateio,conta_bancaria_id,linha_digitavel,fornecedor_id,departamento_id,competencia_data,emissao,descricao,nota_fiscal,placa,placa_terceiro,responsavel,doc_situacao,etapa,serie_id,parcela_num,parcela_total,observacao,anexo_url,juros,multa,desconto,cancelado_em,cancelamento_motivo,created_at,rateio_categorias,data_prevista,rateio_pendente';
 const CP_PGTOS = {}, DEPTOS = {};
 const COLS_RECEBER = 'id,codigo,cliente,conta_codigo,vencimento,recebimento,valor_previsto,valor_recebido,status,cooperativa,regional,cooperativa_rateio,origem,voluntario,conc_grupo,placa,associado';
 async function carregarEmpresaReal(emp){
@@ -12894,7 +12896,7 @@ async function carregarEmpresaReal(emp){
     sb.from('saldos_bancarios').select('*').eq('empresa_id', EMP_ID).order('data',{ascending:false}),
     // rateio_categorias (migração 31) e data_prevista (migração 33): enquanto não estiverem no banco, lê sem elas
     fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL, o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id'))
-      .catch(()=>fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL.replace(',data_prevista',''), o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')))
+      .catch(()=>fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL.replace(',placa_terceiro','').replace(',data_prevista',''), o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')))
       .catch(()=>fetchAllRows(o=>sb.from('titulos_pagar').select(COLS_PAGAR_CTRL.replace(',rateio_categorias','').replace(',data_prevista','').replace(',rateio_pendente',''), o).eq('empresa_id', EMP_ID).eq('controle_pagamentos', true).order('id')))
       .catch(e=>{ console.error(e); return []; }),
     fetchAllRows(o=>sb.from('pagar_pagamentos').select('*', o).eq('empresa_id', EMP_ID).order('id')).catch(e=>{ console.error(e); return []; }),
