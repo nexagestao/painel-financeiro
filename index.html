@@ -3573,7 +3573,7 @@ function fxSimMenor(pv, iso, fim, valor){
 }
 function fxSimCard(){
   const hoje = isoDate(hojeReal()), valor = parseValorBR(FXSIM.valor||''), data = FXSIM.data;
-  let h = '<div class="card" style="padding:14px 16px;margin:-4px 0 16px"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">'+
+  let h = '<div class="card" style="padding:14px 16px"><div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">'+
     '<div style="font-weight:600;align-self:center;margin-right:4px">Consigo pagar?</div>'+
     '<div class="field" style="margin:0;max-width:160px"><label>Valor</label><input id="fxSimV" placeholder="0,00" value="'+esc(FXSIM.valor)+'" onchange="FXSIM.valor=this.value;render()"></div>'+
     '<div class="field" style="margin:0"><label>Data</label><input type="date" id="fxSimD" min="'+hoje+'" value="'+esc(data)+'" onchange="FXSIM.data=this.value;render()"></div>'+
@@ -3622,7 +3622,6 @@ function renderFluxo(){
   h+=kpi('Saídas Previstas',money(sp.sai,true),null,'títulos em aberto a partir de hoje','neg');
   h+=kpi('Saldo Final Previsto',money(sp.saldoFinal,true),null,'até '+esc(state.periodoLabel),sp.saldoFinal<0?'neg':sp.saldoFinal>0?'pos':'zero');
   h+='</div>';
-  h+=fxSimCard();
   const fora=BASES[state.empresa].foraFluxo||[];
   if(fora.length) h+='<div style="display:flex;gap:16px;flex-wrap:wrap;margin:-4px 0 14px;font-size:12px;color:var(--text2)">'+
     fora.map(c=>'<span>'+icon('wallet',12)+' '+esc(c.nome)+': <b style="color:var(--text)">'+money(c.saldo,true)+'</b> '+
@@ -3700,6 +3699,7 @@ function renderFluxo(){
   // — só gera alerta para Administrador (ver conciliacaoAlertas()).
   h+='<tr class="row-total"><td>Saldo Final</td>'+saldosCol.map(x=>'<td class="num">'+resultMoney(x.fim,true)+'</td>').join('')+'<td class="num total-highlight">'+resultMoney(saldosCol[saldosCol.length-1].fim,true)+'</td></tr>';
   h+='</tbody></table></div></div>';
+  h+='<div style="margin-top:16px">'+fxSimCard()+'</div>';   // Consigo pagar? no fim da tela
   $('content').innerHTML=h;
 }
 /* Tela cheia (29/12) da Previsão diária de caixa ('sp') e do Demonstrativo do Fluxo ('dem'):
