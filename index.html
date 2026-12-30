@@ -1271,7 +1271,7 @@ function closeAllPanels(){ closeDrawer(); $('modal').classList.remove('on'); $('
 function confirmDialog(opts){
   const danger = opts.danger!==false;
   const html = '<div class="modal-head"><div class="drawer-title">'+esc(opts.title)+'</div></div>'+
-    '<div class="modal-body"><p style="font-size:13px;color:var(--text2);line-height:1.5">'+esc(opts.msg)+'</p></div>'+
+    '<div class="modal-body"><p style="font-size:13px;color:var(--text2);line-height:1.5">'+(opts.msgHtml!=null?opts.msgHtml:esc(opts.msg))+'</p></div>'+
     '<div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Cancelar</button>'+
     '<button class="btn sm" id="confirmDialogBtn" style="background:'+(danger?'var(--neg)':'var(--accent)')+';color:#fff;border-color:'+(danger?'var(--neg)':'var(--accent)')+'">'+esc(opts.confirmLabel||'Confirmar')+'</button></div>';
   openModal(html);
@@ -12124,7 +12124,8 @@ async function renderRecComercial(){
   let h = pageHead('Comissões do Comercial', 'Recorrência, ajuda profissional (Paraná) e captação de cada consultor. Pagamento no mês seguinte: Paraná dia 20, demais dia 15. O comercial só vê depois de liberado.');
   h += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">'+
     '<div class="field" style="margin:0"><label>Mês de referência (boletos)</label><select class="select" onchange="RCOM.ref=this.value;render()">'+meses.map(m=>'<option value="'+m+'"'+(m===RCOM.ref?' selected':'')+'>'+recLb(m)+(m===rcomMesAtual()?' (em andamento)':'')+'</option>').join('')+'</select></div>'+
-    (ed?'<label class="btn sm" style="cursor:pointer">Importar ajuda profissional<input type="file" accept=".xlsx,.xls" style="display:none" onchange="rcomAjudaImportar(this.files[0]);this.value=\'\'"></label>':'')+
+    (ed?'<label class="btn sm" style="cursor:pointer" title="Ajuda profissional (planilha da Débora), planilha de comissões do Nexa (% / placas / R$ por placa) ou lista de adesões">Importar planilha<input type="file" accept=".xlsx,.xls,.csv" multiple style="display:none" onchange="rcomImportar(this.files);this.value=\'\'"></label>':'')+
+    '<button class="btn sm ghost" onclick="rcomExportarModelo()">Baixar planilha</button>'+
     (ed?'<button class="btn sm" onclick="rcomSalvar()">Salvar apuração</button>':'')+
     (adm?(lib?'<button class="btn sm ghost" onclick="rcomLiberar(false)">Desfazer liberação</button>':'<button class="btn sm primary" onclick="rcomLiberar(true)"'+(emAndamento?' disabled title="O mês ainda está em andamento"':'')+'>Liberar para o comercial</button>'):'')+
     '<button class="btn sm ghost" onclick="rcomCarregar(true).then(render)">Atualizar</button></div>';
@@ -12225,10 +12226,10 @@ function rcomLerAjuda(wb){
     placa:cpNormPlaca(r[iPlaca]), associado:r[iNome]||'', cooperativa:String(r[iCoop]||'').trim(), voluntario:String(r[iVol]||'').trim(), valor:rhNum(r[iVal])||0, pago:pagas.has(cpNormPlaca(r[iPlaca]))}));
   return {itens, resumo, pagas:pagas.size};
 }
-async function rcomAjudaImportar(f){
+async function rcomAjudaImportar(f, wbJa){
   if(!f) return;
   try{
-    const wb = XLSX.read(await f.arrayBuffer(), {type:'array', cellDates:true}), r = rcomLerAjuda(wb);
+    const wb = wbJa || XLSX.read(await f.arrayBuffer(), {type:'array', cellDates:true}), r = rcomLerAjuda(wb);
     const soma = Math.round(r.itens.filter(i=>i.pago).reduce((s,i)=>s+i.valor,0)*100)/100, comp = rcomMesAdd(RCOM.ref,1);
     const bate = r.resumo==null ? '' : (Math.abs(r.resumo-soma)<0.01 ? ' Bate com o resumo da planilha ('+money(r.resumo,true)+').' : ' ATENÇÃO: o resumo da planilha diz '+money(r.resumo,true)+'.');
     confirmDialog({title:'Ajuda profissional de '+recLb(RCOM.ref), danger:false, confirmLabel:'Importar',
@@ -12238,6 +12239,97 @@ async function rcomAjudaImportar(f){
         if(error){ cpRpcErro(error); return; }
         await rcomCarregar(true); await rcomSalvar(true); toast('Ajuda profissional importada'); render(); }});
   }catch(e){ console.error(e); toast(e.message||'Não consegui ler a planilha'); }
+}
+/* Importação única: reconhece o tipo de planilha e mostra o que vai mudar antes de gravar.
+   - Ajuda profissional: planilha da Débora (aba de veículos + aba de boletos pagos).
+   - Planilha do Nexa (botão "Baixar planilha"): % de recorrência, placas captadas e R$ por placa de cada consultor.
+   - Captação: lista de adesões (uma linha por placa, com Voluntário); conta as placas de cada consultor,
+     só as cadastradas no mês de referência quando houver a coluna Data Cadastro. */
+function rcomExportarModelo(){
+  const L = rcomLinhas().filter(r=>!r.semVol), wb = XLSX.utils.book_new();
+  const aoa = [['Cooperativa','Consultor','% recorrência','Placas captadas','R$ por placa','Boletos recebidos','Valor recebido','Ajuda profissional','Total']]
+    .concat(L.map(r=>[r.coop, r.vol, r.pct||'', r.placas||'', r.porPlaca||'', r.boletos, r.base, r.ajuda, r.total]));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Comissões');
+  XLSX.writeFile(wb, 'comissoes_'+RCOM.ref+'.xlsx');
+}
+function rcomLerTabela(wb){
+  const N = s=>bolNorm(s);
+  for(const n of wb.SheetNames){
+    const L = XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, raw:true, defval:null});
+    const ih = L.findIndex(r=>r && r.map(N).some(c=>c==='CONSULTOR' || c==='VOLUNTARIO'));
+    if(ih<0) continue;
+    const c = L[ih].map(N), col = f=>c.findIndex(f);
+    const iV = col(x=>x==='CONSULTOR' || x==='VOLUNTARIO'), iPct = L[ih].findIndex(x=>/^\s*%|PERCENTUAL|^\s*RECORRENCIA\s*\(?%/i.test(String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,''))),
+      iPl = col(x=>/^PLACAS CAPTADAS|^QTD PLACAS|^PLACAS NOVAS/.test(x)), iPP = col(x=>/POR PLACA/.test(x));
+    if(iPct<0 && iPl<0 && iPP<0) continue;
+    const linhas = L.slice(ih+1).filter(r=>r && String(r[iV]||'').trim()).map(r=>({vol:String(r[iV]).trim(),
+      pct: iPct<0?null:(typeof r[iPct]==='number' && r[iPct]>0 && r[iPct]<1 ? Math.round(r[iPct]*10000)/100 : rhNum(r[iPct])), /* célula em formato % vem como fração (0,025 = 2,5%) */ placas: iPl<0?null:rhNum(r[iPl]), por_placa: iPP<0?null:rhNum(r[iPP])}));
+    return {tipo:'tabela', linhas};
+  }
+  return null;
+}
+function rcomLerAdesoes(wb){
+  const N = s=>bolNorm(s);
+  for(const n of wb.SheetNames){
+    const L = XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, raw:true, defval:null});
+    const ih = L.findIndex(r=>r && r.map(N).some(c=>c==='PLACA' || c==='PLACAS') && r.map(N).some(c=>c.startsWith('VOLUNTARIO')));
+    if(ih<0) continue;
+    const c = L[ih].map(N), iP = c.findIndex(x=>x==='PLACA' || x==='PLACAS'), iV = c.findIndex(x=>x.startsWith('VOLUNTARIO')),
+      iD = c.findIndex(x=>x.startsWith('DATA CADASTRO') || x.startsWith('DATA ADESAO') || x.startsWith('DATA DE ADESAO')), iC = c.findIndex(x=>x.startsWith('COOPERATIVA'));
+    const toIso = v=>{ if(v instanceof Date) return isoDate(v); const m = String(v||'').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? m[3]+'-'+m[2]+'-'+m[1] : ''; };
+    const vistos = new Set(), cont = {}; let fora = 0;
+    L.slice(ih+1).forEach(r=>{ if(!r) return; const p = cpNormPlaca(r[iP]), v = String(r[iV]||'').trim(); if(!p || !v || vistos.has(p)) return;
+      if(iD>=0){ const d = toIso(r[iD]); if(!d || d.slice(0,7)!==RCOM.ref){ fora++; return; } }
+      vistos.add(p); cont[v] = (cont[v]||0)+1; });
+    return {tipo:'adesoes', cont, total:vistos.size, fora, comData:iD>=0};
+  }
+  return null;
+}
+async function rcomImportar(files){
+  for(const f of [...(files||[])]){
+    let wb; try{ wb = XLSX.read(await f.arrayBuffer(), {type:'array', cellDates:true}); }catch(e){ toast('Não consegui abrir '+f.name); continue; }
+    let ajuda = null; try{ ajuda = rcomLerAjuda(wb); }catch(e){}
+    if(ajuda){ await rcomAjudaImportar(f, wb); return; }
+    const t = rcomLerTabela(wb); if(t){ rcomTabelaConfirmar(f, t); return; }
+    const a = rcomLerAdesoes(wb); if(a){ rcomAdesoesConfirmar(f, a); return; }
+    toast('Não reconheci '+f.name+': esperava a planilha da ajuda profissional, a planilha de comissões do Nexa ou uma lista de adesões com Placa e Voluntário.');
+  }
+}
+function rcomTabelaConfirmar(f, t){
+  const atual = new Map(rcomLinhas().map(r=>[bolNorm(r.vol), r])), mud = [], desc = [];
+  t.linhas.forEach(x=>{ const r = atual.get(bolNorm(x.vol)), vol = r ? r.vol : x.vol, m = {vol, campos:{}};
+    if(x.pct!=null && (!r || Number(r.pct)!==x.pct)) m.campos.pct = x.pct;
+    if(x.por_placa!=null && (!r || Number(r.porPlaca)!==x.por_placa)) m.campos.por_placa = x.por_placa;
+    if(x.placas!=null && (!r || Number(r.placas)!==x.placas)) m.campos.placas = Math.round(x.placas);
+    if(Object.keys(m.campos).length) mud.push(m); if(!r) desc.push(x.vol); });
+  if(!mud.length){ toast('Planilha lida: nada mudou em relação à tela'); return; }
+  const fmt = m=>esc(m.vol)+': '+Object.entries(m.campos).map(([k,v])=>(k==='pct'?String(v).replace('.',',')+'%':k==='placas'?v+' placa(s)':cpMoney(v)+'/placa')).join(', ');
+  confirmDialog({title:'Importar '+f.name, danger:false, confirmLabel:'Aplicar',
+    msgHtml:mud.length+' consultor(es) com mudança em '+recLb(RCOM.ref)+':<br>'+mud.slice(0,15).map(fmt).join('<br>')+(mud.length>15?'<br>… e mais '+(mud.length-15):'')+
+      (desc.length?'<br><br>Sem boletos no mês (entram mesmo assim): '+desc.slice(0,8).map(esc).join(', ')+(desc.length>8?'…':''):''),
+    onConfirm: async ()=>{ closeModal();
+      for(const m of mud){
+        if(m.campos.placas!=null) RCOM.placas[m.vol] = m.campos.placas;
+        const regra = {}; if(m.campos.pct!=null) regra.pct = m.campos.pct; if(m.campos.por_placa!=null) regra.por_placa = m.campos.por_placa;
+        if(Object.keys(regra).length){ const neg = await rcomGarantirNeg(m.vol); if(!neg) return;
+          const nr = Object.assign({}, neg.regra||{}, regra), { error } = await sb.from('rec_negociacoes').update({regra:nr, updated_at:new Date().toISOString()}).eq('id', neg.id);
+          if(error){ toast('Erro em '+m.vol+': '+error.message); return; } neg.regra = nr; }
+        else if(m.campos.placas!=null) await rcomGarantirNeg(m.vol);
+      }
+      await rcomSalvar(true); toast('Planilha aplicada: '+mud.length+' consultor(es)'); render(); }});
+}
+function rcomAdesoesConfirmar(f, a){
+  const ent = Object.entries(a.cont).sort((x,y)=>y[1]-x[1]);
+  if(!ent.length){ toast('Nenhuma placa de '+recLb(RCOM.ref)+' em '+f.name+(a.fora?' ('+a.fora+' de outros meses)':'')); return; }
+  const atual = new Map(rcomLinhas().map(r=>[bolNorm(r.vol), r]));
+  confirmDialog({title:'Captação de '+recLb(RCOM.ref), danger:false, confirmLabel:'Aplicar',
+    msgHtml:a.total+' placa(s) nova(s) de '+ent.length+' consultor(es)'+(a.comData?(a.fora?' ('+a.fora+' linha(s) de outros meses ignoradas)':''):' (a planilha não tem Data Cadastro: contei todas as linhas)')+':<br>'+
+      ent.slice(0,15).map(([v,n])=>{ const r = atual.get(bolNorm(v)); return esc(v)+': '+n+(r && r.porPlaca ? ' × '+cpMoney(r.porPlaca) : ' (sem R$ por placa definido)'); }).join('<br>')+(ent.length>15?'<br>… e mais '+(ent.length-15):'')+
+      '<br><br>Substitui as placas de captação de todos os consultores neste mês.',
+    onConfirm: async ()=>{ closeModal();
+      const nomes = new Map(rcomLinhas().map(r=>[bolNorm(r.vol), r.vol]));
+      RCOM.placas = {}; for(const [v,n] of ent){ const vol = nomes.get(bolNorm(v)) || v; RCOM.placas[vol] = n; await rcomGarantirNeg(vol); }
+      await rcomSalvar(true); toast('Captação aplicada'); render(); }});
 }
 /* ---------- visão do consultor ("Minha comissão"), exportação PDF / Excel ---------- */
 async function rcomDados(vol){
