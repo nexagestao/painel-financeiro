@@ -185,6 +185,7 @@ input,select,textarea{font-family:inherit;font-size:13px;color:var(--text)}
 .tbl{width:100%;border-collapse:collapse;font-size:12.5px}
 .tbl th{font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);white-space:nowrap;background:var(--surface);position:sticky;top:0;z-index:2}
 .tbl td{padding:8px 12px;border-bottom:1px solid var(--border);white-space:nowrap;height:var(--row-h)}
+.rcom-tbl td,.rcom-tbl th{padding:7px 8px}
 .tbl tr:last-child td{border-bottom:none}
 .tbl tr.hoverable:hover td{background:var(--bg);cursor:pointer}
 .tbl .num{text-align:right;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
@@ -1454,14 +1455,15 @@ const NAV = [
   {sec:'Recorrência', items:[
     {id:'rec_apuracao', n:'Apuração', ic:'wallet'},
     {id:'rec_conferencia', n:'Conferência', ic:'check'},
-    {id:'rec_negociacoes', n:'Negociações', ic:'file'}]},
+    {id:'rec_negociacoes', n:'Negociações', ic:'file'},
+    {id:'rec_comercial', n:'Comissões do Comercial', ic:'users'}]},
   {sec:'Administração', items:[{id:'admin', n:'Administração', ic:'settings'}]}
 ];
 /* Módulos liberados a um usuário específico, além do perfil dele (só vale no perfil real, não na simulação). */
 const MODS_EXTRA_USUARIO = {
   'b6fc2005-21b4-49eb-bb83-8e54607dcf86': ['pagar']   // Urania Maulaz (Diretoria) — Contas a Pagar
 };
-function podeVer(id){ if((id==='rotina' || id==='sinistro_aut') && state.empresa!=='AGIBENS') return false; if(id==='rh_painel') return !!(typeof RH!=='undefined' && RH.pode); if(String(id).startsWith('rec_')) return !!(typeof REC!=='undefined' && REC.papel); if(PERFIS[state.role].mods.includes(id)) return true; return !!(currentUser && state.role===currentUser.perfil && (MODS_EXTRA_USUARIO[currentUser.id]||[]).includes(id)); }
+function podeVer(id){ if((id==='rotina' || id==='sinistro_aut' || id==='rec_comercial') && state.empresa!=='AGIBENS') return false; if(id==='rh_painel') return !!(typeof RH!=='undefined' && RH.pode); if(String(id).startsWith('rec_')) return !!(typeof REC!=='undefined' && REC.papel); if(PERFIS[state.role].mods.includes(id)) return true; return !!(currentUser && state.role===currentUser.perfil && (MODS_EXTRA_USUARIO[currentUser.id]||[]).includes(id)); }
 function renderSidebar(){
   const e=EMPRESAS[state.empresa];
   const multiEmpresa=((currentUser&&currentUser.empresas)||[]).length>1;
@@ -11050,7 +11052,11 @@ async function recCarregar(force){
     fetchAllRows(o=>sb.from('rec_apuracoes').select('*', o).eq('empresa_id', id).order('competencia')),
     sb.from('rec_vendas').select('mes_ref,cooperativa,quantidade,novas,migracoes').eq('empresa_id', id)
   ]);
-  REC.negs = n.data||[]; REC.apu = a||[]; REC.vendas = v.data||[]; REC.emp = emp;
+  /* contratos dos consultores (Comissões do Comercial) ficam separados das negociações da Recorrência */
+  const ng = n.data||[], ap = a||[], com = new Set(ng.filter(x=>x.voluntario).map(x=>x.id));
+  REC.negs = ng.filter(x=>!com.has(x.id)); REC.apu = ap.filter(x=>!com.has(x.negociacao_id));
+  REC.negsCom = ng.filter(x=>com.has(x.id)); REC.apuCom = ap.filter(x=>com.has(x.negociacao_id));
+  REC.vendas = v.data||[]; REC.emp = emp;
 }
 const recNorm = s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
 const recMesAnt = c=>{ const [y,m]=c.split('-').map(Number); const d=new Date(y,m-2,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
@@ -12056,6 +12062,230 @@ async function sinReservar(id, outra){
   await recarregarBaseReal(emp);
   if(state.view==='sinistro_aut') renderSinistroAut();
 }
+/* =========================== COMISSÕES DO COMERCIAL (Agibens) ===========================
+   Por consultor (voluntário), dentro de cada cooperativa. Três partes:
+   - Recorrência: % do contrato × mensalidades (1.1.01) recebidas no mês de referência da carteira dele.
+   - Ajuda profissional (só Paraná): planilha da Débora; o Nexa refaz a conta (veículo com o produto
+     AJUDA PROFISSIONAL cuja placa teve boleto do mês BAIXADO) e grava os veículos em rec_ajuda_itens.
+   - Captação: placas novas × valor por placa do contrato (quantidade informada; depois virá do relatório de adesões).
+   Pagamento no mês seguinte: Paraná ("PR - …") dia 20; os demais dia 15.
+   Reaproveita rec_negociacoes (contrato) e rec_apuracoes (mês), com competencia = mês do PAGAMENTO.
+   O mês em andamento também aparece, como prévia, e vai se atualizando conforme os boletos entram. */
+const RCOM = {ref:null, emp:null, base:[], ajuda:[], placas:{}, carregando:false, aberto:{}};
+const rcomPR = c=>/^PR\s*-/i.test(String(c||'').trim());
+const rcomMesAdd = (ym, n)=>{ const [y,m] = ym.split('-').map(Number), d = new Date(y, m-1+n, 1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
+const rcomMesAtual = ()=>{ const h = hojeReal(); return h.getFullYear()+'-'+String(h.getMonth()+1).padStart(2,'0'); };
+function rcomPagto(ref, coop){ return rcomMesAdd(ref,1)+'-'+(rcomPR(coop)?'20':'15'); }
+function rcomNeg(vol){ return REC.negsCom.find(n=>n.voluntario===vol) || null; }
+async function rcomCarregar(force){
+  const emp = state.empresa, id = EMPRESA_IDS[emp];
+  if(!RCOM.ref) RCOM.ref = rcomMesAdd(rcomMesAtual(), -1);
+  if(!force && RCOM.emp===emp+'|'+RCOM.ref) return;
+  RCOM.carregando = true;
+  await recCarregar(true);
+  const comp = rcomMesAdd(RCOM.ref, 1);
+  const [b, a] = await Promise.all([
+    sb.rpc('rec_comercial_base', {p_empresa:id, p_mes:RCOM.ref}),
+    fetchAllRows(o=>sb.from('rec_ajuda_itens').select('cooperativa,voluntario,associado,placa,valor,pago,arquivo,importado_em', o).eq('empresa_id', id).eq('competencia', comp).order('id'))
+  ]);
+  if(b.error) console.error(b.error);
+  RCOM.base = b.data||[]; RCOM.ajuda = a||[]; RCOM.emp = emp+'|'+RCOM.ref; RCOM.carregando = false;
+  RCOM.placas = {}; REC.apuCom.filter(x=>x.competencia===comp).forEach(x=>{ const n = REC.negsCom.find(z=>z.id===x.negociacao_id); if(n && n.voluntario && x.captacao_placas!=null) RCOM.placas[n.voluntario] = x.captacao_placas; });
+}
+/* Uma linha por consultor, com as três partes e o total. */
+function rcomLinhas(){
+  const comp = rcomMesAdd(RCOM.ref, 1), m = new Map();
+  const get = (coop, vol)=>{ const k = vol||'(sem consultor)'; if(!m.has(k)) m.set(k, {vol:k, semVol:!vol, coops:{}, boletos:0, base:0, ajuda:0, ajudaVeic:0, ajudaNao:0}); const r = m.get(k); r.coops[coop] = (r.coops[coop]||0)+1; return r; };
+  RCOM.base.forEach(b=>{ const r = get(b.cooperativa, b.voluntario); r.boletos += b.boletos; r.base += Number(b.total)||0; r.coops[b.cooperativa] += b.boletos; });
+  RCOM.ajuda.forEach(a=>{ if(!rcomPR(a.cooperativa)) return; const r = get(a.cooperativa||'(sem cooperativa)', a.voluntario); if(a.pago){ r.ajuda += Number(a.valor)||0; r.ajudaVeic++; } else r.ajudaNao++; });
+  return [...m.values()].map(r=>{
+    r.coop = Object.entries(r.coops).sort((x,y)=>y[1]-x[1])[0][0];
+    const n = r.semVol ? null : rcomNeg(r.vol), rg = (n && n.regra) || {};
+    r.neg = n; r.pct = Number(rg.pct)||0; r.porPlaca = Number(rg.por_placa)||0;
+    r.placas = Number(RCOM.placas[r.vol])||0;
+    r.rec = Math.round(r.base*r.pct)/100; r.ajuda = Math.round(r.ajuda*100)/100; r.capt = Math.round(r.placas*r.porPlaca*100)/100;
+    r.total = Math.round((r.rec+r.ajuda+r.capt)*100)/100; r.pagto = rcomPagto(RCOM.ref, r.coop);
+    const ap = n && REC.apuCom.find(x=>x.competencia===comp && x.negociacao_id===n.id);
+    r.apu = ap || null; r.liberado = !!(ap && ap.conferencia==='liberado');
+    if(r.liberado){ r.rec = Number(ap.valor_recorrencia)||0; r.ajuda = Number(ap.ajuda)||0; r.capt = Number(ap.captacao)||0; r.placas = ap.captacao_placas||0; r.total = Number(ap.valor_receber)||0; r.base = Number(ap.valor_base)||r.base; if(ap.data_pagamento) r.pagto = ap.data_pagamento; }
+    return r;
+  }).sort((a,b)=>a.coop.localeCompare(b.coop)||b.total-a.total||a.vol.localeCompare(b.vol));
+}
+async function renderRecComercial(){
+  const emp = state.empresa;
+  if(emp!=='AGIBENS'){ $('content').innerHTML = pageHead('Comissões do Comercial')+'<div class="card"><div class="empty" style="padding:40px"><div class="t1">Disponível só para a Agibens</div></div></div>'; return; }
+  if(RCOM.emp!==emp+'|'+(RCOM.ref||'')){ $('content').innerHTML = pageHead('Comissões do Comercial')+'<div class="card"><div class="empty" style="padding:40px"><div class="t1">Carregando…</div></div></div>';
+    await rcomCarregar(); if(state.view!=='rec_comercial') return; }
+  const L = rcomLinhas(), ed = recPode('editar'), adm = REC.papel==='admin', comp = rcomMesAdd(RCOM.ref,1), emAndamento = RCOM.ref>=rcomMesAtual();
+  const tot = k=>L.reduce((s,r)=>s+r[k],0), d15 = L.filter(r=>!rcomPR(r.coop)).reduce((s,r)=>s+r.total,0), d20 = L.filter(r=>rcomPR(r.coop)).reduce((s,r)=>s+r.total,0);
+  const lib = L.filter(r=>r.liberado).length, semPct = L.filter(r=>!r.semVol && r.base>0 && !r.pct && !r.liberado).length;
+  const meses = []; for(let i=0;i<7;i++) meses.push(rcomMesAdd(rcomMesAtual(), -i));
+  const br = iso=>iso ? iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4) : '—';
+  let h = pageHead('Comissões do Comercial', 'Recorrência, ajuda profissional (Paraná) e captação de cada consultor. Pagamento no mês seguinte: Paraná dia 20, demais dia 15. O comercial só vê depois de liberado.');
+  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">'+
+    '<div class="field" style="margin:0"><label>Mês de referência (boletos)</label><select class="select" onchange="RCOM.ref=this.value;render()">'+meses.map(m=>'<option value="'+m+'"'+(m===RCOM.ref?' selected':'')+'>'+recLb(m)+(m===rcomMesAtual()?' (em andamento)':'')+'</option>').join('')+'</select></div>'+
+    (ed?'<label class="btn sm" style="cursor:pointer">Importar ajuda profissional<input type="file" accept=".xlsx,.xls" style="display:none" onchange="rcomAjudaImportar(this.files[0]);this.value=\'\'"></label>':'')+
+    (ed?'<button class="btn sm" onclick="rcomSalvar()">Salvar apuração</button>':'')+
+    (adm?(lib?'<button class="btn sm ghost" onclick="rcomLiberar(false)">Desfazer liberação</button>':'<button class="btn sm primary" onclick="rcomLiberar(true)"'+(emAndamento?' disabled title="O mês ainda está em andamento"':'')+'>Liberar para o comercial</button>'):'')+
+    '<button class="btn sm ghost" onclick="rcomCarregar(true).then(render)">Atualizar</button></div>';
+  h += '<div class="kpi-grid">'+
+    kpi('A pagar dia 15/'+comp.slice(5,7), money(d15,true), null, 'base geral', 'zero')+
+    kpi('A pagar dia 20/'+comp.slice(5,7), money(d20,true), null, 'Paraná', 'zero')+
+    kpi('Recorrência', money(tot('rec'),true), null, 'sobre '+money(tot('base'),true)+' recebidos', 'zero')+
+    kpi('Ajuda profissional + captação', money(tot('ajuda')+tot('capt'),true), null, RCOM.ajuda.length?RCOM.ajuda.filter(a=>a.pago).length+' veículo(s) pagos':'planilha não importada', 'zero')+'</div>';
+  if(emAndamento) h += '<div class="cp-alert" style="margin-bottom:12px">'+icon('alert',14)+'<span>'+recLb(RCOM.ref)+' está em andamento: os valores são uma prévia e sobem conforme os boletos são importados.</span></div>';
+  if(semPct) h += '<div class="cp-alert" style="margin-bottom:12px">'+icon('alert',14)+'<span>'+semPct+' consultor(es) com boletos e sem % de recorrência definido. Informe o % na coluna "%".</span></div>';
+  if(lib) h += '<div class="cp-sub" style="margin-bottom:10px"><span class="status-badge st-pago">Liberado</span> '+lib+' consultor(es) liberado(s) para '+recLb(RCOM.ref)+'. Os valores liberados não mudam sozinhos.</div>';
+  const grupos = {}; L.forEach(r=>(grupos[r.coop] = grupos[r.coop]||[]).push(r));
+  const inp = (vol,k,v,w)=>ed ? '<input class="select" style="width:'+(w||64)+'px;text-align:right;padding:4px 6px" value="'+(v?String(v).replace('.',','):'')+'" onchange="rcomCampo(\''+rotAttr(vol).replace(/'/g,"\\'")+'\',\''+k+'\',this.value)">' : (v||'—');
+  h += '<div class="card" style="padding:0"><div class="tbl-wrap"><table class="tbl rcom-tbl" style="font-size:12.5px"><thead><tr><th>Consultor</th><th class="num">Boletos</th><th class="num">Recebido</th><th class="num">%</th><th class="num">Recorrência</th><th class="num">Ajuda prof.</th><th class="num">Placas</th><th class="num">R$/placa</th><th class="num">Captação</th><th class="num">Total</th><th></th></tr></thead><tbody>';
+  Object.keys(grupos).forEach(c=>{
+    const g = grupos[c], st = g.reduce((s,r)=>s+r.total,0);
+    h += '<tr style="background:var(--bg2,#f4f6f8)"><td colspan="9"><b>'+esc(c)+'</b> <small style="color:var(--text2)">· '+g.length+' consultor(es)'+' · paga em '+br(rcomPagto(RCOM.ref,c))+'</small></td><td class="num"><b>'+cpMoney(st)+'</b></td><td></td></tr>';
+    g.forEach(r=>{ const v = r.vol, ro = r.liberado || r.semVol;
+      h += '<tr><td>'+esc(v)+(r.liberado?' <span class="status-badge st-pago">liberado</span>':'')+'</td><td class="num">'+r.boletos+'</td><td class="num">'+cpMoney(r.base)+'</td>'+
+        '<td class="num">'+(ro?(r.pct?String(r.pct).replace('.',',')+'%':'—'):inp(v,'pct',r.pct,48))+'</td><td class="num">'+cpMoney(r.rec)+'</td>'+
+        '<td class="num">'+(r.ajuda||r.ajudaVeic?cpMoney(r.ajuda)+' <small style="color:var(--text2)">('+r.ajudaVeic+')</small>':'—')+'</td>'+
+        '<td class="num">'+(ro?(r.placas||'—'):inp(v,'placas',r.placas,44))+'</td><td class="num">'+(ro?(r.porPlaca?cpMoney(r.porPlaca):'—'):inp(v,'por_placa',r.porPlaca,56))+'</td><td class="num">'+cpMoney(r.capt)+'</td>'+
+        '<td class="num"><b>'+cpMoney(r.total)+'</b></td>'+
+        '<td>'+(r.semVol?'':'<button class="btn sm ghost" title="Ver e exportar" onclick="rcomVer(\''+rotAttr(v).replace(/'/g,"\\'")+'\')">Ver</button>')+'</td></tr>'; });
+  });
+  h += '</tbody></table></div></div>';
+  if(RCOM.ajuda.length){ const a = RCOM.ajuda[0]; h += '<div class="cp-sub" style="margin-top:8px">Ajuda profissional: '+esc(a.arquivo||'')+' · '+RCOM.ajuda.length+' veículo(s), '+RCOM.ajuda.filter(x=>x.pago).length+' com boleto pago.</div>'; }
+  $('content').innerHTML = h;
+}
+async function rcomCampo(vol, k, v){
+  if(!recPode('editar')) return;
+  const n = k==='placas' ? Math.max(0, parseInt(String(v).replace(/\D/g,''),10)||0) : (parseValorBR(String(v||'0'))||0);
+  if(k==='placas'){ RCOM.placas[vol] = n; render(); return; }
+  const neg = await rcomGarantirNeg(vol); if(!neg) return;
+  const regra = Object.assign({}, neg.regra||{}, {[k]:n});
+  const { error } = await sb.from('rec_negociacoes').update({regra, updated_at:new Date().toISOString()}).eq('id', neg.id);
+  if(error){ toast('Erro: '+error.message); return; }
+  neg.regra = regra; render();
+}
+/* Contrato do consultor: uma linha em rec_negociacoes por voluntário (cria na primeira vez). */
+async function rcomGarantirNeg(vol){
+  let n = rcomNeg(vol); if(n) return n;
+  const L = rcomLinhas(), r = L.find(x=>x.vol===vol);
+  const { data, error } = await sb.from('rec_negociacoes').insert({empresa_id:EMPRESA_IDS[state.empresa], nome:vol, voluntario:vol, grupo:'variavel', cooperativas:r?[r.coop]:[], regra:{}, ativa:true}).select().single();
+  if(error){ toast('Erro ao criar o contrato de '+vol+': '+error.message); return null; }
+  REC.negsCom.push(data); return data;
+}
+async function rcomSalvar(silencioso){
+  if(!recPode('editar')) return false;
+  const comp = rcomMesAdd(RCOM.ref,1), L = rcomLinhas().filter(r=>!r.semVol && !r.liberado && (r.total>0 || r.base>0 || r.ajudaVeic));
+  for(const r of L){ if(!r.neg){ r.neg = await rcomGarantirNeg(r.vol); if(!r.neg) return false; } }
+  const up = L.map(r=>({empresa_id:EMPRESA_IDS[state.empresa], competencia:comp, negociacao_id:r.neg.id, valor_base:Math.round(r.base*100)/100, placas:r.placas||null,
+    valor_recorrencia:r.rec, ajuda:r.ajuda, captacao:r.capt, captacao_placas:r.placas||0, valor_calculado:r.total, valor_receber:r.total, data_pagamento:r.pagto,
+    situacao:'calculado', origem:'comissões do comercial', conferencia:r.apu && r.apu.conferencia==='revisar' ? 'revisar' : 'aguardando',
+    calculo:{boletos:r.boletos, pct:r.pct, por_placa:r.porPlaca, ajuda_veiculos:r.ajudaVeic, cooperativa:r.coop, mes_ref:RCOM.ref, em:new Date().toISOString()}}));
+  for(let i=0;i<up.length;i+=200){ const { error } = await sb.from('rec_apuracoes').upsert(up.slice(i,i+200), {onConflict:'empresa_id,competencia,negociacao_id'}); if(error){ toast('Erro ao salvar: '+error.message); return false; } }
+  await rcomCarregar(true); if(!silencioso){ toast(up.length+' consultor(es) salvos para '+recLb(RCOM.ref)); render(); }
+  return true;
+}
+async function rcomLiberar(liberar){
+  if(REC.papel!=='admin') return;
+  const comp = rcomMesAdd(RCOM.ref,1);
+  if(liberar){
+    const L = rcomLinhas().filter(r=>!r.semVol && r.total>0), sem = L.filter(r=>!r.pct && r.base>0).length;
+    confirmDialog({title:'Liberar comissões de '+recLb(RCOM.ref), danger:false, confirmLabel:'Liberar',
+      msg:L.length+' consultor(es), total '+money(L.reduce((s,r)=>s+r.total,0),true)+'.'+(sem?' Atenção: '+sem+' consultor(es) sem % de recorrência.':'')+' Depois de liberado, o comercial vê os valores e eles não mudam sozinhos.',
+      onConfirm: async ()=>{ closeModal(); if(!(await rcomSalvar(true))) return;
+        const { error } = await sb.from('rec_apuracoes').update({conferencia:'liberado', conferido_por:currentUser.id, conferido_em:new Date().toISOString()})
+          .eq('empresa_id', EMPRESA_IDS[state.empresa]).eq('competencia', comp).eq('origem','comissões do comercial');
+        if(error){ toast('Erro: '+error.message); return; }
+        await rcomCarregar(true); toast('Comissões liberadas'); render(); }});
+  } else {
+    const { error } = await sb.from('rec_apuracoes').update({conferencia:'aguardando', conferido_por:null, conferido_em:null})
+      .eq('empresa_id', EMPRESA_IDS[state.empresa]).eq('competencia', comp).eq('origem','comissões do comercial');
+    if(error){ toast('Erro: '+error.message); return; }
+    await rcomCarregar(true); toast('Liberação desfeita'); render();
+  }
+}
+/* Planilha da Débora: aba de veículos (produto adicional AJUDA PROFISSIONAL) + aba de boletos pagos do mês. */
+function rcomLerAjuda(wb){
+  const N = s=>bolNorm(s), abas = wb.SheetNames.map(n=>({n, L:XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, raw:true, defval:null})}));
+  const achar = (L, f)=>L.findIndex(r=>f((r||[]).map(N)));
+  let veic = null, bol = null, resumo = null;
+  abas.forEach(a=>{
+    const iv = achar(a.L, c=>c.includes('PLACA') && c.some(x=>x.startsWith('VALOR PRODUTO ADICIONAL')));
+    const ib = achar(a.L, c=>c.includes('NOSSO NUMERO') && c.includes('PLACAS'));
+    if(iv>=0 && !veic) veic = {a, i:iv}; else if(ib>=0 && !bol) bol = {a, i:ib};
+    const it = a.L.findIndex(r=>r && N(r[0])==='TOTAL GERAL'); if(it>=0 && !resumo) resumo = Number(a.L[it][1])||null;
+  });
+  if(!veic) throw new Error('Não achei a aba de veículos (colunas Placa e Valor Produto Adicional).');
+  if(!bol) throw new Error('Não achei a aba de boletos pagos (colunas Nosso Numero e Placas).');
+  const cv = veic.a.L[veic.i].map(N), ix = n=>cv.findIndex(c=>c===n || c.startsWith(n));
+  const cb = bol.a.L[bol.i].map(N), iSit = cb.findIndex(c=>c.startsWith('SITUACAO')), iPl = cb.indexOf('PLACAS');
+  const pagas = new Set();
+  bol.a.L.slice(bol.i+1).forEach(r=>{ if(!r) return; const p = cpNormPlaca(r[iPl]); if(p && (iSit<0 || !r[iSit] || /BAIXAD/i.test(String(r[iSit])))) pagas.add(p); });
+  const iDesc = ix('DESCRICAO PRODUTO ADICIONAL'), iVal = ix('VALOR PRODUTO ADICIONAL'), iPlaca = ix('PLACA'), iNome = ix('NOME'), iCoop = ix('COOPERATIVA'), iVol = ix('VOLUNTARIO');
+  const itens = veic.a.L.slice(veic.i+1).filter(r=>r && r[iPlaca] && (iDesc<0 || /AJUDA PROFISSIONAL/i.test(String(r[iDesc]||'')))).map(r=>({
+    placa:cpNormPlaca(r[iPlaca]), associado:r[iNome]||'', cooperativa:String(r[iCoop]||'').trim(), voluntario:String(r[iVol]||'').trim(), valor:rhNum(r[iVal])||0, pago:pagas.has(cpNormPlaca(r[iPlaca]))}));
+  return {itens, resumo, pagas:pagas.size};
+}
+async function rcomAjudaImportar(f){
+  if(!f) return;
+  try{
+    const wb = XLSX.read(await f.arrayBuffer(), {type:'array', cellDates:true}), r = rcomLerAjuda(wb);
+    const soma = Math.round(r.itens.filter(i=>i.pago).reduce((s,i)=>s+i.valor,0)*100)/100, comp = rcomMesAdd(RCOM.ref,1);
+    const bate = r.resumo==null ? '' : (Math.abs(r.resumo-soma)<0.01 ? ' Bate com o resumo da planilha ('+money(r.resumo,true)+').' : ' ATENÇÃO: o resumo da planilha diz '+money(r.resumo,true)+'.');
+    confirmDialog({title:'Ajuda profissional de '+recLb(RCOM.ref), danger:false, confirmLabel:'Importar',
+      msg:r.itens.length+' veículo(s) com ajuda profissional, '+r.itens.filter(i=>i.pago).length+' com boleto pago: '+money(soma,true)+'.'+bate+' Vai para o pagamento de 20/'+comp.slice(5,7)+'/'+comp.slice(0,4)+' e substitui o que já tinha sido importado para este mês.',
+      onConfirm: async ()=>{ closeModal();
+        const { error } = await sb.rpc('rec_ajuda_importar', {p_empresa:EMPRESA_IDS[state.empresa], p_comp:comp, p_arquivo:f.name, p_itens:r.itens});
+        if(error){ cpRpcErro(error); return; }
+        await rcomCarregar(true); await rcomSalvar(true); toast('Ajuda profissional importada'); render(); }});
+  }catch(e){ console.error(e); toast(e.message||'Não consegui ler a planilha'); }
+}
+/* ---------- visão do consultor ("Minha comissão"), exportação PDF / Excel ---------- */
+async function rcomDados(vol){
+  const r = rcomLinhas().find(x=>x.vol===vol); if(!r) return null;
+  const { data } = await sb.rpc('rec_comercial_boletos', {p_empresa:EMPRESA_IDS[state.empresa], p_mes:RCOM.ref, p_voluntario:vol});
+  return {r, boletos:data||[], ajuda:RCOM.ajuda.filter(a=>a.voluntario===vol && rcomPR(a.cooperativa))};
+}
+async function rcomVer(vol){
+  const d = await rcomDados(vol); if(!d) return; const r = d.r, br = iso=>iso ? iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4) : '—';
+  const bloco = (t, v, sub)=>'<div class="cp-li" style="display:block;padding:10px 12px"><div class="cp-sub">'+t+'</div><div style="font-size:18px;font-weight:700">'+cpMoney(v)+'</div><div class="cp-sub">'+sub+'</div></div>';
+  let h = '<div class="modal-head"><div class="drawer-title">'+esc(vol)+'</div><div class="cp-sub">'+esc(r.coop)+' · '+recLb(RCOM.ref)+(r.liberado?'':' · <b>prévia, ainda não liberada</b>')+'</div></div><div class="modal-body">';
+  h += '<div style="text-align:center;margin:4px 0 14px"><div class="cp-sub">Total a receber</div><div style="font-size:30px;font-weight:700;color:var(--navy)">'+cpMoney(r.total)+'</div><div class="cp-sub">Pagamento em <b>'+br(r.pagto)+'</b></div></div>';
+  h += '<div class="kpi-grid" style="margin-bottom:12px">'+bloco('Recorrência', r.rec, r.pct?String(r.pct).replace('.',',')+'% de '+cpMoney(r.base)+' ('+r.boletos+' boletos)':'% não definido')+
+    (rcomPR(r.coop)?bloco('Ajuda profissional', r.ajuda, r.ajudaVeic+' veículo(s) com boleto pago'):'')+bloco('Captação', r.capt, r.placas?r.placas+' placa(s) × '+cpMoney(r.porPlaca):'sem placas no mês')+'</div>';
+  if(d.ajuda.length) h += '<details style="margin-bottom:8px"><summary><b>Ajuda profissional: veículos</b> ('+d.ajuda.length+')</summary><div class="tbl-wrap" style="max-height:220px"><table class="tbl"><thead><tr><th>Placa</th><th>Associado</th><th class="num">Valor</th><th>Boleto</th></tr></thead><tbody>'+
+    d.ajuda.map(a=>'<tr><td>'+esc(a.placa||'')+'</td><td>'+esc(a.associado||'')+'</td><td class="num">'+cpMoney(a.valor)+'</td><td>'+(a.pago?'pago':'<span style="color:var(--neg)">não pago</span>')+'</td></tr>').join('')+'</tbody></table></div></details>';
+  h += '<details><summary><b>Boletos recebidos</b> ('+d.boletos.length+')</summary><div class="tbl-wrap" style="max-height:220px"><table class="tbl"><thead><tr><th>Data</th><th>Associado</th><th>Placa</th><th class="num">Valor</th></tr></thead><tbody>'+
+    d.boletos.map(b=>'<tr><td>'+br(b.recebimento)+'</td><td>'+esc(b.associado||'')+'</td><td>'+esc(b.placa||'')+'</td><td class="num">'+cpMoney(b.valor)+'</td></tr>').join('')+'</tbody></table></div></details>';
+  h += '</div><div class="modal-foot"><button class="btn sm ghost" onclick="closeModal()">Fechar</button><div style="display:flex;gap:8px"><button class="btn sm" onclick="rcomExcel(\''+rotAttr(vol).replace(/'/g,"\\'")+'\')">Excel</button><button class="btn sm primary" onclick="rcomPdf(\''+rotAttr(vol).replace(/'/g,"\\'")+'\')">PDF</button></div></div>';
+  openModal(h); $('modalCard').classList.add('wide');
+}
+const rcomArq = (r)=>'comissao_'+bolNorm(r.vol).replace(/ /g,'_').toLowerCase()+'_'+RCOM.ref;
+async function rcomExcel(vol){
+  const d = await rcomDados(vol); if(!d) return; const r = d.r, wb = XLSX.utils.book_new();
+  const resumo = [['Comissão', recLb(RCOM.ref)+(r.liberado?'':' (prévia)')], ['Consultor', r.vol], ['Cooperativa', r.coop], ['Pagamento', r.pagto.split('-').reverse().join('/')], [],
+    ['Parte','Base','Regra','Valor'], ['Recorrência', r.base, r.pct?r.pct+'%':'', r.rec]].concat(rcomPR(r.coop)?[['Ajuda profissional', r.ajudaVeic+' veículo(s)','', r.ajuda]]:[]).concat([['Captação', r.placas+' placa(s)', r.porPlaca, r.capt], ['Total','','', r.total]]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumo), 'Resumo');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Data','Associado','Placa','Valor']].concat(d.boletos.map(b=>[b.recebimento, b.associado, b.placa, Number(b.valor)])) ), 'Boletos recebidos');
+  if(d.ajuda.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Placa','Associado','Valor','Boleto']].concat(d.ajuda.map(a=>[a.placa, a.associado, Number(a.valor), a.pago?'pago':'não pago'])) ), 'Ajuda profissional');
+  XLSX.writeFile(wb, rcomArq(r)+'.xlsx');
+}
+async function rcomPdf(vol){
+  const d = await rcomDados(vol); if(!d) return; const r = d.r;
+  const { jsPDF } = window.jspdf, doc = new jsPDF({unit:'pt', format:'a4'}), W = doc.internal.pageSize.getWidth(), NAVY = [20,43,85];
+  const br = v=>'R$ '+Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2, maximumFractionDigits:2}), dt = iso=>iso ? iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4) : '';
+  doc.setFillColor.apply(doc, NAVY); doc.rect(0,0,W,70,'F'); doc.setTextColor(255,255,255); doc.setFontSize(16); doc.text('Comissão do Comercial', 40, 32);
+  doc.setFontSize(10); doc.text((EMPRESAS[state.empresa].nome||'Agibens')+' · '+recLb(RCOM.ref)+(r.liberado?'':' · prévia, sujeita a alteração'), 40, 52);
+  doc.setTextColor(30,30,30); doc.setFontSize(12); doc.text(r.vol, 40, 100); doc.setFontSize(9); doc.setTextColor(90,90,90); doc.text(r.coop, 40, 115);
+  doc.setFontSize(9); doc.text('Total a receber', W-40, 96, {align:'right'}); doc.setFontSize(18); doc.setTextColor.apply(doc, NAVY); doc.text(br(r.total), W-40, 116, {align:'right'});
+  doc.setFontSize(9); doc.setTextColor(90,90,90); doc.text('Pagamento em '+dt(r.pagto), W-40, 130, {align:'right'});
+  const corpo = [['Recorrência', r.pct?String(r.pct).replace('.',',')+'% de '+br(r.base)+' ('+r.boletos+' boletos)':'% não definido', br(r.rec)]];
+  if(rcomPR(r.coop)) corpo.push(['Ajuda profissional', r.ajudaVeic+' veículo(s) com boleto pago', br(r.ajuda)]);
+  corpo.push(['Captação', r.placas ? r.placas+' placa(s) × '+br(r.porPlaca) : '—', br(r.capt)]);
+  doc.autoTable({startY:150, head:[['Parte','Como foi calculado','Valor']], body:corpo, foot:[['Total','',{content:br(r.total), styles:{halign:'right'}}]], styles:{fontSize:9}, headStyles:{fillColor:NAVY}, footStyles:{fillColor:[235,239,245], textColor:[20,43,85]}, columnStyles:{2:{halign:'right'}}, margin:{left:40,right:40}});
+  if(d.ajuda.length) doc.autoTable({startY:doc.lastAutoTable.finalY+20, head:[['Ajuda profissional: placa','Associado','Valor','Boleto']], body:d.ajuda.map(a=>[a.placa||'', a.associado||'', br(a.valor), a.pago?'pago':'não pago']), styles:{fontSize:8}, headStyles:{fillColor:NAVY}, columnStyles:{2:{halign:'right'}}, margin:{left:40,right:40}});
+  doc.autoTable({startY:doc.lastAutoTable.finalY+20, head:[['Boletos recebidos: data','Associado','Placa','Valor']], body:d.boletos.map(b=>[dt(b.recebimento), b.associado||'', b.placa||'', br(b.valor)]), styles:{fontSize:8}, headStyles:{fillColor:NAVY}, columnStyles:{3:{halign:'right'}}, margin:{left:40,right:40}});
+  doc.save(rcomArq(r)+'.pdf');
+}
 /* =========================== ROTINA (tarefas da equipe) =========================== */
 /* Painel de tarefas por pessoa (Agibens). Duas origens no mesmo calendário:
    1) envios e cobranças de cada vencimento, calculados por ROT_TAREFAS; o banco guarda só o que foi feito (rotina_registros);
@@ -12377,7 +12607,7 @@ function render(){
       '<div class="t2">Buscando os títulos a pagar e a receber no banco de dados.</div></div>';
     return;
   }
-  const views={rotina:renderRotina, rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, cob_separador:renderSeparador, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
+  const views={rotina:renderRotina, rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, rec_comercial:renderRecComercial, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, cob_separador:renderSeparador, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
     indicadores:renderIndicadores, pagar:()=>renderTitulos('pagar'), sinistro_aut:renderSinistroAut,
     receber:()=>renderTitulos('receber'), bordero:renderBordero, conciliacao:renderConciliacao, cap_hub:renderContaHub, dividas:renderDividas, admin:renderAdmin};
   (views[state.view]||renderDashboard)();
