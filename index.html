@@ -633,9 +633,15 @@ function icon(name, size){
 /* ---------- Constantes ---------- */
 const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 const MESES_LONG = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
-const REAL_M = 10;                // realizado até Novembro (índice 10, parcial: pagamentos até 25/11) — conciliado via MGF/DRE
+let REAL_M = 10;                  // (2026) realizado até Novembro (índice 10, parcial: pagamentos até 25/11) — conciliado via MGF/DRE
 const HOJE = new Date(2026,6,31); // 31/07/2026 — data-base simulada do restante da plataforma (realizado até jul/2026)
-const ANO = 2026;
+/* Ano dos valores mês a mês (DRE, Dashboard, Fluxo, Indicadores…). Começa no ano de hoje
+   (mínimo 2026, quando a base começa) e muda quando a tela escolhe um período de outro ano. */
+const ANO_MIN = 2026;
+let ANO = 2026;
+/* mês "em andamento" do ano: 2026 mantém o corte da base (nov); ano corrente = mês de hoje;
+   anos passados, dezembro; anos futuros, janeiro. */
+function realMPara(a){ const h = hojeReal(), y = h.getFullYear(); return a===2026 && y===2026 ? 10 : a<y ? 11 : a===y ? h.getMonth() : 0; }
 // Data real de hoje no fuso America/Sao_Paulo (independe do relógio local do
 // navegador) — usada só pela Previsão diária de caixa, que precisa começar
 // no dia real do calendário, não na data-base simulada acima.
@@ -1059,7 +1065,7 @@ function saldos(reg){
   return out;
 }
 function saldoAtual(){
-  const sh = BASES[state.empresa].saldoHoje;
+  const sh = BASES[state.empresa].saldoAtualAbs || BASES[state.empresa].saldoHoje;
   return sh ? sh.valor : saldos('real')[REAL_M].fim;
 }
 function menorSaldoProj(){
@@ -1329,7 +1335,7 @@ state.mesesSel = [5,6,7,8,9,10,11];
 function MSEL(){ return [...state.mesesSel].sort((a,b)=>a-b); }
 function mesesPeriodo(){ const s=MSEL(); return [s[0], s[s.length-1]]; }
 function sumSel(fn){ let t=0; MSEL().forEach(m=>t+=fn(m)); return t; }
-function tituloNoPeriodo(t){ const ms=MSEL(); return t.venc.getFullYear()===2026 && ms.includes(t.venc.getMonth()); }
+function tituloNoPeriodo(t){ const ms=MSEL(); return t.venc && t.venc.getFullYear()===ANO && ms.includes(t.venc.getMonth()); }
 function pagarSel(){ return PAGAR[state.empresa].filter(tituloNoPeriodo); }
 function receberSel(){ return RECEBER[state.empresa].filter(tituloNoPeriodo); }
 
@@ -1535,9 +1541,7 @@ function renderTopbar(){
      (ks.length>1?'<select class="hdr-emp-sel" onchange="setEmpresa(this.value)" title="Trocar empresa">'+
        ks.map(k=>'<option value="'+k+'"'+(k===state.empresa?' selected':'')+'>'+EMPRESAS[k].curto+'</option>').join('')+'</select>':'')+
      '</div>';
-  h+='<button class="btn sm" onclick="openPeriodo()" title="Filtro de período">'+icon('calendar',14)+' '+esc(state.periodoLabel)+' '+icon('chevD',12)+'</button>';
   h+='<div class="top-sep"></div>';
-  h+='<button class="btn sm ghost" onclick="openFiltros()">'+icon('filter',14)+' Filtros</button>';
   if(PERFIS[state.role].exportar)
     h+='<button class="btn sm ghost" onclick="openExport()">'+icon('download',14)+' Exportar</button>';
   h+='<button class="icon-btn" style="position:relative" onclick="openNotifs()" title="Notificações">'+icon('bell',16)+'<span class="badge-n"></span></button>';
@@ -2133,7 +2137,7 @@ function concFiltrar(linhas){
   const f = state.conc, ms = MSEL(), b = (f.busca||'').trim().toLowerCase();
   return linhas.filter(l=>{
     const d = parseYMD(l.data);
-    if(!(d && d.getFullYear()===2026 && ms.includes(d.getMonth()))) return false;
+    if(!(d && d.getFullYear()===ANO && ms.includes(d.getMonth()))) return false;
     if(f.conta && l.conta_bancaria_id!==f.conta) return false;
     if(f.status==='pendente' && l.status!=='pendente') return false;
     if(f.status==='conciliado' && l.status!=='conciliado') return false;
@@ -2304,7 +2308,7 @@ function concPgSit(g){ return g.extrato_id ? 'extrato' : g.conciliado_manual ? '
 function concPagamentosHtml(){
   const f = state.conc, ms = MSEL(), b = (f.busca||'').trim().toLowerCase(), op = cpPodeOperar();
   const base = concPgtos().filter(g=>{ if(g.estornado || g.data_pagamento < '2026-12-01') return false;
-    const d=parseYMD(g.data_pagamento); return d && d.getFullYear()===2026 && ms.includes(d.getMonth()) && (!f.conta || g.conta_bancaria_id===f.conta); });
+    const d=parseYMD(g.data_pagamento); return d && d.getFullYear()===ANO && ms.includes(d.getMonth()) && (!f.conta || g.conta_bancaria_id===f.conta); });
   const pend = base.filter(g=>concPgSit(g)==='pendente'), concl = base.filter(g=>concPgSit(g)!=='pendente');
   const soma = a=>a.reduce((s,g)=>s+Number(g.valor_total),0);
   let h = '<div class="kpi-grid">'+
@@ -3057,7 +3061,7 @@ function drill(codes, m, reg, title){
   const label = title || (pairs.length===1 ? (acc(pairs[0][0])?acc(pairs[0][0]).n:pairs[0][0]) : 'Detalhamento');
   const baseReal = temBaseReal();
   const rows = baseReal ? composicaoLinha(pairs,m,regEff) : [];
-  DRILL_ROWS=rows; DRILL_TITLE=label+' — '+MESES[m]+'/2026';
+  DRILL_ROWS=rows; DRILL_TITLE=label+' — '+MESES[m]+'/'+ANO;
 
   let h=drawerHead(label, MESES[m]+'/2026 — '+(REGIME_LBL[reg]||'')+' — total '+money(total));
   h+='<div class="drawer-body">';
@@ -3439,7 +3443,7 @@ function pageHead(title, sub, extra){
   return '<div class="page-head"><div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="page-title">'+title+'</span>'+
     demoTag+'</div>'+
     '</div>'+
-    '<div class="page-actions">'+(extra||'')+'</div></div>'+chipsHtml();
+    '<div class="page-actions">'+perBotao()+(PER_VIEWS.includes(state.view)?'<button class="btn sm ghost" onclick="openFiltros()">'+icon('filter',14)+' Filtros</button>':'')+(extra||'')+'</div></div>'+(PER_VIEWS.includes(state.view)?chipsHtml():'');
 }
 function kpi(lb, val, delta, legenda, colorClass){
   let dhtml='';
@@ -3469,7 +3473,7 @@ function fluxoColunas(){
   if(p==='trimestral'){
     const cols=[]; for(let t=0;t<4;t++){ const a=t*3,b=t*3+2; if(b>=m0&&a<=m1) cols.push({label:(t+1)+'º Tri',m0:a,m1:b}); } return cols;
   }
-  if(p==='anual') return [{label:'2026',m0:m0,m1:m1}];
+  if(p==='anual') return [{label:String(ANO),m0:m0,m1:m1}];
   if(p==='semanal'){
     const cols=[]; const fr=[.22,.26,.24,.28];
     for(let w=0;w<8;w++){ const m=Math.min(11,6+Math.floor(w/4)); cols.push({label:'Sem '+(w+1)+'<br><span style="font-weight:400">'+MESES[m]+'</span>',m,frac:fr[w%4]}); }
@@ -3612,7 +3616,7 @@ function renderFluxo(){
 
   let h=pageHead('Fluxo de Caixa','');
   h+='<div class="kpi-grid">';
-  const shF = BASES[state.empresa].saldoHoje;
+  const shF = BASES[state.empresa].saldoAtualAbs || BASES[state.empresa].saldoHoje;
   h+=kpi('Saldo Atual',money(sAtual,true),null,'consolidado bancário'+(shF?' em '+shF.data.toLocaleDateString('pt-BR'):''),sAtual<0?'neg':sAtual>0?'pos':'zero');
   h+=kpi('Entradas Previstas',money(sp.ent,true),null,state.spCenario==='otimista'?'cenário otimista: inclui previsões de dias passados':'cenário provável: só de hoje em diante','pos');
   h+=kpi('Saídas Previstas',money(sp.sai,true),null,'títulos em aberto a partir de hoje','neg');
@@ -3639,18 +3643,11 @@ function renderFluxo(){
   const regG = state.regime==='pxr'?'proj':reg;
   const grupos = ['2','3','5','6'].flatMap(r=>filhos(r).map(f=>({code:f.c, name:acc(f.c).n, value:cols.reduce((t,c)=>t+colVal(f.c,c,regG),0)})))
     .filter(i=>i.value>=0.5).sort((x,y)=>y.value-x.value);
-  const gruposTop = grupos.slice(0,6).concat(grupos.length>6?[{name:'Outros', value:grupos.slice(6).reduce((t,i)=>t+i.value,0)}]:[]);
+  const gruposTop = grupos.slice(0,4).concat(grupos.length>4?[{name:'Outros', value:grupos.slice(4).reduce((t,i)=>t+i.value,0)}]:[]);
   const spD = sp.dias;
   const semanas = []; spD.forEach((d2,i)=>{ const w=Math.floor((d2.data-spD[0].data)/(7*86400000)); if(!semanas[w]) semanas[w]={lb:d2.data.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}), ent:0, sai:0}; semanas[w].ent+=d2.ent; semanas[w].sai+=d2.sai; });
   const semOk = semanas.filter(Boolean);
   FX_CHARTS = [
-    {t:'Entradas, saídas e saldo', sub:esc(state.periodoLabel), build:hh=>
-      pcComboBarLine('flx'+hh, lbls,
-        [{name:'Entradas', values:flx.map(f=>f.ent), tone:'var(--c-in)'},
-         {name:'Saídas', values:flx.map(f=>f.sai), tone:'var(--c-out)', neg:true}],
-        {name:'Saldo final', values:saldosCol.map(x=>x.fim), splitAt: splitAt>=0?splitAt:null},
-        {click:'fluxoChartDrill', h:hh})
-      + legend([{color:'var(--c-in)',name:'Entradas'},{color:'var(--c-out)',name:'Saídas'},{color:'var(--navy)',name:'Saldo'},{color:'var(--navy)',name:'Previsto',dash:true}])},
     {t:'Saldo previsto dia a dia', sub:spD.length?'de '+fdate(spD[0].data)+' a '+fdate(spD[spD.length-1].data):'sem títulos em aberto', build:hh=>
       spD.length ? pcLineArea('fxsd'+hh, spD.map(d2=>d2.data.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})), [{name:'Saldo previsto', values:spD.map(d2=>d2.saldo), kind:'main'}], {h:hh})
         : '<div class="empty" style="padding:30px"><div class="t2">Sem títulos em aberto no período.</div></div>'},
@@ -3659,12 +3656,12 @@ function renderFluxo(){
         + legend([{color:'var(--accent)',name:'Entradas'},{color:NEUT2,name:'Saídas'}])
         : '<div class="empty" style="padding:30px"><div class="t2">Sem títulos em aberto no período.</div></div>'},
     {t:'Saídas por grupo', sub:esc(state.periodoLabel), build:hh=>
-      gruposTop.length ? pcDonut('fxspg'+hh, gruposTop, {h:Math.min(hh,300)}) : '<div class="empty" style="padding:30px"><div class="t2">Sem saídas no período.</div></div>'}
+      gruposTop.length ? pcDonut('fxspg'+hh, gruposTop, {h:hh>200?Math.min(hh,300):120}) : '<div class="empty" style="padding:30px"><div class="t2">Sem saídas no período.</div></div>'}
   ];
   h+='<div class="fx-grid">'+FX_CHARTS.map((c,i)=>
     '<div class="card fx-card"><div class="pc-head"><div style="flex:1;min-width:0"><div class="pc-title">'+c.t+'</div><div class="fx-sub">'+c.sub+'</div></div>'+
     '<div class="pc-actions"><button class="icon-btn fx-exp" title="Tela cheia" onclick="fxFull('+i+')">'+icon('expand',14)+'</button></div></div>'+
-    '<div class="card-body" style="padding-top:4px">'+c.build(230)+'</div></div>').join('')+'</div>';
+    '<div class="card-body" style="padding-top:4px">'+c.build(170)+'</div></div>').join('')+'</div>';
   h+=saldosProjetadosCard(sp);
 
   h+='<div class="card'+(state.fxCheia==='dem'?' fx-cheia':'')+'" style="margin-top:16px"><div class="card-head"><div class="card-title">Demonstrativo do Fluxo</div><div style="margin-left:auto">'+fxCheiaBtn('dem')+'</div></div><div class="tbl-wrap"><table class="tbl fx-dem"><thead><tr><th style="min-width:250px">Descrição</th>';
@@ -3810,7 +3807,7 @@ function spLinhas(){
   // O próprio mês de REAL_M entra (pode estar em andamento, com títulos ainda
   // em aberto reais que a MGF/DRE — só cobre o que já foi pago — não capturou);
   // o que já venceu dentro dele rola para hoje via spIniEfetiva() abaixo.
-  const corteAberto = new Date(ANO, REAL_M, 1);
+  const corteAberto = new Date(2026, 10, 1);   // previsão diária: corte fixo da base (nov/2026), independe do ano escolhido nas telas; o vencido depois dele rola para hoje
   const items=[];
   // Cancelado (ex.: lançamento da carga anterior substituído pelo gêmeo MGF já
   // pago) não é compromisso. No Contas a Pagar novo (ctrl), o que já foi pago
@@ -7466,7 +7463,7 @@ function renderIndicadores(){
     ['Geração de Caixa',money(ger),'no período',ger<0?'neg':'pos'],
     ['Cobertura de Caixa',(sAtual/mediaSaidas).toLocaleString('pt-BR',{maximumFractionDigits:1})+' meses','saldo / média de saídas'],
     ['Capital de Giro',money(cg),'caixa + a receber − a pagar',cg<0?'neg':''],
-    ['Menor Saldo Previsto',money(ms.valor),'em '+ms.mes+'/2026',ms.valor<0?'neg':'']
+    ['Menor Saldo Previsto',money(ms.valor),'em '+ms.mes+'/'+ANO,ms.valor<0?'neg':'']
   ]);
   h+=grupo('Resultado',[
     ['Receita Bruta',money(rb)],['Receita Líquida',money(rl),'sem deduções cadastradas'],
@@ -8728,7 +8725,8 @@ body.dark .rp-tbl tfoot td{background:#0F1720}
 .login-error.ok{color:#0E6B7E}
 
 /* ---------- Fluxo de Caixa: gráficos 2x2 ---------- */
-.fx-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+.fx-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}
+.fx-grid .nx-donut{flex-wrap:nowrap;gap:14px}.fx-grid .nx-donut-leg{min-width:0;gap:6px;font-size:12px}.fx-grid .nx-donut-v{font-size:13px}
 .fx-card{min-width:0;display:flex;flex-direction:column}
 .fx-sub{font-size:11.5px;color:var(--text2);margin-top:2px}
 .fx-card .fx-exp{opacity:.55}
@@ -9626,67 +9624,82 @@ function ensurePPanel(){
 function openPeriodo(){ ensurePPanel(); renderPP(); $('ppanel').classList.add('on'); $('overlay').classList.add('on'); }
 function closePeriodo(){ const p=$('ppanel'); if(p)p.classList.remove('on'); }
 const PP_SHORT=[['Ano atual'],['Ano atual (até hoje)'],['Último ano'],['Mês atual'],['Último mês'],['Últimos 2 meses'],['Últimos 3 meses'],['Últimos 6 meses'],['Últimos 12 meses'],['Período personalizado']];
-/* Mês corrente (0–11) pela data real de hoje. A base trabalha só com 2026. */
-function mesAtualIdx(){ const h=hojeReal(); return h.getFullYear()<2026?0:(h.getFullYear()>2026?11:h.getMonth()); }
-function lblMeses(a,b){ return a===b ? MESES_LONG[a].charAt(0).toUpperCase()+MESES_LONG[a].slice(1)+'/2026' : MESES[a]+' — '+MESES[b]+'/2026'; }
+/* Mês corrente (0–11) do ANO escolhido, pela data real de hoje. */
+function anoHoje(){ return Math.max(ANO_MIN, hojeReal().getFullYear()); }
+function anoMax(){ return hojeReal().getFullYear()+1; }
+function mesAtualIdx(){ const h=hojeReal(); return h.getFullYear()<ANO?0:(h.getFullYear()>ANO?11:h.getMonth()); }
+function primeiroMes(a){ return a===2026 ? 5 : 0; }   // a base começa em jun/2026
+function lblMeses(a,b){ return a===b ? MESES_LONG[a].charAt(0).toUpperCase()+MESES_LONG[a].slice(1)+'/'+ANO : MESES[a]+' — '+MESES[b]+'/'+ANO; }
 function aplicarMeses(a,b,lbl){
-  a=Math.max(0,a); b=Math.max(a,b);
+  a=Math.max(0,a); b=Math.min(11,Math.max(a,b));
   state.mesesSel=[]; for(let m=a;m<=b;m++)state.mesesSel.push(m);
-  per.start=new Date(2026,a,1); per.end=new Date(2026,b+1,0); per.calY=2026; per.calM=Math.min(10,Math.max(0,b-1));
+  per.start=new Date(ANO,a,1); per.end=new Date(ANO,b+1,0); per.calY=ANO; per.calM=Math.min(10,Math.max(0,b-1));
   aplicarLabel(lbl||lblMeses(a,b));
+}
+/* Últimos n meses até o mês de hoje. O período fica dentro de um ano só: na virada, vale o ano de hoje. */
+function ultimosMeses(n, quieto){
+  setAno(anoHoje()); const m=mesAtualIdx(), a=m-n+1;
+  if(!quieto && a<primeiroMes(ANO) && ANO>ANO_MIN) toast('O período fica dentro de um ano: mostrando '+lblMeses(primeiroMes(ANO),m)+'.');
+  aplicarMeses(Math.max(primeiroMes(ANO),a),m);
 }
 function ppShortcut(nome){
   per.shortcut=nome;
-  const m=mesAtualIdx();
-  if(nome==='Ano atual') aplicarMeses(5,11,'Jun — Dez/2026');
-  else if(nome==='Ano atual (até hoje)') aplicarMeses(5,m);
-  else if(nome==='Último ano'){ aplicarMeses(5,11,'Jun — Dez/2026'); toast('A base contém apenas 2026 — período ajustado.'); }
-  else if(nome==='Mês atual') aplicarMeses(m,m);
-  else if(nome==='Último mês') aplicarMeses(m-1,m-1);
-  else if(nome==='Últimos 2 meses') aplicarMeses(m-1,m);
-  else if(nome==='Últimos 3 meses') aplicarMeses(m-2,m);
-  else if(nome==='Últimos 6 meses') aplicarMeses(m-5,m);
-  else if(nome==='Últimos 12 meses') aplicarMeses(m-11,m);
+  if(nome==='Ano atual'){ setAno(anoHoje()); aplicarMeses(primeiroMes(ANO),11); }
+  else if(nome==='Ano atual (até hoje)'){ setAno(anoHoje()); aplicarMeses(primeiroMes(ANO),mesAtualIdx()); }
+  else if(nome==='Último ano'){ if(anoHoje()-1<ANO_MIN){ toast('A base começa em 2026.'); setAno(ANO_MIN); } else setAno(anoHoje()-1); aplicarMeses(primeiroMes(ANO),11); }
+  else if(nome==='Mês atual'){ setAno(anoHoje()); const m=mesAtualIdx(); aplicarMeses(m,m); }
+  else if(nome==='Último mês'){ setAno(anoHoje()); let m=mesAtualIdx()-1; if(m<0){ if(ANO-1>=ANO_MIN){ setAno(ANO-1); m=11; } else m=0; } aplicarMeses(m,m); }
+  else if(nome==='Últimos 2 meses') ultimosMeses(2);
+  else if(nome==='Últimos 3 meses') ultimosMeses(3);
+  else if(nome==='Últimos 6 meses') ultimosMeses(6);
+  else if(nome==='Últimos 12 meses') ultimosMeses(12);
   else { renderPP(); return; }
   renderPP(); render();
 }
-/* Período padrão: mês atual em todas as telas; na DRE, os 2 últimos meses
-   (anterior + atual). A DRE guarda o próprio período, separado das demais
-   telas: mudar o filtro em uma não altera a outra. */
+/* Cada tela que usa período guarda o seu (meses, ano e atalho): mudar em uma não altera as outras.
+   Padrão: mês atual; na DRE, os 2 últimos meses. Telas fora desta lista não têm filtro de período. */
+const PER_VIEWS=['dashboard','reports','dre','indicadores','cooperativas','fluxo','conciliacao','pagar','receber'];
 const PER_MEM={}; let PER_GRUPO=null;
-function perGrupo(v){ return v==='dre'?'dre':'geral'; }
+function perGrupo(v){ return PER_VIEWS.includes(v) ? v : null; }
 function aplicarPeriodoPadrao(g){
-  const m=mesAtualIdx();
-  if(g==='dre'){ per.shortcut='Últimos 2 meses'; aplicarMeses(m-1,m); }
-  else { per.shortcut='Mês atual'; aplicarMeses(m,m); }
+  if(g==='dre'){ per.shortcut='Últimos 2 meses'; ultimosMeses(2, true); }
+  else { per.shortcut='Mês atual'; setAno(anoHoje()); const m=mesAtualIdx(); aplicarMeses(m,m); }
 }
 function sincPeriodo(){
-  const g=perGrupo(state.view); if(g===PER_GRUPO) return;
-  if(PER_GRUPO) PER_MEM[PER_GRUPO]={meses:[...state.mesesSel],label:state.periodoLabel,sc:per.shortcut,start:per.start,end:per.end};
+  const g=perGrupo(state.view); if(!g || g===PER_GRUPO) return;
+  if(PER_GRUPO) PER_MEM[PER_GRUPO]={meses:[...state.mesesSel],label:state.periodoLabel,sc:per.shortcut,start:per.start,end:per.end,ano:ANO};
   PER_GRUPO=g;
   const x=PER_MEM[g];
-  if(x){ state.mesesSel=[...x.meses]; per.shortcut=x.sc; per.start=x.start; per.end=x.end; aplicarLabel(x.label); }
+  if(x){ setAno(x.ano); state.mesesSel=[...x.meses]; per.shortcut=x.sc; per.start=x.start; per.end=x.end; aplicarLabel(x.label); }
   else aplicarPeriodoPadrao(g);
 }
+function perBotao(){ return PER_VIEWS.includes(state.view) ? '<button class="btn sm" onclick="openPeriodo()" title="Período desta tela">'+icon('calendar',14)+' '+esc(state.periodoLabel)+' '+icon('chevD',12)+'</button>' : ''; }
 function aplicarLabel(lbl){
   state.periodoLabel=lbl;
   state.filtros=state.filtros.filter(f=>f.k!=='Período');
   state.filtros.push({k:'Período',v:lbl});
+}
+function ppLabelSel(){
+  const sel=MSEL(), cont = sel.length===sel[sel.length-1]-sel[0]+1;
+  aplicarLabel(sel.length===12?'Ano '+ANO:(cont&&sel.length>1? MESES[sel[0]]+' — '+MESES[sel[sel.length-1]]+'/'+ANO : sel.length===1 ? lblMeses(sel[0],sel[0]) : 'Meses: '+sel.map(x=>MESES[x]).join(', ')+'/'+ANO));
 }
 function ppToggleMes(m){
   const i=state.mesesSel.indexOf(m);
   if(i>=0){ if(state.mesesSel.length>1) state.mesesSel.splice(i,1); }
   else state.mesesSel.push(m);
   per.start=null; per.end=null; per.shortcut=null;
-  const sel=MSEL();
-  const cont = sel.length===sel[sel.length-1]-sel[0]+1;
-  aplicarLabel(sel.length===12?'Ano 2026':(cont&&sel.length>1? MESES[sel[0]]+' — '+MESES[sel[sel.length-1]]+'/2026' : 'Meses: '+sel.map(x=>MESES[x]).join(', ')));
-  renderPP(); render();
+  ppLabelSel(); renderPP(); render();
+}
+/* troca o ano mantendo os meses escolhidos */
+function ppAno(d){
+  const a=Math.min(anoMax(), Math.max(ANO_MIN, ANO+d)); if(a===ANO) return;
+  setAno(a); if(a===2026) state.mesesSel=state.mesesSel.filter(m=>m>=5); if(!state.mesesSel.length) state.mesesSel=[primeiroMes(a)];
+  per.start=null; per.end=null; per.shortcut=null; per.calY=a; ppLabelSel(); renderPP(); render();
 }
 function ppTodosMeses(on){
-  if(on){ state.mesesSel=[5,6,7,8,9,10,11]; aplicarLabel('Jun — Dez/2026'); }
-  else { const m=mesAtualIdx(); state.mesesSel=[m]; aplicarLabel(lblMeses(m,m)); }
-  renderPP(); render();
+  if(on){ aplicarMeses(primeiroMes(ANO),11); }
+  else { const m=mesAtualIdx(); aplicarMeses(m,m); }
+  per.shortcut=null; renderPP(); render();
 }
 function ppDay(y,m,d){
   const dt=new Date(y,m,d);
@@ -9703,12 +9716,13 @@ function ppNav(dm){
 }
 function ppAplicar(){
   if(per.start){
-    const e=per.end||per.start;
-    let m0=per.start.getFullYear()<2026?0:(per.start.getFullYear()>2026?11:per.start.getMonth());
-    let m1=e.getFullYear()>2026?11:(e.getFullYear()<2026?0:e.getMonth());
-    if(per.start.getFullYear()!==2026||e.getFullYear()!==2026) toast('A base demonstrativa contém apenas 2026 — o intervalo foi ajustado.');
+    let ini=per.start, e=per.end||per.start;
+    if(ini.getFullYear()!==e.getFullYear()){ toast('O período fica dentro de um ano: ajustado para '+e.getFullYear()+'.'); ini=new Date(e.getFullYear(),0,1); }
+    setAno(e.getFullYear()<ANO_MIN?ANO_MIN:e.getFullYear());
+    const m0=ini.getFullYear()<ANO?0:ini.getMonth(), m1=e.getFullYear()<ANO?0:e.getMonth();
     state.mesesSel=[]; for(let m=m0;m<=m1;m++)state.mesesSel.push(m);
-    aplicarLabel(per.start.toLocaleDateString('pt-BR')+' → '+e.toLocaleDateString('pt-BR'));
+    per.start=ini; per.end=e;
+    aplicarLabel(ini.toLocaleDateString('pt-BR')+' → '+e.toLocaleDateString('pt-BR'));
   }
   closePeriodo();
   if(!$('drawer').classList.contains('on')&&!$('modal').classList.contains('on'))$('overlay').classList.remove('on');
@@ -9748,7 +9762,9 @@ function renderPP(){
      '<button class="icon-btn" onclick="ppNav(1)" title="Próximo mês">&rsaquo;</button><button class="icon-btn" onclick="ppNav(12)" title="Próximo ano">&raquo;</button>'+
      '<button class="icon-btn" onclick="ppAplicar()" title="Fechar">'+icon('x',15)+'</button></div>';
   h+='<div class="cal-two" style="display:grid;grid-template-columns:1fr 1fr;gap:22px">'+calMonthHtml(per.calY,per.calM)+calMonthHtml(y2,m2)+'</div>';
-  h+='<div style="margin:16px 0 8px;font-size:12px;font-weight:600;color:var(--text2)">Meses de 2026 <span style="font-weight:400">— clique para selecionar um ou vários</span></div>';
+  h+='<div style="margin:16px 0 8px;font-size:12px;font-weight:600;color:var(--text2);display:flex;align-items:center;gap:8px">Meses de '+
+     '<button class="icon-btn" onclick="ppAno(-1)" title="Ano anterior"'+(ANO<=ANO_MIN?' disabled':'')+'>&lsaquo;</button><b style="color:var(--text);font-size:13px">'+ANO+'</b>'+
+     '<button class="icon-btn" onclick="ppAno(1)" title="Próximo ano"'+(ANO>=anoMax()?' disabled':'')+'>&rsaquo;</button><span style="font-weight:400">— clique para selecionar um ou vários</span></div>';
   h+='<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:7px">';
   MESES.forEach((mm,i)=>{ h+='<button class="mes-chip'+(state.mesesSel.includes(i)?' on':'')+'" onclick="ppToggleMes('+i+')">'+mm+'</button>'; });
   h+='</div>';
@@ -9996,7 +10012,7 @@ function dashCtx(){
     eb, ebD:pctChange(eb,sp(m=>dreLinhaVal(lEB,m,reg))),
     res, resD:pctChange(res,sp(m=>dreLinhaVal(lRES,m,reg))),
     saldoA:saldoAtual(), saldoP:saldos('proj')[11].fim, menor:menorSaldoProj(),
-    saldoData:(BASES[state.empresa].saldoHoje&&BASES[state.empresa].saldoHoje.data)?fdate(BASES[state.empresa].saldoHoje.data):'',
+    saldoData:(()=>{ const x = BASES[state.empresa].saldoAtualAbs || BASES[state.empresa].saldoHoje; return x && x.data ? fdate(x.data) : ''; })(),
     entR:wm.filter(m=>m<=REAL_M).reduce((t,m)=>t+fluxoMes(m,'real').ent,0),
     saiR:wm.filter(m=>m<=REAL_M).reduce((t,m)=>t+fluxoMes(m,'real').sai,0),
     resR:wm.filter(m=>m<=REAL_M).reduce((t,m)=>t+dreLinhaVal(lRES,m,'real'),0),
@@ -12005,7 +12021,7 @@ async function rcomCarregar(force){
     fetchAllRows(o=>sb.from('rec_ajuda_itens').select('cooperativa,voluntario,associado,placa,valor,pago,arquivo,importado_em', o).eq('empresa_id', id).eq('competencia', comp).order('id'))
   ]);
   if(b.error) console.error(b.error);
-  RCOM.base = b.data||[]; RCOM.ajuda = a||[]; RCOM.emp = emp+'|'+RCOM.ref; RCOM.carregando = false;
+  RCOM.base = Array.isArray(b.data) ? b.data : []; RCOM.ajuda = a||[]; RCOM.emp = emp+'|'+RCOM.ref; RCOM.carregando = false;
   RCOM.placas = {}; REC.apuCom.filter(x=>x.competencia===comp).forEach(x=>{ const n = REC.negsCom.find(z=>z.id===x.negociacao_id); if(n && n.voluntario && x.captacao_placas!=null) RCOM.placas[n.voluntario] = x.captacao_placas; });
 }
 /* Uma linha por consultor, com as três partes e o total. */
@@ -12313,7 +12329,7 @@ async function rmCarregar(force){
   RM.emp = emp; RM.carregando = true;
   const { data, error } = await sb.rpc('rec_minha_comissao', {p_empresa:emp});
   RM.carregando = false; if(error){ console.error(error); RM.rows = []; return; }
-  RM.rows = (data||[]).map(rmR); RM.det = {};
+  RM.rows = (Array.isArray(data) ? data : []).map(rmR); RM.det = {};
   const vols = [...new Set(RM.rows.map(r=>r.vol))];
   if(!RM.vol || !vols.includes(RM.vol)) RM.vol = vols[0] || null;
   rmAjustarComp();
@@ -12953,12 +12969,22 @@ async function carregarEmpresaReal(emp){
   PV_CFG[emp] = await prevCfgP || {};
   pvAplicar(emp);
 
+  BASES[emp]._contas = contas; BASES[emp]._saldosRows = saldosRows;
+  montarAno(emp);
+  HYDRATED[emp] = true;
+}
+/* Valores mês a mês do ano ANO (VAL: previsto e realizado por conta; saldos bancários do ano),
+   a partir dos títulos e saldos já carregados. Roda ao carregar e quando a tela escolhe outro ano. */
+function montarAno(emp){
+  const contas = BASES[emp]._contas || [], saldosRows = BASES[emp]._saldosRows || [];
+  const fixoMGF = t=>/^MG[ASON]-/.test(t.id||'');   // cópia fixa do relatório MGF de 2026 (entra só pelo aplicarReconciliacaoMGF)
   // DRE e Demonstrativo do Fluxo usam todos os títulos reais, de qualquer mês
   // (não há corte aqui) — quem evita a dupla contagem no SALDO de caixa é o
   // anchorM em saldos(), não a ausência de dados na DRE.
   const newVal = {};
   analiticas().forEach(a=>{ newVal[a.c] = {prev:Array(12).fill(0), real:Array(12).fill(0)}; });
   PAGAR[emp].forEach(t=>{
+    if(fixoMGF(t)) return;
     if(t.ctrl){
       // Novo Contas a Pagar — regime de caixa por pagamento (não estornado):
       // principal − desconto na categoria; juros em 3.4.03; multa em 3.4.04.
@@ -12981,6 +13007,7 @@ async function carregarEmpresaReal(emp){
     if(t.pgto && t.pgto.getFullYear()===ANO && newVal[t.conta]) newVal[t.conta].real[t.pgto.getMonth()] += t.vpago;
   });
   RECEBER[emp].forEach(t=>{
+    if(fixoMGF(t)) return;
     // entrada em conta redutora de custo (ex.: 2.1.99 cota de participação, 2.1.06 recuperação
     // de sinistro) abate o custo: entra negativa, senão a sintética (2.1 Sinistro) somaria
     if(t.status==='Cancelado') return;
@@ -12992,6 +13019,7 @@ async function carregarEmpresaReal(emp){
 
   const saldoPorConta = {};
   saldosRows.forEach(s=>{ if(!(s.conta_bancaria_id in saldoPorConta)) saldoPorConta[s.conta_bancaria_id]=Number(s.saldo); });
+  BASES[emp].saldoAtualAbs = saldoMaisRecente(contas, saldosRows);
   if(contas.length){
     const totalFinal = contas.reduce((t,c)=>t+(saldoPorConta[c.id] ?? Number(c.saldo_inicial)),0);
     BASES[emp].bancos = contas.map(c=>({nome:c.nome, banco:c.banco,
@@ -13008,11 +13036,17 @@ async function carregarEmpresaReal(emp){
     // o mês: vira saldoHoje — ponto de partida do Saldo Atual e da previsão
     // diária, e base do fim projetado do mês corrente em saldos().
     const hojePorConta = {}; let dataHoje = null;
+    const anteriores = {};   // fechamentos de meses de anos anteriores: o saldo inicial do ano parte do último deles
     saldosRows.forEach(s=>{
       const dt = parseYMD(s.data);
-      if(!dt || dt.getFullYear()!==ANO) return;
-      const m = dt.getMonth();
-      if(dt.getDate() !== new Date(ANO, m+1, 0).getDate()){
+      if(!dt) return;
+      const m = dt.getMonth(), fimMes = dt.getDate() === new Date(dt.getFullYear(), m+1, 0).getDate();
+      if(dt.getFullYear() < ANO){
+        if(fimMes){ const k = dt.getFullYear()*100+m; (anteriores[k]=anteriores[k]||{}); if(!(s.conta_bancaria_id in anteriores[k])) anteriores[k][s.conta_bancaria_id]=Number(s.saldo); }
+        return;
+      }
+      if(dt.getFullYear()!==ANO) return;
+      if(!fimMes){
         if(!dataHoje || dt>dataHoje){ dataHoje = dt; }
         return;
       }
@@ -13023,6 +13057,9 @@ async function carregarEmpresaReal(emp){
     const somaMes = m => contas.reduce((t,c)=>t+(porMes[m][c.id] ?? 0),0);
     const saldosMensais = {};
     let prevFim = contas.reduce((t,c)=>t+Number(c.saldo_inicial),0);
+    const ultAnt = Object.keys(anteriores).map(Number).sort((x,y)=>y-x)[0];
+    if(ultAnt!=null){ const ult = {}; Object.keys(anteriores).map(Number).sort((x,y)=>x-y).forEach(k=>Object.assign(ult, anteriores[k]));
+      prevFim = contas.reduce((t,c)=>t+(c.id in ult ? ult[c.id] : Number(c.saldo_inicial)),0); }
     mesesReais.forEach(m=>{
       const fim = somaMes(m);
       saldosMensais[m] = {ini:prevFim, fim};
@@ -13038,8 +13075,22 @@ async function carregarEmpresaReal(emp){
         valor: contas.reduce((t,c)=>t+(hojePorConta[c.id] ?? 0),0)};
     }
   }
-  if(emp==='AGIBENS') aplicarReconciliacaoMGF();
-  HYDRATED[emp] = true;
+  if(emp==='AGIBENS' && ANO===2026) aplicarReconciliacaoMGF();
+}
+/* Saldo bancário do dia mais recente (qualquer ano) que ainda não é fechamento de mês fechado:
+   ponto de partida do Saldo Atual e da previsão diária, independente do ano escolhido nas telas. */
+function saldoMaisRecente(contas, saldosRows){
+  let dt = null; saldosRows.forEach(s=>{ const d = parseYMD(s.data); if(d && (!dt || d>dt)) dt = d; });
+  if(!dt) return null;
+  const fimMes = dt.getDate() === new Date(dt.getFullYear(), dt.getMonth()+1, 0).getDate(); if(fimMes) return null;
+  const v = {}; saldosRows.forEach(s=>{ const d = parseYMD(s.data); if(d && +d===+dt) v[s.conta_bancaria_id] = Number(s.saldo); });
+  return {data:dt, valor:contas.reduce((t,c)=>t+(v[c.id] ?? 0),0)};
+}
+/* Troca o ano dos valores mês a mês e remonta todas as empresas carregadas. */
+function setAno(a){
+  a = Math.max(ANO_MIN, Number(a)||ANO); if(a===ANO) return;
+  ANO = a; REAL_M = realMPara(a);
+  Object.keys(HYDRATED).forEach(emp=>{ if(HYDRATED[emp] && BASES[emp] && BASES[emp]._contas) montarAno(emp); });
 }
 
 /* ---------- Reconciliação MGF/DRE — Agosto e Setembro/2026 (Agibens) ----------
@@ -16046,6 +16097,7 @@ async function showApp(){
     return;
   }
   hideAccessBlocked();
+  ANO = anoHoje(); REAL_M = realMPara(ANO);   // ano de hoje (a partir de 2026)
   $('loginGate').style.display='none';
   $('app').classList.add('ready');
   loadDash(); initTip(); applyBrand();
