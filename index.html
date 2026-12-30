@@ -1158,8 +1158,8 @@ const USUARIOS = [
 const MODULOS_PERM = ['Dashboard','Fluxo de Caixa','DRE','Indicadores','Contas a Pagar','Borderô de Pagamentos','Contas a Receber','Administração'];
 const ACOES_PERM = ['visualizar','exportar','importar','configurar','operar'];
 const PERFIS = {
-  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','sinistro_aut','bordero','conciliacao','cap_hub','receber','dividas','admin','cob_separador','rotina'], importar:true, configurar:true, exportar:true},
-  'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','sinistro_aut','bordero','cap_hub','receber','dividas','cob_separador','rotina'], importar:true, configurar:false, exportar:true},
+  'Administrador': {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','conciliacao','cap_hub','receber','dividas','admin','cob_separador','rotina'], importar:true, configurar:true, exportar:true},
+  'Financeiro':    {mods:['dashboard','reports','cob_painel','cob_carteiras','cob_inad','cob_coop','cob_acomp','fluxo','dre','cooperativas','indicadores','pagar','bordero','cap_hub','receber','dividas','cob_separador','rotina'], importar:true, configurar:false, exportar:true},
   'Diretoria':     {mods:['dashboard','reports','fluxo','dre','cooperativas','dividas','cob_separador'], importar:false, configurar:false, exportar:true},
   'Cliente':       {mods:['dashboard','dre','cooperativas','indicadores','cob_separador'], importar:false, configurar:false, exportar:true},
   'Visualização':  {mods:['dashboard','cob_separador'], importar:false, configurar:false, exportar:false},
@@ -1438,7 +1438,6 @@ const NAV = [
     /* Indicadores oculto por enquanto (pedido em 26/11/2026) — renderIndicadores segue no código */]},
   {sec:'Financeiro', items:[
     {id:'pagar', n:'Contas a Pagar', ic:'payUp'},
-    {id:'sinistro_aut', n:'Autorização de Sinistro', ic:'check'},
     {id:'bordero', n:'Borderô de Pagamentos', ic:'bordero'},
     {id:'conciliacao', n:'Conciliação Bancária', ic:'swap'},
     {id:'cap_hub', n:'Conta HUB', ic:'wallet'},
@@ -1463,7 +1462,7 @@ const NAV = [
 const MODS_EXTRA_USUARIO = {
   'b6fc2005-21b4-49eb-bb83-8e54607dcf86': ['pagar']   // Urania Maulaz (Diretoria) — Contas a Pagar
 };
-function podeVer(id){ if((id==='rotina' || id==='sinistro_aut' || id==='rec_comercial') && state.empresa!=='AGIBENS') return false; if(id==='rh_painel') return !!(typeof RH!=='undefined' && RH.pode); if(String(id).startsWith('rec_')) return !!(typeof REC!=='undefined' && REC.papel); if(PERFIS[state.role].mods.includes(id)) return true; return !!(currentUser && state.role===currentUser.perfil && (MODS_EXTRA_USUARIO[currentUser.id]||[]).includes(id)); }
+function podeVer(id){ if((id==='rotina' || id==='sinistro_aut') && state.empresa!=='AGIBENS') return false; if(id==='rh_painel') return !!(typeof RH!=='undefined' && RH.pode); if(String(id).startsWith('rec_')) return !!(typeof REC!=='undefined' && REC.papel); if(PERFIS[state.role].mods.includes(id)) return true; return !!(currentUser && state.role===currentUser.perfil && (MODS_EXTRA_USUARIO[currentUser.id]||[]).includes(id)); }
 function renderSidebar(){
   const e=EMPRESAS[state.empresa];
   const multiEmpresa=((currentUser&&currentUser.empresas)||[]).length>1;
@@ -11897,171 +11896,6 @@ function renderSeparador(){
   $('content').innerHTML = pageHead('Separador de Boletos', 'Solte o relatório de boletos exportado do SGA (.xls) e baixe um PDF por consultor, com o nome dele no início do arquivo. O arquivo é lido só no seu navegador.')+
     '<iframe class="sep-frame" title="Separador de Boletos" src="ferramentas/separador-boletos.html?'+q+'&v='+Date.now()+'"></iframe>';  // v= evita abrir a versão antiga guardada pelo navegador
 }
-/* =========================== AUTORIZAÇÃO DE SINISTRO =========================== */
-/* Pedido programado da equipe de sinistro (ex.: "ASS7I35 | Colisão / R$ 250,75 | 13/01/2027").
-   Aprovar = lançar uma RESERVA no Contas a Pagar em 4.2.01 (Sinistros a Pagar provisionados), fora da DRE.
-   Na baixa, a categoria de sinistro (2.1) é obrigatória e passa a ser a da despesa (regra no banco).
-   As emergências da semana não passam por aqui: saem do fundo semanal no ASAAS. */
-const SIN = {txt:'', pedidos:[], resp:{}};
-const SIN_CONTA = '4.2.01';
-function sinMinimo(){ const v = parseValorBR(localStorage.getItem('nexa_sin_min')||''); return v===null||isNaN(v) ? 0 : v; }
-function sinBR(v){ return (Math.round(v*100)/100).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
-function sinDMY(iso){ return iso ? iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4) : '—'; }
-/* Lê um ou vários pedidos colados do WhatsApp. Cada placa abre um pedido; valor e data são os primeiros que vêm depois dela.
-   A citação repetida (resposta que cita o pedido) não duplica: mesma placa, valor e data = um pedido só. */
-function sinLer(txt){
-  const s = String(txt||'').replace(/\u00a0/g,' '), re = /\b([A-Z]{3}[0-9][A-Z0-9][0-9]{2})\b[ \t]*\|?[ \t]*([^\n\r|]*)/gi, ms = [];
-  let m; while((m = re.exec(s))) ms.push({i:m.index, placa:m[1].toUpperCase(), evento:(m[2]||'').replace(/[*_~]/g,'').trim()});
-  const vistos = new Set(), out = [];
-  ms.forEach((x,k)=>{
-    const seg = s.slice(x.i, k+1<ms.length ? ms[k+1].i : s.length);
-    const mv = seg.match(/R\$\s*([\d.]+(?:,\d{1,2})?)/i), md = seg.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-    const valor = mv ? parseValorBR(mv[1]) : null, data = md ? md[3]+'-'+md[2]+'-'+md[1] : '';
-    const ch = x.placa+'|'+valor+'|'+data; if(vistos.has(ch)) return; vistos.add(ch);
-    out.push({id:'p'+out.length+'_'+Date.now(), placa:x.placa, evento:x.evento, valor:valor||0, data, forn:'', nova:'', feito:null,
-      orig:seg.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).slice(0,2).join(' / ').slice(0,200)});
-  });
-  return out;
-}
-function sinBase(placa){ const b = PLACAS[state.empresa]; return b ? b.get(cpNormPlaca(placa)) || null : null; }
-/* Previsão diária do Fluxo de Caixa (mesma do Fluxo, cenário provável), de hoje até o fim do horizonte. */
-function sinPrevisao(fimIso){
-  const k = ['spQuick','spIniCustom','spFimCustom','spStatus','spCenario'], bak = {}; k.forEach(x=>bak[x]=state[x]);
-  Object.assign(state, {spQuick:'custom', spIniCustom:isoDate(hojeReal()), spFimCustom:fimIso, spStatus:'Todos', spCenario:'provavel'});
-  let dias = []; try{ dias = spLinhas(); } finally { k.forEach(x=>state[x]=bak[x]); }
-  return {s0:saldoAtual(), dias:dias.map(d=>({iso:isoDate(d.data), saldo:d.saldo}))};
-}
-/* saldo no fim do dia "iso" = previsão + as saídas extras (pedidos da tela) até esse dia */
-function sinSaldoEm(pv, iso, extras){
-  let s = pv.s0; for(const d of pv.dias){ if(d.iso<=iso) s = d.saldo; else break; }
-  return s - extras.filter(e=>e.data && e.data<=iso).reduce((t,e)=>t+e.valor,0);
-}
-function sinMenorDesde(pv, iso, extras, fimIso){
-  const pts = [iso].concat(pv.dias.map(d=>d.iso).filter(x=>x>iso && x<=fimIso), extras.map(e=>e.data).filter(x=>x && x>iso && x<=fimIso));
-  let r = null; pts.forEach(p=>{ const v = sinSaldoEm(pv, p, extras); if(!r || v<r.v) r = {v, iso:p}; }); return r;
-}
-/* primeira data, a partir da pedida, em que o valor cabe sem o saldo ficar abaixo do mínimo daí até o fim do horizonte */
-function sinSugerir(pv, p, outros, fimIso, minimo){
-  const d0 = parseYMD(p.data < isoDate(hojeReal()) ? isoDate(hojeReal()) : p.data);
-  for(let i=0;i<=120;i++){
-    const dt = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()+i), iso = isoDate(dt);
-    if(dt.getDay()===0 || dt.getDay()===6 || iso>fimIso) continue;
-    const r = sinMenorDesde(pv, iso, outros.concat([{data:iso, valor:p.valor}]), fimIso);
-    if(r && r.v >= minimo - 0.005) return iso;
-  }
-  return '';
-}
-async function renderSinistroAut(){
-  const emp = state.empresa;
-  if(emp!=='AGIBENS'){ $('content').innerHTML = pageHead('Autorização de Sinistro')+'<div class="card"><div class="empty" style="padding:40px"><div class="t1">Disponível só para a Agibens</div></div></div>'; return; }
-  if(!PLACAS[emp]){ $('content').innerHTML = pageHead('Autorização de Sinistro')+'<div class="card"><div class="empty" style="padding:40px"><div class="t1">Carregando a base de placas…</div></div></div>';
-    await cpCarregarCoops(emp); if(state.view==='sinistro_aut') renderSinistroAut(); return; }
-  const op = cpPodeOperar(), minimo = sinMinimo(), hoje = isoDate(hojeReal());
-  const ab = SIN.pedidos.filter(p=>!p.feito);
-  const ult = [hoje].concat(SIN.pedidos.map(p=>p.nova||p.data).filter(Boolean)).sort().pop();
-  const fim = isoDate(new Date(parseYMD(ult).getTime()+45*86400000));
-  const pv = sinPrevisao(fim);
-  let h = pageHead('Autorização de Sinistro', 'Pedidos programados da equipe de sinistro. Aprovar lança uma reserva no Contas a Pagar (4.2.01 Sinistros a Pagar provisionados, fora da DRE). Na baixa você escolhe a categoria de sinistro e ela entra na DRE. Emergências da semana saem do fundo no ASAAS.');
-  h += '<div class="card" style="padding:16px;margin-bottom:16px">'+
-    '<div class="field"><label>Cole aqui o pedido do WhatsApp (pode colar vários)</label><textarea id="sinTxt" rows="4" placeholder="ASS7I35 | Colisão&#10;R$ 250,75 | 13/01/2027">'+esc(SIN.txt)+'</textarea></div>'+
-    '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">'+
-    '<button class="btn primary" onclick="sinLerTela()">Ler pedido</button>'+
-    '<button class="btn" onclick="sinNovo()">Digitar à mão</button>'+
-    '<div class="field" style="margin:0 0 0 auto;max-width:220px"><label>Saldo mínimo do caixa</label><input id="sinMin" value="'+sinBR(minimo)+'" onchange="localStorage.setItem(\'nexa_sin_min\',this.value);renderSinistroAut()"></div>'+
-    '</div><div class="cp-sub" style="margin-top:8px">Saldo previsto = mesma previsão diária do Fluxo de Caixa (cenário provável), já com as reservas e os envios de sexta ao ASAAS. Hoje: <b>'+money(pv.s0,true)+'</b>.</div></div>';
-  SIN.pedidos.forEach(p=>{ h += sinCard(p, pv, ab.filter(o=>o!==p).map(o=>({data:o.nova||o.data, valor:o.valor})), fim, minimo, op); });
-  // reservas em aberto
-  const res = (PAGAR[emp]||[]).filter(t=>t.conta===SIN_CONTA && t.status!=='Pago' && t.status!=='Cancelado').sort((a,b)=>a.venc-b.venc);
-  h += '<div class="card" style="padding:16px;margin-top:16px"><div class="pc-title">Reservas de sinistro em aberto</div>'+
-    '<div class="page-sub" style="margin:2px 0 10px">'+res.length+' reserva(s) · '+money(res.reduce((t,x)=>t+(x.ctrl?x.saldo:x.vprev),0),true)+'</div>'+
-    (res.length ? res.map(t=>'<div class="cp-li" style="cursor:pointer" onclick="cpDetalhe(\''+t.uid+'\')"><span><b>'+fdate(t.venc)+'</b> · '+esc(t.placa||'—')+' · '+esc(t.desc||'')+' <small style="color:var(--text2)">· '+esc(t.forn)+(t.coop?' · '+esc(t.coop):'')+'</small></span><span>'+cpMoney(t.ctrl?t.saldo:t.vprev)+'</span></div>').join('')
-      : '<div class="cp-sub">Nenhuma reserva em aberto.</div>')+'</div>';
-  $('content').innerHTML = h;
-}
-function sinCard(p, pv, outros, fim, minimo, op){
-  const b = sinBase(p.placa), q = v=>esc(String(v==null?'':v)).replace(/"/g,'&quot;');
-  let h = '<div class="card" style="padding:16px;margin-bottom:12px'+(p.feito?';opacity:.9':'')+'">';
-  h += '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px"><div class="pc-title">'+esc(p.placa||'Pedido')+(p.evento?' · '+esc(p.evento):'')+'</div>'+
-    (p.feito?'':'<button class="btn sm ghost" onclick="sinRemover(\''+p.id+'\')">Remover</button>')+'</div>';
-  if(p.feito){
-    h += '<div class="cp-sub" style="margin-bottom:8px">Reserva lançada no Contas a Pagar para <b>'+sinDMY(p.feito.data)+'</b>. Resposta para o WhatsApp:</div>'+
-      '<pre style="white-space:pre-wrap;background:var(--bg2,#f4f6f8);padding:10px;border-radius:8px;font-family:inherit;font-size:13px;margin:0 0 8px">'+esc(p.feito.msg)+'</pre>'+
-      '<button class="btn sm" onclick="sinCopiar(\''+p.id+'\')">Copiar resposta</button></div>';
-    return h;
-  }
-  h += '<div class="cp-row3">'+
-    '<div class="field"><label>Placa *</label><input value="'+q(p.placa)+'" onchange="sinCampo(\''+p.id+'\',\'placa\',this.value)"></div>'+
-    '<div class="field"><label>Evento</label><input value="'+q(p.evento)+'" onchange="sinCampo(\''+p.id+'\',\'evento\',this.value)"></div>'+
-    '<div class="field"><label>Valor *</label><input value="'+(p.valor?sinBR(p.valor):'')+'" onchange="sinCampo(\''+p.id+'\',\'valor\',this.value)"></div></div>';
-  h += '<div class="cp-row"><div class="field"><label>Data pedida *</label><input type="date" value="'+q(p.data)+'" onchange="sinCampo(\''+p.id+'\',\'data\',this.value)"></div>'+
-    '<div class="field"><label>Fornecedor (quem recebe)</label><input value="'+q(p.forn)+'" placeholder="Oficina, associado… (pode definir na baixa)" onchange="sinCampo(\''+p.id+'\',\'forn\',this.value)"></div></div>';
-  h += '<div class="cp-sub" style="margin:-4px 0 10px">'+(b ? 'Base de placas: <b>'+esc(b.associado||'—')+'</b> · '+esc(b.cooperativa||'sem cooperativa')+' · '+esc(b.voluntario||'sem voluntário')+(b.ativa===false?' · <span class="rot-atr">placa inativa</span>':'')
-    : (p.placa ? '<span class="rot-atr">Placa '+esc(p.placa)+' não encontrada na base de placas</span> (a reserva entra sem cooperativa)' : ''))+'</div>';
-  if(!(p.valor>0) || !p.data){ h += '<div class="cp-alert">'+icon('alert',14)+'<span>Informe valor e data para ver o caixa.</span></div></div>'; return h; }
-  const dia = p.data < isoDate(hojeReal()) ? isoDate(hojeReal()) : p.data;
-  const antes = sinSaldoEm(pv, dia, outros), depois = antes - p.valor;
-  const menor = sinMenorDesde(pv, dia, outros.concat([{data:dia, valor:p.valor}]), fim);
-  const cabe = menor && menor.v >= minimo - 0.005;
-  const sug = cabe ? '' : sinSugerir(pv, p, outros, fim, minimo);
-  const cor = v=>v<minimo-0.005?'var(--neg)':'var(--text)';
-  h += '<div class="kpi-grid" style="margin-bottom:10px">'+
-    '<div class="cp-li" style="display:block"><div class="cp-sub">Saldo previsto em '+sinDMY(dia)+'</div><b>'+money(antes,true)+'</b></div>'+
-    '<div class="cp-li" style="display:block"><div class="cp-sub">Depois deste pagamento</div><b style="color:'+cor(depois)+'">'+money(depois,true)+'</b></div>'+
-    '<div class="cp-li" style="display:block"><div class="cp-sub">Menor saldo até '+sinDMY(fim)+'</div><b style="color:'+cor(menor.v)+'">'+money(menor.v,true)+'</b> <small>em '+sinDMY(menor.iso)+'</small></div></div>';
-  h += cabe ? '<div class="cp-sub" style="margin-bottom:10px;color:var(--pos)">✓ Cabe no caixa sem ficar abaixo do mínimo.</div>'
-    : '<div class="cp-alert">'+icon('alert',14)+'<span>Nessa data o saldo fica abaixo do mínimo ('+money(minimo,true)+') em '+sinDMY(menor.iso)+'. '+(sug?'Primeira data em que cabe: <b>'+sinDMY(sug)+'</b>.':'Não encontrei data que caiba nos próximos meses.')+'</span></div>';
-  if(!op){ h += '<div class="cp-sub">Somente o administrador lança a reserva.</div></div>'; return h; }
-  const nova = p.nova || sug || '';
-  h += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">'+
-    '<button class="btn primary" onclick="sinReservar(\''+p.id+'\',false)">✅ Aprovar em '+sinDMY(p.data)+'</button>'+
-    '<div class="field" style="margin:0"><label>Outra data</label><input type="date" id="sinNova_'+p.id+'" value="'+q(nova)+'" onchange="sinCampo(\''+p.id+'\',\'nova\',this.value)"></div>'+
-    '<button class="btn" onclick="sinReservar(\''+p.id+'\',true)">📅 Alterar data e reservar</button></div>';
-  return h+'</div>';
-}
-function sinLerTela(){
-  SIN.txt = $('sinTxt').value; const l = sinLer(SIN.txt);
-  if(!l.length){ toast('Não encontrei placa no texto. Use "Digitar à mão".'); return; }
-  SIN.pedidos = SIN.pedidos.filter(p=>p.feito).concat(l); SIN.txt = ''; renderSinistroAut();
-}
-function sinNovo(){ SIN.txt = $('sinTxt').value; SIN.pedidos.push({id:'m'+Date.now(), placa:'', evento:'', valor:0, data:'', forn:'', nova:'', feito:null, orig:''}); renderSinistroAut(); }
-function sinRemover(id){ SIN.txt = $('sinTxt').value; SIN.pedidos = SIN.pedidos.filter(p=>p.id!==id); renderSinistroAut(); }
-function sinCampo(id, k, v){
-  const p = SIN.pedidos.find(x=>x.id===id); if(!p) return; SIN.txt = $('sinTxt').value;
-  if(k==='valor'){ const n = parseValorBR(v); p.valor = n===null||isNaN(n) ? 0 : n; }
-  else if(k==='placa') p.placa = cpNormPlaca(v);
-  else p[k] = String(v||'').trim();
-  renderSinistroAut();
-}
-function sinCopiar(id){ const p = SIN.pedidos.find(x=>x.id===id); if(!p||!p.feito) return; CP_COPY = [p.feito.msg]; cpCopiar(0); }
-async function sinReservar(id, outra){
-  const p = SIN.pedidos.find(x=>x.id===id); if(!p || p.feito) return;
-  if(!cpPodeOperar()){ toast('Somente o administrador lança a reserva'); return; }
-  const data = outra ? (($('sinNova_'+id)||{}).value||p.nova) : p.data;
-  if(!p.placa){ toast('Informe a placa'); return; }
-  if(!(p.valor>0)){ toast('Informe o valor'); return; }
-  if(!data){ toast(outra?'Escolha a nova data':'Informe a data'); return; }
-  if(outra && data===p.data){ toast('A nova data é igual à pedida: use Aprovar'); return; }
-  const b = sinBase(p.placa), emp = state.empresa;
-  const obs = 'Pedido de autorização de sinistro'+(p.orig?': '+p.orig:'')+'. '+(outra?'Data alterada de '+sinDMY(p.data)+' para '+sinDMY(data):'Aprovado para '+sinDMY(data))+' em '+sinDMY(isoDate(hojeReal()))+'.';
-  const pl = {empresa_id:EMPRESA_IDS[emp], id:'', fornecedor:p.forn||'A DEFINIR (reserva de sinistro)', descricao:'RESERVA SINISTRO'+(p.evento?' — '+p.evento:''),
-    conta_codigo:SIN_CONTA, vencimento:data, competencia_data:data.slice(0,7)+'-01', valor_previsto:Math.round(p.valor*100)/100,
-    placa:p.placa, cooperativa:b?b.cooperativa||'':'', voluntario:b?b.voluntario||'':'', associado:b?b.associado||'':'', observacao:obs, escopo:'esta', confirmar_duplicidade:!!p.dupOk};
-  const { data:res, error } = await sb.rpc('pagar_salvar', {p:pl});
-  if(error){ cpRpcErro(error); return; }
-  if(res && res.ok===false && res.aviso==='duplicidade'){
-    confirmDialog({title:'Reserva possivelmente repetida', danger:false, confirmLabel:'Lançar mesmo assim',
-      msg:'Já existe despesa de '+pl.fornecedor+' com o mesmo vencimento e valor ('+money(pl.valor_previsto,true)+'). Confirme se é outro pedido.',
-      onConfirm: async ()=>{ closeModal(); p.dupOk = true; await sinReservar(id, outra); }});
-    return;
-  }
-  const linha = p.placa+(p.evento?' | '+p.evento:'');
-  p.feito = {data, msg: outra ? '📅 DATA ALTERADA\n'+linha+'\nR$ '+sinBR(p.valor)+' | novo pagamento em '+sinDMY(data)
-                              : '✅ APROVADO\n'+linha+'\nR$ '+sinBR(p.valor)+' | pagamento em '+sinDMY(data)};
-  SIN.txt = ($('sinTxt')||{}).value||'';
-  toast('Reserva lançada no Contas a Pagar');
-  await recarregarBaseReal(emp);
-  if(state.view==='sinistro_aut') renderSinistroAut();
-}
 /* =========================== COMISSÕES DO COMERCIAL (Agibens) ===========================
    Por consultor (voluntário), dentro de cada cooperativa. Três partes:
    - Recorrência: % do contrato × mensalidades (1.1.01) recebidas no mês de referência da carteira dele.
@@ -12608,7 +12442,7 @@ function render(){
     return;
   }
   const views={rotina:renderRotina, rh_painel:renderRhPainel, rec_apuracao:renderRecApuracao, rec_conferencia:renderRecConferencia, rec_negociacoes:renderRecNegociacoes, rec_comercial:renderRecComercial, dashboard:renderDashboard, reports:renderReports, cob_painel:renderCobPainel, cob_carteiras:renderCobCarteiras, cob_inad:renderCobInad, cob_coop:renderCobCoop, cob_acomp:renderCobAcomp, cob_separador:renderSeparador, fluxo:renderFluxo, dre:renderDre, cooperativas:renderCooperativas,
-    indicadores:renderIndicadores, pagar:()=>renderTitulos('pagar'), sinistro_aut:renderSinistroAut,
+    indicadores:renderIndicadores, pagar:()=>renderTitulos('pagar'),
     receber:()=>renderTitulos('receber'), bordero:renderBordero, conciliacao:renderConciliacao, cap_hub:renderContaHub, dividas:renderDividas, admin:renderAdmin};
   (views[state.view]||renderDashboard)();
 }
