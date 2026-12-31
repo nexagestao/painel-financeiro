@@ -3870,11 +3870,24 @@ function exportSpCsv(){
   const a=document.createElement('a'); a.href=url; a.download='previsao_diaria_caixa.csv';
   document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
 }
+/* Linha do saldo de partida: valor e data de cada conta; conta não lançada na data mais recente fica em destaque. */
+function spPartidaHtml(){
+  const x = BASES[state.empresa].saldoAtualAbs;
+  if(!x || !x.contas) return '';
+  const dBR = d=>d ? d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}) : 'sem saldo lançado';
+  let h = '<div style="margin-top:6px;font-size:12px;color:var(--text2);line-height:1.6">Parte de <b style="color:var(--text)">'+money(x.valor,true)+'</b> (saldo de '+dBR(x.data)+'): '+
+    x.contas.map(c=>{ const atr = !c.data || c.data<x.data;
+      return '<span style="white-space:nowrap'+(atr?';color:var(--neg);font-weight:600':'')+'">'+esc(c.nome)+' '+money(c.valor,true)+' em '+dBR(c.data)+'</span>'; }).join(' · ')+'</div>';
+  if(x.atrasadas.length) h += '<div class="cp-alert" style="margin-top:6px;color:var(--neg)">'+icon('alert',14)+'<span>'+
+    x.atrasadas.map(c=>esc(c.nome)).join(', ')+(x.atrasadas.length>1?' não foram lançadas':' não foi lançada')+' em '+dBR(x.data)+
+    ': usando o último saldo. Se estiver zerada, lance 0 em Contas bancárias.</span></div>';
+  return h;
+}
 function saldosProjetadosCard(sp){
   const dias=sp.dias;
   const hj=hojeReal(), fimEf=spFimEfetiva();
   let h='<div class="card'+(state.fxCheia==='sp'?' fx-cheia':'')+'" style="margin-top:16px"><div class="pc-head"><div style="flex:1;min-width:220px"><div class="pc-title">Previsão diária de caixa</div>'+
-    '<div class="page-sub" style="margin-top:2px">De hoje ('+hj.toLocaleDateString('pt-BR')+') até '+fimEf.toLocaleDateString('pt-BR')+'</div></div>'+
+    '<div class="page-sub" style="margin-top:2px">De hoje ('+hj.toLocaleDateString('pt-BR')+') até '+fimEf.toLocaleDateString('pt-BR')+'</div>'+spPartidaHtml()+'</div>'+
     '<div class="pc-actions">'+
     '<div class="seg">'+[['30','30 dias'],['60','60 dias'],['90','90 dias'],['custom','Personalizado']].map(q=>
       '<button class="'+(state.spQuick===q[0]?'on':'')+'" onclick="state.spQuick=\''+q[0]+'\';render()">'+q[1]+'</button>').join('')+'</div>'+
@@ -13079,14 +13092,21 @@ function montarAno(emp){
   }
   if(emp==='AGIBENS' && ANO===2026) aplicarReconciliacaoMGF();
 }
-/* Saldo bancário do dia mais recente (qualquer ano) que ainda não é fechamento de mês fechado:
-   ponto de partida do Saldo Atual e da previsão diária, independente do ano escolhido nas telas. */
+/* Saldo de partida do Saldo Atual e da previsão diária, independente do ano escolhido nas telas.
+   É sempre o saldo lançado mais recente, MESMO no último dia do mês (antes, um saldo lançado no
+   dia 30/31 virava só "fechamento do mês" e a previsão voltava para o fechamento de novembro).
+   Cada conta entra com o último saldo dela; a que não foi lançada na data mais recente entra com
+   o saldo anterior e vai em "atrasadas", para a tela avisar (escolha da Gabi, 31/12/2026). */
 function saldoMaisRecente(contas, saldosRows){
-  let dt = null; saldosRows.forEach(s=>{ const d = parseYMD(s.data); if(d && (!dt || d>dt)) dt = d; });
+  const ult = {};
+  saldosRows.forEach(s=>{ const d = parseYMD(s.data); if(!d) return;
+    const u = ult[s.conta_bancaria_id]; if(!u || d>u.data) ult[s.conta_bancaria_id] = {data:d, valor:Number(s.saldo)}; });
+  let dt = null; contas.forEach(c=>{ const u = ult[c.id]; if(u && (!dt || u.data>dt)) dt = u.data; });
   if(!dt) return null;
-  const fimMes = dt.getDate() === new Date(dt.getFullYear(), dt.getMonth()+1, 0).getDate(); if(fimMes) return null;
-  const v = {}; saldosRows.forEach(s=>{ const d = parseYMD(s.data); if(d && +d===+dt) v[s.conta_bancaria_id] = Number(s.saldo); });
-  return {data:dt, valor:contas.reduce((t,c)=>t+(v[c.id] ?? 0),0)};
+  const porConta = contas.map(c=>{ const u = ult[c.id];
+    return {nome:c.banco, conta:c.nome, valor:u ? u.valor : Number(c.saldo_inicial||0), data:u ? u.data : null}; });
+  return {data:dt, valor:porConta.reduce((t,x)=>t+x.valor,0), contas:porConta,
+    atrasadas:porConta.filter(x=>!x.data || x.data<dt)};
 }
 /* Troca o ano dos valores mês a mês e remonta todas as empresas carregadas. */
 function setAno(a){
